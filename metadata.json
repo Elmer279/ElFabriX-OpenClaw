@@ -1,0 +1,6 @@
+{
+  "name": "OpenClaw Multi-Agent Dashboard",
+  "description": "Control plane for orchestrating, routing, and monitoring autonomous multi-agent fleets in OpenClaw.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

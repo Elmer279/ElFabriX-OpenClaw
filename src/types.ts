@@ -1,0 +1,168 @@
+export type NavSection =
+  | 'dashboard'
+  | 'agents'
+  | 'workflows'
+  | 'tasks'
+  | 'routing'
+  | 'evaluations'
+  | 'spend'
+  | 'tools'
+  | 'api'
+  | 'logs'
+  | 'settings';
+
+export type AgentRole =
+  | 'Orchestrator'
+  | 'Engineering'
+  | 'Research'
+  | 'Operations'
+  | 'Security'
+  | 'Content';
+
+export type AgentStatus = 'Active' | 'Idle' | 'Paused' | 'Degraded';
+
+export type ModelProvider = 'Google' | 'Anthropic' | 'OpenAI' | 'Meta' | 'DeepSeek';
+
+export interface AgentRecord {
+  id: string;
+  name: string;
+  codename: string;
+  role: AgentRole;
+  status: AgentStatus;
+  provider: ModelProvider;
+  model: string;
+  temperature: number;
+  concurrency: number;
+  tasksCompleted: number;
+  successRate: number;
+  avgLatencySec: number;
+  monthlyTokensM: number;
+  monthlyCostUsd: number;
+  lastActive: string;
+  owner: string;
+  systemPrompt: string;
+  tools: string[];
+  memoryScope: 'Global' | 'Workspace' | 'Session';
+}
+
+export type TaskStatus = 'Completed' | 'Running' | 'Queued' | 'Retrying' | 'Failed';
+export type TaskPriority = 'High' | 'Normal' | 'Low';
+
+export interface AgentTask {
+  id: string;
+  title: string;
+  agentId: string;
+  agentName: string;
+  workflowName: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  tokensUsed: number;
+  durationSec: number;
+  createdAt: string;
+  summary: string;
+}
+
+export interface WorkflowStep {
+  id: string;
+  label: string;
+  agentId: string;
+  agentName: string;
+  role: AgentRole;
+  action: string;
+  status: 'Completed' | 'Running' | 'Pending';
+}
+
+export interface WorkflowPipeline {
+  id: string;
+  name: string;
+  category: 'Engineering' | 'Research' | 'Operations' | 'Security';
+  description: string;
+  schedule: string;
+  lastRun: string;
+  avgDurationMin: number;
+  passRate: number;
+  runsCount: number;
+  steps: WorkflowStep[];
+  isRunning?: boolean;
+}
+
+export interface ScheduledRun {
+  id: string;
+  day: string;
+  month: string;
+  title: string;
+  detail: string;
+  category: 'Training' | 'Pipeline' | 'Audit' | 'Sync';
+  workflowId: string;
+}
+
+export interface ActivityEvent {
+  id: string;
+  title: string;
+  detail: string;
+  time: string;
+  kind: 'deploy' | 'complete' | 'route' | 'schedule' | 'alert';
+  actor: string;
+}
+
+export interface ModelRoute {
+  id: string;
+  workload: string;
+  primaryProvider: ModelProvider;
+  primaryModel: string;
+  fallbackModel: string;
+  maxLatencyMs: number;
+  costPer1MTokens: number;
+  trafficShare: number;
+  autoFallback: boolean;
+}
+
+export interface EvaluationMetric {
+  id: string;
+  suite: string;
+  agentName: string;
+  role: AgentRole;
+  baseline: number;
+  current: number;
+  casesPassed: number;
+  totalCases: number;
+  lastEvaluated: string;
+}
+
+export interface ToolPermission {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  endpoint: string;
+  enabledRoles: Record<AgentRole, boolean>;
+  dailyCalls: number;
+}
+
+export interface DispatchNotice {
+  id: string;
+  text: string;
+  tag: 'New' | 'Info' | 'Update';
+  targetSection: NavSection;
+}
+
+export interface AppSettings {
+  workspaceName: string;
+  operatorName: string;
+  operatorRole: string;
+  defaultProvider: ModelProvider;
+  monthlyBudgetUsd: number;
+  maxGlobalConcurrency: number;
+  autoRetryFailed: boolean;
+  emailAlerts: boolean;
+  auditRetentionDays: number;
+}
+
+export interface AppNotification {
+  id: string;
+  title: string;
+  body: string;
+  time: string;
+  read: boolean;
+  section: NavSection;
+}

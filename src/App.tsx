@@ -1,0 +1,716 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useCallback, useEffect, useState } from 'react';
+import { CheckCircle2 } from 'lucide-react';
+import {
+  AgentInspectorDrawer,
+  DeployAgentModal,
+  QueueTaskModal,
+  TriggerWorkflowModal,
+} from './components/AgentModals';
+import { ApiExplorerView } from './components/ApiExplorerView';
+import { HeaderBar } from './components/HeaderBar';
+import {
+  AgentRegistryView,
+  AuditLogsView,
+  EvaluationsView,
+  MemoryToolsView,
+  ModelRoutingView,
+  SettingsView,
+  TaskQueueView,
+  TokenSpendView,
+  WorkflowsView,
+} from './components/ModulesViews';
+import { OverviewView } from './components/OverviewView';
+import { Sidebar } from './components/Sidebar';
+import {
+  INITIAL_ACTIVITY,
+  INITIAL_AGENTS,
+  INITIAL_DISPATCHES,
+  INITIAL_EVALS,
+  INITIAL_NOTIFICATIONS,
+  INITIAL_ROUTES,
+  INITIAL_SCHEDULED_RUNS,
+  INITIAL_SETTINGS,
+  INITIAL_TASKS,
+  INITIAL_TOOLS,
+  INITIAL_WORKFLOWS,
+} from './data/seedData';
+import type {
+  ActivityEvent,
+  AgentRecord,
+  AgentRole,
+  AgentTask,
+  AppNotification,
+  AppSettings,
+  ModelRoute,
+  NavSection,
+  TaskStatus,
+  ToolPermission,
+  WorkflowPipeline,
+} from './types';
+import { downloadJson } from './utils/export';
+
+const STORAGE_KEY = 'elfabrix-openclaw-state-v2';
+
+interface PersistedState {
+  settings: AppSettings;
+  agents: AgentRecord[];
+  tasks: AgentTask[];
+  workflows: WorkflowPipeline[];
+  activity: ActivityEvent[];
+  routes: ModelRoute[];
+  tools: ToolPermission[];
+  notifications: AppNotification[];
+}
+
+function loadLocalFallback(): PersistedState | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PersistedState;
+    if (parsed?.settings) {
+      if (parsed.settings.workspaceName === 'OpenClaw') {
+        parsed.settings.workspaceName = 'ElFabriX - OpenClaw';
+      }
+      if (parsed.settings.operatorName === 'Alex Mercer') {
+        parsed.settings.operatorName = 'ElFabriX';
+      }
+      if (parsed.settings.operatorRole === 'Fleet Lead') {
+        parsed.settings.operatorRole = '';
+      }
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function nowTimeLabel(): string {
+  return new Intl.DateTimeFormat('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date());
+}
+
+export default function App() {
+  const fallback = loadLocalFallback();
+
+  const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [settings, setSettings] = useState<AppSettings>(fallback?.settings ?? INITIAL_SETTINGS);
+  const [agents, setAgents] = useState<AgentRecord[]>(fallback?.agents ?? INITIAL_AGENTS);
+  const [tasks, setTasks] = useState<AgentTask[]>(fallback?.tasks ?? INITIAL_TASKS);
+  const [workflows, setWorkflows] = useState<WorkflowPipeline[]>(
+    fallback?.workflows ?? INITIAL_WORKFLOWS
+  );
+  const [activity, setActivity] = useState<ActivityEvent[]>(
+    fallback?.activity ?? INITIAL_ACTIVITY
+  );
+  const [routes, setRoutes] = useState<ModelRoute[]>(fallback?.routes ?? INITIAL_ROUTES);
+  const [tools, setTools] = useState<ToolPermission[]>(fallback?.tools ?? INITIAL_TOOLS);
+  const [notifications, setNotifications] = useState<AppNotification[]>(
+    fallback?.notifications ?? INITIAL_NOTIFICATIONS
+  );
+
+  // Modals & inspector drawer
+  const [deployOpen, setDeployOpen] = useState(false);
+  const [taskModalOpen, setTaskModalOpen] = useState(false);
+  const [workflowModalOpen, setWorkflowModalOpen] = useState(false);
+  const [inspectedAgentId, setInspectedAgentId] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const hydrateFromApi = useCallback(async () => {
+    try {
+      const res = await fetch('/api/state');
+      if (!res.ok) return;
+      const data = (await res.json()) as Partial<PersistedState>;
+      if (data.settings) setSettings(data.settings);
+      if (Array.isArray(data.agents)) setAgents(data.agents);
+      if (Array.isArray(data.tasks)) setTasks(data.tasks);
+      if (Array.isArray(data.workflows)) setWorkflows(data.workflows);
+      if (Array.isArray(data.activity)) setActivity(data.activity);
+      if (Array.isArray(data.routes)) setRoutes(data.routes);
+      if (Array.isArray(data.tools)) setTools(data.tools);
+      if (Array.isArray(data.notifications)) setNotifications(data.notifications);
+    } catch {
+      // Fall back silently to local state if API server is unreachable
+    }
+  }, []);
+
+  useEffect(() => {
+    void hydrateFromApi();
+  }, [hydrateFromApi]);
+
+  // Cache local snapshot as offline backup
+  useEffect(() => {
+    try {
+      const payload: PersistedState = {
+        settings,
+        agents,
+        tasks,
+        workflows: workflows.map((wf) => ({ ...wf, isRunning: false })),
+        activity,
+        routes,
+        tools,
+        notifications,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [settings, agents, tasks, workflows, activity, routes, tools, notifications]);
+
+  const appendActivity = (
+    title: string,
+    detail: string,
+    kind: ActivityEvent['kind'],
+    actor = settings.operatorName
+  ) => {
+    const entry: ActivityEvent = {
+      id: `act-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      title,
+      detail,
+      time: nowTimeLabel(),
+      kind,
+      actor,
+    };
+    setActivity((prev) => [entry, ...prev].slice(0, 40));
+  };
+
+  const handleDeployAgent = async (
+    draft: Omit<
+      AgentRecord,
+      | 'id'
+      | 'tasksCompleted'
+      | 'successRate'
+      | 'avgLatencySec'
+      | 'monthlyTokensM'
+      | 'monthlyCostUsd'
+      | 'lastActive'
+    >
+  ) => {
+    try {
+      const res = await fetch('/api/agents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(draft),
+      });
+      if (res.ok) {
+        await hydrateFromApi();
+        showToast(`Deployed agent ${draft.name}`);
+        return;
+      }
+    } catch {
+      // Fall back to local mutation
+    }
+    const created: AgentRecord = {
+      ...draft,
+      id: `ag-${Date.now()}`,
+      tasksCompleted: 0,
+      successRate: 100,
+      avgLatencySec: 1.8,
+      monthlyTokensM: 0.1,
+      monthlyCostUsd: 4,
+      lastActive: 'Just now',
+    };
+    setAgents((prev) => [created, ...prev]);
+    appendActivity('New agent deployed', `${created.name} · ${created.role} (${created.model})`, 'deploy');
+    showToast(`Deployed agent ${created.name}`);
+  };
+
+  const handleToggleAgentStatus = async (id: string) => {
+    const target = agents.find((a) => a.id === id);
+    if (!target) return;
+    const nextStatus = target.status === 'Paused' ? 'Active' : 'Paused';
+
+    setAgents((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, status: nextStatus, lastActive: 'Just now' } : a))
+    );
+    showToast(`${target.name} is now ${nextStatus}`);
+
+    try {
+      const res = await fetch(`/api/agents/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (res.ok) await hydrateFromApi();
+    } catch {
+      appendActivity(
+        nextStatus === 'Paused' ? 'Agent paused' : 'Agent resumed',
+        `${target.name} · ${target.role}`,
+        'route'
+      );
+    }
+  };
+
+  const handleRunAgentTest = async (id: string) => {
+    const target = agents.find((a) => a.id === id);
+    if (!target) return;
+    showToast(`${target.name} completed diagnostic test`);
+
+    try {
+      const res = await fetch(`/api/agents/${id}/test`, { method: 'POST' });
+      if (res.ok) {
+        await hydrateFromApi();
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+    setAgents((prev) =>
+      prev.map((a) =>
+        a.id === id
+          ? {
+              ...a,
+              tasksCompleted: a.tasksCompleted + 1,
+              monthlyTokensM: Number((a.monthlyTokensM + 0.04).toFixed(2)),
+              lastActive: 'Just now',
+            }
+          : a
+      )
+    );
+    appendActivity('Diagnostic run passed', `${target.name} · verified tool schema`, 'complete', target.name);
+  };
+
+  const handleDeleteAgent = async (id: string) => {
+    const target = agents.find((a) => a.id === id);
+    setAgents((prev) => prev.filter((a) => a.id !== id));
+    if (target) showToast(`Removed ${target.name} from registry`);
+
+    try {
+      const res = await fetch(`/api/agents/${id}`, { method: 'DELETE' });
+      if (res.ok) await hydrateFromApi();
+    } catch {
+      if (target) appendActivity('Agent removed', `${target.name} · ${target.codename}`, 'alert');
+    }
+  };
+
+  const handleAddTask = async (
+    draft: Pick<
+      AgentTask,
+      'title' | 'agentId' | 'agentName' | 'workflowName' | 'priority' | 'summary'
+    >
+  ) => {
+    showToast(`Queued task for ${draft.agentName}`);
+    try {
+      const res = await fetch('/api/tasks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(draft),
+      });
+      if (res.ok) {
+        await hydrateFromApi();
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+    const created: AgentTask = {
+      ...draft,
+      id: `tsk-${Math.floor(5000 + Math.random() * 4999)}`,
+      status: 'Queued',
+      tokensUsed: 0,
+      durationSec: 0,
+      createdAt: nowTimeLabel(),
+    };
+    setTasks((prev) => [created, ...prev]);
+    appendActivity('Task queued', `${created.title} → ${created.agentName}`, 'schedule');
+  };
+
+  const handleUpdateTaskStatus = async (id: string, status: TaskStatus) => {
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === id
+          ? {
+              ...t,
+              status,
+              tokensUsed: status === 'Completed' && t.tokensUsed === 0 ? 6420 : t.tokensUsed,
+            }
+          : t
+      )
+    );
+    showToast(`Task marked ${status}`);
+
+    try {
+      const res = await fetch(`/api/tasks/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+      });
+      if (res.ok) await hydrateFromApi();
+    } catch {
+      // Keep local update
+    }
+  };
+
+  const handleDeleteTask = async (id: string) => {
+    setTasks((prev) => prev.filter((t) => t.id !== id));
+    showToast('Task removed from queue');
+    try {
+      const res = await fetch(`/api/tasks/${id}`, { method: 'DELETE' });
+      if (res.ok) await hydrateFromApi();
+    } catch {
+      // Keep local update
+    }
+  };
+
+  const handleTriggerPipeline = (workflowId: string) => {
+    const wf = workflows.find((w) => w.id === workflowId);
+    if (!wf || wf.isRunning) return;
+
+    appendActivity('Workflow triggered', `${wf.name} · ${wf.steps.length} agents engaged`, 'schedule');
+    showToast(`Started ${wf.name}`);
+    setActiveSection('workflows');
+
+    setWorkflows((prev) =>
+      prev.map((item) =>
+        item.id === workflowId
+          ? {
+              ...item,
+              isRunning: true,
+              steps: item.steps.map((s, idx) => ({
+                ...s,
+                status: idx === 0 ? 'Running' : 'Pending',
+              })),
+            }
+          : item
+      )
+    );
+
+    wf.steps.forEach((_, stepIndex) => {
+      window.setTimeout(() => {
+        const isLast = stepIndex === wf.steps.length - 1;
+        setWorkflows((prev) =>
+          prev.map((item) => {
+            if (item.id !== workflowId) return item;
+            return {
+              ...item,
+              isRunning: !isLast,
+              lastRun: isLast ? 'Just now' : item.lastRun,
+              runsCount: isLast ? item.runsCount + 1 : item.runsCount,
+              steps: item.steps.map((s, idx) => {
+                if (idx <= stepIndex) return { ...s, status: 'Completed' };
+                if (idx === stepIndex + 1) return { ...s, status: 'Running' };
+                return { ...s, status: 'Pending' };
+              }),
+            };
+          })
+        );
+        if (isLast) {
+          void fetch(`/api/workflows/${workflowId}/run`, { method: 'POST' })
+            .then(() => hydrateFromApi())
+            .catch(() => {});
+          showToast(`${wf.name} completed successfully`);
+        }
+      }, (stepIndex + 1) * 900);
+    });
+  };
+
+  const handleUpdateRouteModel = async (id: string, model: string) => {
+    setRoutes((prev) => prev.map((r) => (r.id === id ? { ...r, primaryModel: model } : r)));
+    showToast(`Updated primary model to ${model}`);
+    try {
+      const res = await fetch(`/api/routes/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ primaryModel: model }),
+      });
+      if (res.ok) await hydrateFromApi();
+    } catch {
+      appendActivity('Model route updated', `Primary route set to ${model}`, 'route');
+    }
+  };
+
+  const handleToggleFallback = async (id: string) => {
+    const current = routes.find((r) => r.id === id);
+    if (!current) return;
+    const nextVal = !current.autoFallback;
+    setRoutes((prev) => prev.map((r) => (r.id === id ? { ...r, autoFallback: nextVal } : r)));
+    try {
+      await fetch(`/api/routes/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ autoFallback: nextVal }),
+      });
+    } catch {
+      // Keep local update
+    }
+  };
+
+  const handleToggleRoleTool = async (toolId: string, role: AgentRole) => {
+    const tool = tools.find((t) => t.id === toolId);
+    if (!tool) return;
+    const nextVal = !tool.enabledRoles[role];
+    setTools((prev) =>
+      prev.map((t) =>
+        t.id === toolId ? { ...t, enabledRoles: { ...t.enabledRoles, [role]: nextVal } } : t
+      )
+    );
+    try {
+      await fetch(`/api/tools/${toolId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role, enabled: nextVal }),
+      });
+    } catch {
+      // Keep local update
+    }
+  };
+
+  const handleExportSnapshot = () => {
+    downloadJson('elfabrix-openclaw-report.json', {
+      exportedAt: new Date().toISOString(),
+      workspace: settings.workspaceName,
+      operator: settings.operatorName,
+      agentsCount: agents.length,
+      tasksCount: tasks.length,
+      agents,
+      tasks,
+      routes,
+      recentActivity: activity.slice(0, 20),
+    });
+    appendActivity('Fleet report exported', 'elfabrix-openclaw-report.json downloaded', 'complete');
+    showToast('Exported fleet report');
+  };
+
+  const handleSaveSettings = async (next: AppSettings) => {
+    setSettings(next);
+    showToast('Workspace preferences saved');
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(next),
+      });
+      if (res.ok) await hydrateFromApi();
+    } catch {
+      appendActivity('Settings updated', `${next.workspaceName} · ${next.operatorName}`, 'route');
+    }
+  };
+
+  const handleResetDefaults = async () => {
+    localStorage.removeItem(STORAGE_KEY);
+    try {
+      const res = await fetch('/api/reset', { method: 'POST' });
+      if (res.ok) {
+        await hydrateFromApi();
+        showToast('Restored default ElFabriX - OpenClaw data');
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+    setSettings(INITIAL_SETTINGS);
+    setAgents(INITIAL_AGENTS);
+    setTasks(INITIAL_TASKS);
+    setWorkflows(INITIAL_WORKFLOWS);
+    setActivity(INITIAL_ACTIVITY);
+    setRoutes(INITIAL_ROUTES);
+    setTools(INITIAL_TOOLS);
+    setNotifications(INITIAL_NOTIFICATIONS);
+    showToast('Restored default ElFabriX - OpenClaw data');
+  };
+
+  const inspectedAgent = agents.find((a) => a.id === inspectedAgentId) ?? null;
+  const activeAgentCount = agents.filter((a) => a.status === 'Active').length;
+  const queuedTaskCount = tasks.filter(
+    (t) => t.status === 'Queued' || t.status === 'Retrying'
+  ).length;
+
+  return (
+    <div className="min-h-screen bg-[#050c1d] text-slate-100 flex flex-col">
+      {/* Persistent Top Atmospheric Banner */}
+      <HeaderBar
+        workspaceName={settings.workspaceName}
+        operatorName={settings.operatorName}
+        operatorRole={settings.operatorRole}
+        agents={agents}
+        tasks={tasks}
+        workflows={workflows}
+        notifications={notifications}
+        onToggleMobileMenu={() => setMobileMenuOpen(true)}
+        onNavigate={(sec) => setActiveSection(sec)}
+        onInspectAgent={(agent) => setInspectedAgentId(agent.id)}
+        onMarkAllNotificationsRead={() => {
+          setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+          void fetch('/api/notifications/read-all', { method: 'PATCH' }).catch(() => {});
+        }}
+        onMarkNotificationRead={(id) => {
+          setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+          void fetch(`/api/notifications/${id}/read`, { method: 'PATCH' }).catch(() => {});
+        }}
+      />
+
+      <div className="flex flex-1 min-h-0">
+        {/* Persistent Sidebar */}
+        <Sidebar
+          activeSection={activeSection}
+          onSelect={setActiveSection}
+          mobileOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+          activeAgentCount={activeAgentCount}
+          queuedTaskCount={queuedTaskCount}
+          onQuickLink={(label) => {
+            if (label === 'Gateway API') {
+              setActiveSection('api');
+            } else if (label === 'OpenClaw Docs') {
+              setActiveSection('tools');
+            } else {
+              setActiveSection('settings');
+            }
+            showToast(`Opened ${label} view`);
+          }}
+        />
+
+        {/* Main Viewport */}
+        <main className="flex-1 min-w-0 p-4 sm:p-5 lg:p-6 overflow-x-hidden">
+          <div className="max-w-[1440px] mx-auto">
+            {activeSection === 'dashboard' && (
+              <OverviewView
+                settings={settings}
+                agents={agents}
+                tasks={tasks}
+                activity={activity}
+                scheduledRuns={INITIAL_SCHEDULED_RUNS}
+                dispatches={INITIAL_DISPATCHES}
+                onNavigate={setActiveSection}
+                onOpenDeployModal={() => setDeployOpen(true)}
+                onOpenTaskModal={() => setTaskModalOpen(true)}
+                onOpenWorkflowModal={() => setWorkflowModalOpen(true)}
+                onExportReport={handleExportSnapshot}
+              />
+            )}
+
+            {activeSection === 'agents' && (
+              <AgentRegistryView
+                agents={agents}
+                onOpenDeploy={() => setDeployOpen(true)}
+                onInspect={(agent) => setInspectedAgentId(agent.id)}
+                onToggleStatus={handleToggleAgentStatus}
+              />
+            )}
+
+            {activeSection === 'workflows' && (
+              <WorkflowsView
+                workflows={workflows}
+                onTriggerPipeline={handleTriggerPipeline}
+              />
+            )}
+
+            {activeSection === 'tasks' && (
+              <TaskQueueView
+                tasks={tasks}
+                onOpenNewTask={() => setTaskModalOpen(true)}
+                onUpdateStatus={handleUpdateTaskStatus}
+                onDeleteTask={handleDeleteTask}
+              />
+            )}
+
+            {activeSection === 'routing' && (
+              <ModelRoutingView
+                routes={routes}
+                onUpdateRouteModel={handleUpdateRouteModel}
+                onToggleFallback={handleToggleFallback}
+              />
+            )}
+
+            {activeSection === 'evaluations' && (
+              <EvaluationsView evals={INITIAL_EVALS} />
+            )}
+
+            {activeSection === 'spend' && (
+              <TokenSpendView
+                agents={agents}
+                budgetUsd={settings.monthlyBudgetUsd}
+                onChangeBudget={(monthlyBudgetUsd) => {
+                  void handleSaveSettings({ ...settings, monthlyBudgetUsd });
+                }}
+              />
+            )}
+
+            {activeSection === 'tools' && (
+              <MemoryToolsView
+                tools={tools}
+                onToggleRoleTool={handleToggleRoleTool}
+              />
+            )}
+
+            {activeSection === 'api' && (
+              <ApiExplorerView onMutationSuccess={hydrateFromApi} />
+            )}
+
+            {activeSection === 'logs' && (
+              <AuditLogsView
+                activity={activity}
+                onExportJson={handleExportSnapshot}
+              />
+            )}
+
+            {activeSection === 'settings' && (
+              <SettingsView
+                settings={settings}
+                onSave={handleSaveSettings}
+                onResetDefaults={handleResetDefaults}
+              />
+            )}
+          </div>
+        </main>
+      </div>
+
+      {/* Modals & Agent Inspector */}
+      <DeployAgentModal
+        open={deployOpen}
+        onClose={() => setDeployOpen(false)}
+        onDeploy={handleDeployAgent}
+      />
+      <QueueTaskModal
+        open={taskModalOpen}
+        agents={agents}
+        workflows={workflows}
+        onClose={() => setTaskModalOpen(false)}
+        onAddTask={handleAddTask}
+      />
+      <TriggerWorkflowModal
+        open={workflowModalOpen}
+        workflows={workflows}
+        onClose={() => setWorkflowModalOpen(false)}
+        onTrigger={handleTriggerPipeline}
+      />
+      <AgentInspectorDrawer
+        agent={inspectedAgent}
+        onClose={() => setInspectedAgentId(null)}
+        onToggleStatus={handleToggleAgentStatus}
+        onRunTest={handleRunAgentTest}
+        onDelete={handleDeleteAgent}
+      />
+
+      {/* Action feedback toast */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0d2148] border border-sky-400/40 shadow-2xl text-xs font-medium text-white"
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+          <span>{toast}</span>
+        </div>
+      )}
+    </div>
+  );
+}
