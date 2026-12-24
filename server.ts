@@ -6,6 +6,7 @@ import { createServer as createViteServer } from 'vite';
 import {
   INITIAL_ACTIVITY,
   INITIAL_AGENTS,
+  INITIAL_APPLICATIONS,
   INITIAL_EVALS,
   INITIAL_NOTIFICATIONS,
   INITIAL_ROUTES,
@@ -21,8 +22,10 @@ import type {
   AgentRole,
   AgentTask,
   AppNotification,
+  ApplicationStatus,
   AppSettings,
   ModelRoute,
+  ProjectApplication,
   TaskStatus,
   ToolPermission,
   WorkflowPipeline,
@@ -37,6 +40,7 @@ const DATA_FILE = path.resolve(DATA_DIR, 'elfabrix-openclaw-state.json');
 interface ServerState {
   settings: AppSettings;
   agents: AgentRecord[];
+  applications: ProjectApplication[];
   tasks: AgentTask[];
   workflows: WorkflowPipeline[];
   activity: ActivityEvent[];
@@ -49,6 +53,7 @@ function createInitialState(): ServerState {
   return {
     settings: { ...INITIAL_SETTINGS },
     agents: structuredClone(INITIAL_AGENTS),
+    applications: structuredClone(INITIAL_APPLICATIONS),
     tasks: structuredClone(INITIAL_TASKS),
     workflows: structuredClone(INITIAL_WORKFLOWS),
     activity: structuredClone(INITIAL_ACTIVITY),
@@ -66,6 +71,9 @@ function loadState(): ServerState {
       return {
         settings: { ...fallback.settings, ...parsed.settings },
         agents: Array.isArray(parsed.agents) ? parsed.agents : fallback.agents,
+        applications: Array.isArray(parsed.applications)
+          ? parsed.applications
+          : fallback.applications,
         tasks: Array.isArray(parsed.tasks) ? parsed.tasks : fallback.tasks,
         workflows: Array.isArray(parsed.workflows) ? parsed.workflows : fallback.workflows,
         activity: Array.isArray(parsed.activity) ? parsed.activity : fallback.activity,
@@ -140,6 +148,13 @@ const VALID_AGENT_STATUSES = new Set<AgentRecord['status']>([
   'Idle',
   'Paused',
   'Degraded',
+]);
+
+const VALID_APP_STATUSES = new Set<ApplicationStatus>([
+  'Active',
+  'Staging',
+  'Planning',
+  'Paused',
 ]);
 
 async function startServer() {
@@ -447,6 +462,138 @@ async function startServer() {
       return;
     }
     state.tasks = state.tasks.filter((t) => t.id !== req.params.id);
+    persistState();
+    res.json({ deleted: true, id: req.params.id });
+  });
+
+  // Multi-Agent Project Applications endpoints
+  app.get('/api/applications', (req: Request, res: Response) => {
+    const { status, q } = req.query;
+    let items = state.applications;
+    if (typeof status === 'string' && status && status !== 'All') {
+      items = items.filter((a) => a.status === status);
+    }
+    if (typeof q === 'string' && q.trim()) {
+      const term = q.trim().toLowerCase();
+      items = items.filter(
+        (a) =>
+          a.name.toLowerCase().includes(term) ||
+          a.code.toLowerCase().includes(term) ||
+          a.owner.toLowerCase().includes(term)
+      );
+    }
+    res.json({ count: items.length, data: items });
+  });
+
+  app.post('/api/applications', (req: Request, res: Response) => {
+    const body = req.body as Partial<ProjectApplication>;
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name || name.length > 100) {
+      res.status(400).json({ error: 'Valid application name (1-100 chars) is required' });
+      return;
+    }
+    const workflow =
+      state.workflows.find((w) => w.id === body.workflowId) ?? state.workflows[0];
+    const codeNum = String(state.applications.length + 1).padStart(2, '0');
+    const created: ProjectApplication = {
+      id: `app-${Date.now()}`,
+      name,
+      code: `EFX-APP-${codeNum}`,
+      owner:
+        typeof body.owner === 'string' && body.owner.trim()
+          ? body.owner.trim()
+          : state.settings.operatorName,
+      status:
+        body.status && VALID_APP_STATUSES.has(body.status) ? body.status : 'Planning',
+      summary:
+        typeof body.summary === 'string' && body.summary.trim()
+          ? body.summary.trim()
+          : 'Coordinated multi-agent project application.',
+      assignedAgentIds: Array.isArray(body.assignedAgentIds)
+        ? body.assignedAgentIds.filter((id): id is string => typeof id === 'string')
+        : [],
+      workflowId: workflow?.id ?? '',
+      workflowName: workflow?.name ?? 'Custom Pipeline',
+      completionPct: 0,
+      tasksCompleted: 0,
+      totalTasks: 12,
+      budgetUsd:
+        typeof body.budgetUsd === 'number' && Number.isFinite(body.budgetUsd)
+          ? Math.max(200, Math.round(body.budgetUsd))
+          : 1200,
+      spentUsd: 0,
+      dueDate:
+        typeof body.dueDate === 'string' && body.dueDate.trim() ? body.dueDate.trim() : 'TBD',
+      lastRun: 'Not run yet',
+      apiEndpoint: workflow ? `/api/workflows/${workflow.id}/run` : '/api/workflows',
+    };
+    state.applications = [created, ...state.applications];
+    logActivity('Project application created', `${created.name} · ${created.code}`, 'deploy');
+    persistState();
+    res.status(201).json(created);
+  });
+
+  app.patch('/api/applications/:id', (req: Request, res: Response) => {
+    const idx = state.applications.findIndex((a) => a.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Project application not found' });
+      return;
+    }
+    const existing = state.applications[idx];
+    const body = req.body as Partial<ProjectApplication>;
+    const nextStatus =
+      body.status && VALID_APP_STATUSES.has(body.status) ? body.status : existing.status;
+
+    const updated: ProjectApplication = {
+      ...existing,
+      status: nextStatus,
+      completionPct:
+        typeof body.completionPct === 'number'
+          ? Math.max(0, Math.min(100, Math.round(body.completionPct)))
+          : existing.completionPct,
+    };
+    state.applications[idx] = updated;
+    if (body.status && body.status !== existing.status) {
+      logActivity(
+        nextStatus === 'Paused' ? 'Application paused' : 'Application status updated',
+        `${updated.name} → ${nextStatus}`,
+        'route'
+      );
+    }
+    persistState();
+    res.json(updated);
+  });
+
+  app.post('/api/applications/:id/launch', (req: Request, res: Response) => {
+    const idx = state.applications.findIndex((a) => a.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Project application not found' });
+      return;
+    }
+    const existing = state.applications[idx];
+    const nextTasksCompleted = Math.min(existing.totalTasks, existing.tasksCompleted + 1);
+    const nextPct = Math.round((nextTasksCompleted / Math.max(existing.totalTasks, 1)) * 100);
+    const updated: ProjectApplication = {
+      ...existing,
+      lastRun: 'Just now',
+      tasksCompleted: nextTasksCompleted,
+      completionPct: nextPct,
+      spentUsd: existing.spentUsd + 18,
+    };
+    state.applications[idx] = updated;
+    logActivity('Project application launched', `${updated.name} · ${updated.workflowName}`, 'complete', 'Atlas');
+    persistState();
+    res.json({ ok: true, application: updated });
+  });
+
+  app.delete('/api/applications/:id', (req: Request, res: Response) => {
+    const target = state.applications.find((a) => a.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'Project application not found' });
+      return;
+    }
+    state.applications = state.applications.filter((a) => a.id !== req.params.id);
+    logActivity('Project application removed', `${target.name} · ${target.code}`, 'alert');
     persistState();
     res.json({ deleted: true, id: req.params.id });
   });

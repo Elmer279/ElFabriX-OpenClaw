@@ -1,6 +1,7 @@
 export type NavSection =
   | 'dashboard'
   | 'agents'
+  | 'applications'
   | 'workflows'
   | 'tasks'
   | 'routing'
@@ -165,4 +166,26 @@ export interface AppNotification {
   time: string;
   read: boolean;
   section: NavSection;
+}
+
+export type ApplicationStatus = 'Active' | 'Staging' | 'Planning' | 'Paused';
+
+export interface ProjectApplication {
+  id: string;
+  name: string;
+  code: string;
+  owner: string;
+  status: ApplicationStatus;
+  summary: string;
+  assignedAgentIds: string[];
+  workflowId: string;
+  workflowName: string;
+  completionPct: number;
+  tasksCompleted: number;
+  totalTasks: number;
+  budgetUsd: number;
+  spentUsd: number;
+  dueDate: string;
+  lastRun: string;
+  apiEndpoint: string;
 }

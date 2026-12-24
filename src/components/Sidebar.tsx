@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Coins,
   ExternalLink,
+  FolderKanban,
   Gauge,
   GitBranch,
   HelpCircle,
@@ -26,6 +27,7 @@ interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
   activeAgentCount: number;
+  applicationCount: number;
   queuedTaskCount: number;
   onQuickLink: (label: string) => void;
 }
@@ -44,6 +46,7 @@ export function Sidebar({
   mobileOpen,
   onCloseMobile,
   activeAgentCount,
+  applicationCount,
   queuedTaskCount,
   onQuickLink,
 }: SidebarProps) {
@@ -51,6 +54,12 @@ export function Sidebar({
 
   const navItems: NavItemDef[] = [
     { id: 'agents', label: 'Agent Registry', icon: Bot, count: activeAgentCount },
+    {
+      id: 'applications',
+      label: 'Multi-Agent Project Application',
+      icon: FolderKanban,
+      count: applicationCount,
+    },
     {
       id: 'workflows',
       label: 'Workflows',
@@ -89,7 +98,7 @@ export function Sidebar({
   };
 
   const content = (
-    <aside className="flex flex-col h-full w-[248px] bg-[#071128] border-r border-[#1a2e5a]/70 text-slate-200 select-none">
+    <aside className="flex flex-col h-full w-[280px] bg-[#071128] border-r border-[#1a2e5a]/70 text-slate-200 select-none">
       {/* Mobile close bar */}
       <div className="flex items-center justify-between px-4 pt-4 pb-2 lg:hidden">
         <span className="text-sm font-semibold text-white">Navigation</span>
@@ -139,11 +148,12 @@ export function Sidebar({
                       handleSelect(item.id);
                       if (hasSub) toggleExpand(item.id);
                     }}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[13.5px] font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                       isActive
                         ? 'bg-sky-500/18 text-white border border-sky-400/30'
                         : 'text-slate-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
                     }`}
+                    title={item.label}
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <Icon

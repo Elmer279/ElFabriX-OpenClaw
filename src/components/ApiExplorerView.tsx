@@ -94,6 +94,40 @@ const ENDPOINTS: EndpointSpec[] = [
     ),
   },
   {
+    id: 'apps-list',
+    group: 'Applications',
+    method: 'GET',
+    path: '/api/applications',
+    description: 'List all Multi-Agent Project Applications and their delivery progress.',
+  },
+  {
+    id: 'apps-create',
+    group: 'Applications',
+    method: 'POST',
+    path: '/api/applications',
+    description: 'Create a new Multi-Agent Project Application staffed by OpenClaw agents.',
+    sampleBody: JSON.stringify(
+      {
+        name: 'SupportDesk Copilot',
+        owner: 'ElFabriX',
+        status: 'Planning',
+        budgetUsd: 1200,
+        workflowId: 'wf-incident',
+        assignedAgentIds: ['ag-atlas', 'ag-lumen'],
+      },
+      null,
+      2
+    ),
+  },
+  {
+    id: 'apps-launch',
+    group: 'Applications',
+    method: 'POST',
+    path: '/api/applications/app-codepilot/launch',
+    description: 'Trigger an execution run for a project application.',
+    sampleBody: JSON.stringify({}, null, 2),
+  },
+  {
     id: 'workflows-list',
     group: 'Workflows',
     method: 'GET',

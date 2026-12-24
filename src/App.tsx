@@ -25,10 +25,12 @@ import {
   WorkflowsView,
 } from './components/ModulesViews';
 import { OverviewView } from './components/OverviewView';
+import { ProjectApplicationsView } from './components/ProjectApplicationsView';
 import { Sidebar } from './components/Sidebar';
 import {
   INITIAL_ACTIVITY,
   INITIAL_AGENTS,
+  INITIAL_APPLICATIONS,
   INITIAL_DISPATCHES,
   INITIAL_EVALS,
   INITIAL_NOTIFICATIONS,
@@ -45,9 +47,11 @@ import type {
   AgentRole,
   AgentTask,
   AppNotification,
+  ApplicationStatus,
   AppSettings,
   ModelRoute,
   NavSection,
+  ProjectApplication,
   TaskStatus,
   ToolPermission,
   WorkflowPipeline,
@@ -59,6 +63,7 @@ const STORAGE_KEY = 'elfabrix-openclaw-state-v2';
 interface PersistedState {
   settings: AppSettings;
   agents: AgentRecord[];
+  applications: ProjectApplication[];
   tasks: AgentTask[];
   workflows: WorkflowPipeline[];
   activity: ActivityEvent[];
@@ -104,6 +109,9 @@ export default function App() {
 
   const [settings, setSettings] = useState<AppSettings>(fallback?.settings ?? INITIAL_SETTINGS);
   const [agents, setAgents] = useState<AgentRecord[]>(fallback?.agents ?? INITIAL_AGENTS);
+  const [applications, setApplications] = useState<ProjectApplication[]>(
+    fallback?.applications ?? INITIAL_APPLICATIONS
+  );
   const [tasks, setTasks] = useState<AgentTask[]>(fallback?.tasks ?? INITIAL_TASKS);
   const [workflows, setWorkflows] = useState<WorkflowPipeline[]>(
     fallback?.workflows ?? INITIAL_WORKFLOWS
@@ -141,6 +149,7 @@ export default function App() {
       const data = (await res.json()) as Partial<PersistedState>;
       if (data.settings) setSettings(data.settings);
       if (Array.isArray(data.agents)) setAgents(data.agents);
+      if (Array.isArray(data.applications)) setApplications(data.applications);
       if (Array.isArray(data.tasks)) setTasks(data.tasks);
       if (Array.isArray(data.workflows)) setWorkflows(data.workflows);
       if (Array.isArray(data.activity)) setActivity(data.activity);
@@ -162,6 +171,7 @@ export default function App() {
       const payload: PersistedState = {
         settings,
         agents,
+        applications,
         tasks,
         workflows: workflows.map((wf) => ({ ...wf, isRunning: false })),
         activity,
@@ -173,7 +183,7 @@ export default function App() {
     } catch {
       // Ignore storage quota issues
     }
-  }, [settings, agents, tasks, workflows, activity, routes, tools, notifications]);
+  }, [settings, agents, applications, tasks, workflows, activity, routes, tools, notifications]);
 
   const appendActivity = (
     title: string,
@@ -504,6 +514,116 @@ export default function App() {
     }
   };
 
+  const handleCreateApplication = async (draft: {
+    name: string;
+    owner: string;
+    status: ApplicationStatus;
+    summary: string;
+    assignedAgentIds: string[];
+    workflowId: string;
+    budgetUsd: number;
+    dueDate: string;
+  }) => {
+    try {
+      const res = await fetch('/api/applications', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(draft),
+      });
+      if (res.ok) {
+        await hydrateFromApi();
+        showToast(`Created ${draft.name}`);
+        return;
+      }
+    } catch {
+      // Fall back to local mutation
+    }
+    const wf = workflows.find((w) => w.id === draft.workflowId) ?? workflows[0];
+    const created: ProjectApplication = {
+      id: `app-${Date.now()}`,
+      code: `EFX-APP-${String(applications.length + 1).padStart(2, '0')}`,
+      name: draft.name,
+      owner: draft.owner,
+      status: draft.status,
+      summary: draft.summary,
+      assignedAgentIds: draft.assignedAgentIds,
+      workflowId: wf?.id ?? '',
+      workflowName: wf?.name ?? 'Custom Pipeline',
+      completionPct: 0,
+      tasksCompleted: 0,
+      totalTasks: 12,
+      budgetUsd: draft.budgetUsd,
+      spentUsd: 0,
+      dueDate: draft.dueDate,
+      lastRun: 'Not run yet',
+      apiEndpoint: wf ? `/api/workflows/${wf.id}/run` : '/api/workflows',
+    };
+    setApplications((prev) => [created, ...prev]);
+    appendActivity('Project application created', `${created.name} · ${created.code}`, 'deploy');
+    showToast(`Created ${created.name}`);
+  };
+
+  const handleToggleApplicationStatus = async (id: string) => {
+    const target = applications.find((a) => a.id === id);
+    if (!target) return;
+    const nextStatus: ApplicationStatus = target.status === 'Paused' ? 'Active' : 'Paused';
+    setApplications((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, status: nextStatus } : a))
+    );
+    showToast(`${target.name} is now ${nextStatus}`);
+    try {
+      const res = await fetch(`/api/applications/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (res.ok) await hydrateFromApi();
+    } catch {
+      // Keep local update
+    }
+  };
+
+  const handleLaunchApplication = async (id: string) => {
+    const target = applications.find((a) => a.id === id);
+    if (!target) return;
+    showToast(`Launched ${target.name}`);
+    try {
+      const res = await fetch(`/api/applications/${id}/launch`, { method: 'POST' });
+      if (res.ok) {
+        await hydrateFromApi();
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+    setApplications((prev) =>
+      prev.map((a) => {
+        if (a.id !== id) return a;
+        const nextTasks = Math.min(a.totalTasks, a.tasksCompleted + 1);
+        return {
+          ...a,
+          tasksCompleted: nextTasks,
+          completionPct: Math.round((nextTasks / Math.max(a.totalTasks, 1)) * 100),
+          spentUsd: a.spentUsd + 18,
+          lastRun: 'Just now',
+        };
+      })
+    );
+    appendActivity('Project application launched', `${target.name} · ${target.workflowName}`, 'complete', 'Atlas');
+  };
+
+  const handleDeleteApplication = async (id: string) => {
+    const target = applications.find((a) => a.id === id);
+    setApplications((prev) => prev.filter((a) => a.id !== id));
+    if (target) showToast(`Removed ${target.name}`);
+    try {
+      const res = await fetch(`/api/applications/${id}`, { method: 'DELETE' });
+      if (res.ok) await hydrateFromApi();
+    } catch {
+      // Keep local update
+    }
+  };
+
   const handleResetDefaults = async () => {
     localStorage.removeItem(STORAGE_KEY);
     try {
@@ -518,6 +638,7 @@ export default function App() {
     }
     setSettings(INITIAL_SETTINGS);
     setAgents(INITIAL_AGENTS);
+    setApplications(INITIAL_APPLICATIONS);
     setTasks(INITIAL_TASKS);
     setWorkflows(INITIAL_WORKFLOWS);
     setActivity(INITIAL_ACTIVITY);
@@ -565,6 +686,7 @@ export default function App() {
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
           activeAgentCount={activeAgentCount}
+          applicationCount={applications.length}
           queuedTaskCount={queuedTaskCount}
           onQuickLink={(label) => {
             if (label === 'Gateway API') {
@@ -603,6 +725,19 @@ export default function App() {
                 onOpenDeploy={() => setDeployOpen(true)}
                 onInspect={(agent) => setInspectedAgentId(agent.id)}
                 onToggleStatus={handleToggleAgentStatus}
+              />
+            )}
+
+            {activeSection === 'applications' && (
+              <ProjectApplicationsView
+                applications={applications}
+                agents={agents}
+                workflows={workflows}
+                onCreate={handleCreateApplication}
+                onToggleStatus={handleToggleApplicationStatus}
+                onLaunch={handleLaunchApplication}
+                onDelete={handleDeleteApplication}
+                onOpenWorkflows={() => setActiveSection('workflows')}
               />
             )}
 
