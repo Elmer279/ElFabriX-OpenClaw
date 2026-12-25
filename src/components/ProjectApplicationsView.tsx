@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Database,
   Download,
-  ExternalLink,
   FileText,
   FolderKanban,
   GitBranch,
@@ -35,17 +34,23 @@ import {
 import type {
   AgentRecord,
   ApplicationStatus,
+  ModelRoute,
   ProjectApplication,
   WorkflowPipeline,
 } from '../types';
 import { downloadCsv } from '../utils/export';
 import { HeroBannerBackdrop } from './OpenClawArt';
+import { OutputTab } from './OutputTab';
+import { RoutingMeshTab } from './RoutingMeshTab';
 import { SpecInputEnhancer } from './SpecInputEnhancer';
 
 interface ProjectApplicationsViewProps {
   applications: ProjectApplication[];
   agents: AgentRecord[];
   workflows: WorkflowPipeline[];
+  routes: ModelRoute[];
+  onUpdateRouteModel: (id: string, model: string) => void;
+  onToggleFallback: (id: string) => void;
   onCreate: (draft: {
     name: string;
     owner: string;
@@ -65,11 +70,13 @@ interface ProjectApplicationsViewProps {
 type WorkspaceTab =
   | 'input'
   | 'integrations'
+  | 'routing'
   | 'agents'
   | 'gates'
   | 'quality'
   | 'memory'
   | 'appendix'
+  | 'output'
   | 'projects';
 
 const ACCENT_STYLES: Record<OpenClawSpecialist['accent'], { ring: string; label: string }> = {
@@ -117,6 +124,9 @@ export function ProjectApplicationsView({
   applications,
   agents,
   workflows,
+  routes,
+  onUpdateRouteModel,
+  onToggleFallback,
   onCreate,
   onToggleStatus,
   onLaunch,
@@ -277,11 +287,13 @@ export function ProjectApplicationsView({
   const tabs: { id: WorkspaceTab; label: string }[] = [
     { id: 'input', label: 'A. User Input' },
     { id: 'integrations', label: 'B. Integrations' },
-    { id: 'agents', label: 'C. Specialist Agents' },
-    { id: 'gates', label: 'D. Gates' },
-    { id: 'quality', label: 'E. QA & AC1–AC8' },
-    { id: 'memory', label: 'F. Memory' },
-    { id: 'appendix', label: 'G. Final & Appendix A' },
+    { id: 'routing', label: 'C. Routing Mesh' },
+    { id: 'agents', label: 'D. Specialist Agents' },
+    { id: 'gates', label: 'E. Gates' },
+    { id: 'quality', label: 'F. QA & AC1–AC8' },
+    { id: 'memory', label: 'G. Memory' },
+    { id: 'appendix', label: 'H. Final & Appendix A' },
+    { id: 'output', label: 'I. Output' },
     { id: 'projects', label: `Projects (${applications.length})` },
   ];
 
@@ -312,10 +324,7 @@ export function ProjectApplicationsView({
       <div className="relative rounded-2xl overflow-hidden border border-sky-400/28 shadow-xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <HeroBannerBackdrop />
         <div className="relative z-10 max-w-2xl">
-          <p className="text-xs font-medium text-sky-200/90">
-            Complete Implementation Instructions · Sections 1–12 &amp; Appendix A
-          </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-1">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
             Multi-Agent Project Application
           </h1>
           <p className="text-xs sm:text-[13px] text-slate-200/90 mt-1.5 leading-relaxed">
@@ -324,16 +333,6 @@ export function ProjectApplicationsView({
         </div>
 
         <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0">
-          <a
-            href={SOURCE_PDF_PATH}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#081533]/85 border border-sky-300/35 text-sky-100 hover:bg-[#0e2452] inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <FileText className="w-3.5 h-3.5" />
-            Source PDF
-            <ExternalLink className="w-3 h-3 opacity-80" />
-          </a>
           <button
             type="button"
             onClick={() => {
@@ -348,7 +347,7 @@ export function ProjectApplicationsView({
         </div>
       </div>
 
-      {/* Section 10 Main Agent Dashboard Navigation Bar (A–G + Projects) */}
+      {/* Section 10 Main Agent Dashboard Navigation Bar (A–I + Projects) */}
       <div className="panel-surface rounded-2xl p-1.5 overflow-x-auto">
         <div className="flex items-center gap-1 min-w-max">
           {tabs.map((item) => (
@@ -470,7 +469,17 @@ export function ProjectApplicationsView({
         </div>
       )}
 
-      {/* TAB C: 6 OpenClaw Specialist Agents (Section 5 & Appendix A) */}
+      {/* TAB C: Routing Mesh */}
+      {tab === 'routing' && (
+        <RoutingMeshTab
+          routes={routes}
+          onUpdateRouteModel={onUpdateRouteModel}
+          onToggleFallback={onToggleFallback}
+          onInspectSpecialist={setSelectedSpecialist}
+        />
+      )}
+
+      {/* TAB D: 6 OpenClaw Specialist Agents (Section 5 & Appendix A) */}
       {tab === 'agents' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {OPENCLAW_SPECIALISTS.map((sp) => {
@@ -523,7 +532,7 @@ export function ProjectApplicationsView({
         </div>
       )}
 
-      {/* TAB D: Workflow & Acceptance Gates (Section 8) */}
+      {/* TAB E: Workflow & Acceptance Gates (Section 8) */}
       {tab === 'gates' && (
         <div className="panel-surface rounded-2xl p-5 space-y-4">
           <div>
@@ -608,7 +617,7 @@ export function ProjectApplicationsView({
         </div>
       )}
 
-      {/* TAB E: Quality Assurance & Inquiry Desk AC1–AC8 (Section 9) */}
+      {/* TAB F: Quality Assurance & Inquiry Desk AC1–AC8 (Section 9) */}
       {tab === 'quality' && (
         <div className="space-y-4">
           <div className="panel-surface rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -684,7 +693,7 @@ export function ProjectApplicationsView({
         </div>
       )}
 
-      {/* TAB F: Memory & Knowledge Management (Section 7) */}
+      {/* TAB G: Memory & Knowledge Management (Section 7) */}
       {tab === 'memory' && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -764,7 +773,7 @@ export function ProjectApplicationsView({
         </div>
       )}
 
-      {/* TAB G: Final Overview (11.2), Mandatory Directive (12), & Verbatim Appendix A */}
+      {/* TAB H: Final Overview (11.2), Mandatory Directive (12), & Verbatim Appendix A */}
       {tab === 'appendix' && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -889,6 +898,17 @@ export function ProjectApplicationsView({
             </div>
           </section>
         </div>
+      )}
+
+      {/* TAB I: Output & Deliverables */}
+      {tab === 'output' && (
+        <OutputTab
+          acceptedInput={acceptedInput}
+          integrations={integrations}
+          gates={gates}
+          acs={acs}
+          onNavigateTab={(target) => setTab(target)}
+        />
       )}
 
       {/* TAB: Portfolio Multi-Agent Project Applications */}

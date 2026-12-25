@@ -752,6 +752,9 @@ export default function App() {
                 applications={applications}
                 agents={agents}
                 workflows={workflows}
+                routes={routes}
+                onUpdateRouteModel={handleUpdateRouteModel}
+                onToggleFallback={handleToggleFallback}
                 onCreate={handleCreateApplication}
                 onToggleStatus={handleToggleApplicationStatus}
                 onLaunch={handleLaunchApplication}
