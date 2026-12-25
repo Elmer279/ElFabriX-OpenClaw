@@ -71,22 +71,13 @@ type WorkspaceTab =
   | 'input'
   | 'integrations'
   | 'routing'
-  | 'agents'
   | 'gates'
   | 'quality'
+  | 'output'
+  | 'spec'
   | 'memory'
   | 'appendix'
-  | 'output'
   | 'projects';
-
-const ACCENT_STYLES: Record<OpenClawSpecialist['accent'], { ring: string; label: string }> = {
-  blue: { ring: 'border-sky-400/35 bg-sky-500/12', label: 'text-sky-300' },
-  cyan: { ring: 'border-cyan-400/35 bg-cyan-500/12', label: 'text-cyan-300' },
-  violet: { ring: 'border-violet-400/35 bg-violet-500/12', label: 'text-violet-300' },
-  emerald: { ring: 'border-emerald-400/35 bg-emerald-500/12', label: 'text-emerald-300' },
-  amber: { ring: 'border-amber-400/35 bg-amber-500/12', label: 'text-amber-300' },
-  rose: { ring: 'border-rose-400/35 bg-rose-500/12', label: 'text-rose-300' },
-};
 
 const APP_STATUS_STYLE: Record<ApplicationStatus, string> = {
   Active: 'text-emerald-300',
@@ -136,6 +127,7 @@ export function ProjectApplicationsView({
   const cached = useMemo(() => loadSpecWorkspace(), []);
 
   const [tab, setTab] = useState<WorkspaceTab>('input');
+  const [specSubTab, setSpecSubTab] = useState<'memory' | 'appendix'>('memory');
   const [acceptedInput, setAcceptedInput] = useState(cached?.acceptedInput ?? '');
   const [integrations, setIntegrations] = useState<OptionalIntegration[]>(
     cached?.integrations ?? INITIAL_OPTIONAL_INTEGRATIONS
@@ -288,12 +280,10 @@ export function ProjectApplicationsView({
     { id: 'input', label: 'A. User Input' },
     { id: 'integrations', label: 'B. Integrations' },
     { id: 'routing', label: 'C. Routing Mesh' },
-    { id: 'agents', label: 'D. Specialist Agents' },
-    { id: 'gates', label: 'E. Gates' },
-    { id: 'quality', label: 'F. QA & AC1–AC8' },
-    { id: 'memory', label: 'G. Memory' },
-    { id: 'appendix', label: 'H. Final & Appendix A' },
-    { id: 'output', label: 'I. Output' },
+    { id: 'gates', label: 'D. Gates' },
+    { id: 'quality', label: 'E. QA & AC1–AC8' },
+    { id: 'output', label: 'F. Output' },
+    { id: 'spec', label: 'G. Output Specification' },
     { id: 'projects', label: `Projects (${applications.length})` },
   ];
 
@@ -347,7 +337,7 @@ export function ProjectApplicationsView({
         </div>
       </div>
 
-      {/* Section 10 Main Agent Dashboard Navigation Bar (A–I + Projects) */}
+      {/* Section 10 Main Agent Dashboard Navigation Bar (A–G + Projects) */}
       <div className="panel-surface rounded-2xl p-1.5 overflow-x-auto">
         <div className="flex items-center gap-1 min-w-max">
           {tabs.map((item) => (
@@ -479,60 +469,7 @@ export function ProjectApplicationsView({
         />
       )}
 
-      {/* TAB D: 6 OpenClaw Specialist Agents (Section 5 & Appendix A) */}
-      {tab === 'agents' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {OPENCLAW_SPECIALISTS.map((sp) => {
-            const accent = ACCENT_STYLES[sp.accent];
-            return (
-              <section key={sp.id} className="panel-surface rounded-2xl p-5 flex flex-col gap-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <span className={`font-mono text-[11.5px] font-semibold ${accent.label}`}>
-                      {sp.agentId}
-                    </span>
-                    <h2 className="text-lg font-bold text-white mt-0.5">{sp.name}</h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedSpecialist(sp)}
-                    className={`px-3 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap ${accent.ring} text-white hover:brightness-110`}
-                  >
-                    Full Spec
-                  </button>
-                </div>
-
-                <p className="text-xs text-slate-200 leading-relaxed">{sp.soul}</p>
-
-                <div className="divide-y divide-white/[0.06] text-[11.5px]">
-                  <div className="py-2">
-                    <span className="text-slate-400">Model: </span>
-                    <span className="text-slate-100">{sp.modelSettings}</span>
-                  </div>
-                  <div className="py-2">
-                    <span className="text-slate-400">Tools: </span>
-                    <span className="font-mono text-sky-200">{sp.tools}</span>
-                  </div>
-                  <div className="py-2">
-                    <span className="text-slate-400">Permissions: </span>
-                    <span className="text-amber-200">{sp.permissions}</span>
-                  </div>
-                  <div className="py-2">
-                    <span className="text-slate-400">Output: </span>
-                    <span className="font-mono text-emerald-300">{sp.output}</span>
-                  </div>
-                  <div className="py-2">
-                    <span className="text-slate-400">Never: </span>
-                    <span className="text-rose-200">{sp.never}</span>
-                  </div>
-                </div>
-              </section>
-            );
-          })}
-        </div>
-      )}
-
-      {/* TAB E: Workflow & Acceptance Gates (Section 8) */}
+      {/* TAB D: Workflow & Acceptance Gates (Section 8) */}
       {tab === 'gates' && (
         <div className="panel-surface rounded-2xl p-5 space-y-4">
           <div>
@@ -617,7 +554,7 @@ export function ProjectApplicationsView({
         </div>
       )}
 
-      {/* TAB F: Quality Assurance & Inquiry Desk AC1–AC8 (Section 9) */}
+      {/* TAB E: Quality Assurance & Inquiry Desk AC1–AC8 (Section 9) */}
       {tab === 'quality' && (
         <div className="space-y-4">
           <div className="panel-surface rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -693,222 +630,274 @@ export function ProjectApplicationsView({
         </div>
       )}
 
-      {/* TAB G: Memory & Knowledge Management (Section 7) */}
-      {tab === 'memory' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {memoryLayers.map((layer) => (
-              <section key={layer.id} className="panel-surface rounded-2xl p-5 space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2 text-xs text-sky-300 font-medium">
-                      <Database className="w-3.5 h-3.5" />
-                      <span className="font-mono">{layer.filePath}</span>
-                    </div>
-                    <h3 className="text-base font-bold text-white mt-1">{layer.name}</h3>
-                    <p className="text-xs text-slate-400 mt-0.5">{layer.summary}</p>
-                  </div>
-                  <span className="text-[10.5px] text-slate-400 text-right shrink-0">
-                    {layer.retention}
-                  </span>
-                </div>
-
-                <div className="divide-y divide-white/[0.06]">
-                  {layer.entries.map((entry) => (
-                    <div key={entry.id} className="py-2.5 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-100">{entry.title}</span>
-                        <span className="text-[10.5px] text-slate-400 tabular-nums shrink-0">
-                          {entry.verified ? 'Verified' : 'Draft'} · {entry.date}
-                        </span>
-                      </div>
-                      <p className="text-slate-400 mt-0.5">{entry.detail}</p>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            ))}
-          </div>
-
-          <form onSubmit={addMemoryEntry} className="panel-surface rounded-2xl p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-white">Add Verified Memory Record</h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <select
-                value={newMemoryLayerId}
-                onChange={(e) => setNewMemoryLayerId(e.target.value)}
-                className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
-              >
-                {memoryLayers.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                required
-                value={newMemoryTitle}
-                onChange={(e) => setNewMemoryTitle(e.target.value)}
-                placeholder="Record title"
-                className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
-              />
-              <input
-                type="text"
-                required
-                value={newMemoryDetail}
-                onChange={(e) => setNewMemoryDetail(e.target.value)}
-                placeholder="Evidence, source URL, or decision rationale"
-                className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
-              />
-            </div>
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110"
-              >
-                Save Record
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* TAB H: Final Overview (11.2), Mandatory Directive (12), & Verbatim Appendix A */}
-      {tab === 'appendix' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {/* Section 12 Mandatory Implementation Directive */}
-            <section className="panel-surface rounded-2xl p-5 space-y-3">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-300" />
-                <h2 className="text-base font-semibold text-white">
-                  12. Mandatory Implementation Directive
-                </h2>
-              </div>
-              <ul className="space-y-2 text-xs text-slate-200">
-                {MANDATORY_DIRECTIVES.map((item, i) => (
-                  <li key={i} className="flex items-start gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 shrink-0 mt-0.5" />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-
-            {/* Section 11.2 Final Project Overview + PDF Download */}
-            <section className="panel-surface rounded-2xl p-5 flex flex-col justify-between gap-4">
-              <div className="space-y-2">
-                <h2 className="text-base font-semibold text-white">
-                  11.2 Final Project Description &amp; Source PDF
-                </h2>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  Final descriptions must be generated strictly from verified artifacts — distinguishing <strong className="text-white">proposed</strong>, <strong className="text-white">pending</strong>, <strong className="text-white">implemented</strong>, <strong className="text-white">tested</strong>, and <strong className="text-white">verified</strong> items.
-                </p>
-                <div className="pt-2 text-xs text-slate-300 space-y-1 tabular-nums">
-                  <p>Completed Gates: {completedGates} / {gates.length}</p>
-                  <p>Verified ACs: {passedAcs} / {acs.length}</p>
-                  <p>Enabled Integrations: {enabledIntegrations} / {integrations.length}</p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-white/[0.08]">
-                <a
-                  href={SOURCE_PDF_PATH}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 inline-flex items-center gap-1.5"
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  Open Full 10-Page PDF
-                </a>
-                <a
-                  href={SOURCE_PDF_PATH}
-                  download
-                  className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Download PDF
-                </a>
-              </div>
-            </section>
-          </div>
-
-          {/* Complete Appendix A Searchable Archive */}
-          <section className="panel-surface rounded-2xl p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-semibold text-white">
-                  Appendix A. Complete OpenClaw Agent Specifications
-                </h2>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Reproduces OpenClaw_Agent_Specs.md declarations verbatim for all six specialists.
-                </p>
-              </div>
-              <div className="relative w-full sm:w-64">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="search"
-                  value={appendixSearch}
-                  onChange={(e) => setAppendixSearch(e.target.value)}
-                  placeholder="Search specs, tools, CLI..."
-                  className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-4">
-              {filteredAppendix.map((sp) => (
-                <article
-                  key={sp.id}
-                  className="rounded-xl bg-[#07122a] border border-white/[0.09] p-5 space-y-3"
-                >
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <h3 className="text-base font-bold text-white">
-                      {sp.name}{' '}
-                      <span className="font-mono text-sm text-sky-300 font-medium">
-                        ({sp.agentId})
-                      </span>
-                    </h3>
-                    <span className="font-mono text-[11px] text-emerald-300">{sp.output}</span>
-                  </div>
-                  <p className="text-xs text-slate-200 leading-relaxed">
-                    <strong className="text-slate-400">Soul:</strong> {sp.soul}
-                  </p>
-                  <p className="text-xs text-slate-200 leading-relaxed">
-                    <strong className="text-slate-400">Job description:</strong> {sp.jobDescription}
-                  </p>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1.5 text-[11.5px] pt-2 border-t border-white/[0.06]">
-                    <div><strong className="text-slate-400">Model &amp; settings:</strong> <span className="text-slate-200">{sp.modelSettings}</span></div>
-                    <div><strong className="text-slate-400">Tools:</strong> <span className="font-mono text-sky-200">{sp.tools}</span></div>
-                    <div><strong className="text-slate-400">Skills:</strong> <span className="font-mono text-slate-200">{sp.skills}</span></div>
-                    <div><strong className="text-slate-400">Memory:</strong> <span className="text-slate-200">{sp.memory}</span></div>
-                    <div><strong className="text-slate-400">MCP:</strong> <span className="text-slate-200">{sp.mcp}</span></div>
-                    <div><strong className="text-slate-400">Plugins:</strong> <span className="text-slate-200">{sp.plugins}</span></div>
-                    <div><strong className="text-slate-400">Integrations:</strong> <span className="text-slate-200">{sp.integrations}</span></div>
-                    <div><strong className="text-slate-400">CLI:</strong> <span className="font-mono text-slate-200">{sp.cli}</span></div>
-                    <div><strong className="text-slate-400">Connectors:</strong> <span className="text-slate-200">{sp.connectors}</span></div>
-                    <div><strong className="text-slate-400">API:</strong> <span className="text-slate-200">{sp.api}</span></div>
-                    <div><strong className="text-slate-400">Permissions:</strong> <span className="text-amber-200">{sp.permissions}</span></div>
-                    <div><strong className="text-slate-400">Success measure:</strong> <span className="text-emerald-200">{sp.successMeasure}</span></div>
-                    <div className="md:col-span-2"><strong className="text-slate-400">Never:</strong> <span className="text-rose-200">{sp.never}</span></div>
-                    <div className="md:col-span-2"><strong className="text-slate-400">First assignment:</strong> <span className="text-slate-200">{sp.firstAssignment}</span></div>
-                  </div>
-                </article>
-              ))}
-            </div>
-          </section>
-        </div>
-      )}
-
-      {/* TAB I: Output & Deliverables */}
+      {/* TAB F: Output & Deliverables */}
       {tab === 'output' && (
         <OutputTab
           acceptedInput={acceptedInput}
           integrations={integrations}
           gates={gates}
           acs={acs}
-          onNavigateTab={(target) => setTab(target)}
+          onNavigateTab={(target) => {
+            if (target === 'memory' || target === 'appendix') {
+              setSpecSubTab(target);
+              setTab('spec');
+            } else {
+              setTab(target);
+            }
+          }}
         />
+      )}
+
+      {/* TAB G: Output Specification (contains Memory & Final & Appendix A) */}
+      {(tab === 'spec' || tab === 'memory' || tab === 'appendix') && (
+        <div className="space-y-4">
+          <div className="panel-surface rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-white">Output Specification</h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Structured memory records, Section 12 directives, Section 11.2 final project description, and verbatim Appendix A declarations.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-[#07122a] border border-white/10 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setSpecSubTab('memory');
+                  setTab('spec');
+                }}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                  (tab === 'memory' || (tab === 'spec' && specSubTab === 'memory'))
+                    ? 'nav-active-pill text-white font-semibold'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Memory
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSpecSubTab('appendix');
+                  setTab('spec');
+                }}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                  (tab === 'appendix' || (tab === 'spec' && specSubTab === 'appendix'))
+                    ? 'nav-active-pill text-white font-semibold'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Final &amp; Appendix A
+              </button>
+            </div>
+          </div>
+
+          {/* Sub-section: Memory & Knowledge Management (Section 7) */}
+          {(tab === 'memory' || (tab === 'spec' && specSubTab === 'memory')) && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {memoryLayers.map((layer) => (
+                  <section key={layer.id} className="panel-surface rounded-2xl p-5 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 text-xs text-sky-300 font-medium">
+                          <Database className="w-3.5 h-3.5" />
+                          <span className="font-mono">{layer.filePath}</span>
+                        </div>
+                        <h3 className="text-base font-bold text-white mt-1">{layer.name}</h3>
+                        <p className="text-xs text-slate-400 mt-0.5">{layer.summary}</p>
+                      </div>
+                      <span className="text-[10.5px] text-slate-400 text-right shrink-0">
+                        {layer.retention}
+                      </span>
+                    </div>
+
+                    <div className="divide-y divide-white/[0.06]">
+                      {layer.entries.map((entry) => (
+                        <div key={entry.id} className="py-2.5 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-100">{entry.title}</span>
+                            <span className="text-[10.5px] text-slate-400 tabular-nums shrink-0">
+                              {entry.verified ? 'Verified' : 'Draft'} · {entry.date}
+                            </span>
+                          </div>
+                          <p className="text-slate-400 mt-0.5">{entry.detail}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                ))}
+              </div>
+
+              <form onSubmit={addMemoryEntry} className="panel-surface rounded-2xl p-5 space-y-3">
+                <h3 className="text-sm font-semibold text-white">Add Verified Memory Record</h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <select
+                    value={newMemoryLayerId}
+                    onChange={(e) => setNewMemoryLayerId(e.target.value)}
+                    className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                  >
+                    {memoryLayers.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    required
+                    value={newMemoryTitle}
+                    onChange={(e) => setNewMemoryTitle(e.target.value)}
+                    placeholder="Record title"
+                    className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={newMemoryDetail}
+                    onChange={(e) => setNewMemoryDetail(e.target.value)}
+                    placeholder="Evidence, source URL, or decision rationale"
+                    className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110"
+                  >
+                    Save Record
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* Sub-section: Final Overview (11.2), Mandatory Directive (12), & Verbatim Appendix A */}
+          {(tab === 'appendix' || (tab === 'spec' && specSubTab === 'appendix')) && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {/* Section 12 Mandatory Implementation Directive */}
+                <section className="panel-surface rounded-2xl p-5 space-y-3">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-300" />
+                    <h2 className="text-base font-semibold text-white">
+                      12. Mandatory Implementation Directive
+                    </h2>
+                  </div>
+                  <ul className="space-y-2 text-xs text-slate-200">
+                    {MANDATORY_DIRECTIVES.map((item, i) => (
+                      <li key={i} className="flex items-start gap-2">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 shrink-0 mt-0.5" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+
+                {/* Section 11.2 Final Project Overview + PDF Download */}
+                <section className="panel-surface rounded-2xl p-5 flex flex-col justify-between gap-4">
+                  <div className="space-y-2">
+                    <h2 className="text-base font-semibold text-white">
+                      11.2 Final Project Description &amp; Source PDF
+                    </h2>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      Final descriptions must be generated strictly from verified artifacts — distinguishing <strong className="text-white">proposed</strong>, <strong className="text-white">pending</strong>, <strong className="text-white">implemented</strong>, <strong className="text-white">tested</strong>, and <strong className="text-white">verified</strong> items.
+                    </p>
+                    <div className="pt-2 text-xs text-slate-300 space-y-1 tabular-nums">
+                      <p>Completed Gates: {completedGates} / {gates.length}</p>
+                      <p>Verified ACs: {passedAcs} / {acs.length}</p>
+                      <p>Enabled Integrations: {enabledIntegrations} / {integrations.length}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-white/[0.08]">
+                    <a
+                      href={SOURCE_PDF_PATH}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 inline-flex items-center gap-1.5"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      Open Full 10-Page PDF
+                    </a>
+                    <a
+                      href={SOURCE_PDF_PATH}
+                      download
+                      className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download PDF
+                    </a>
+                  </div>
+                </section>
+              </div>
+
+              {/* Complete Appendix A Searchable Archive */}
+              <section className="panel-surface rounded-2xl p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold text-white">
+                      Appendix A. Complete OpenClaw Agent Specifications
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Reproduces OpenClaw_Agent_Specs.md declarations verbatim for all six specialists.
+                    </p>
+                  </div>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="search"
+                      value={appendixSearch}
+                      onChange={(e) => setAppendixSearch(e.target.value)}
+                      placeholder="Search specs, tools, CLI..."
+                      className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  {filteredAppendix.map((sp) => (
+                    <article
+                      key={sp.id}
+                      className="rounded-xl bg-[#07122a] border border-white/[0.09] p-5 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <h3 className="text-base font-bold text-white">
+                          {sp.name}{' '}
+                          <span className="font-mono text-sm text-sky-300 font-medium">
+                            ({sp.agentId})
+                          </span>
+                        </h3>
+                        <span className="font-mono text-[11px] text-emerald-300">{sp.output}</span>
+                      </div>
+                      <p className="text-xs text-slate-200 leading-relaxed">
+                        <strong className="text-slate-400">Soul:</strong> {sp.soul}
+                      </p>
+                      <p className="text-xs text-slate-200 leading-relaxed">
+                        <strong className="text-slate-400">Job description:</strong> {sp.jobDescription}
+                      </p>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1.5 text-[11.5px] pt-2 border-t border-white/[0.06]">
+                        <div><strong className="text-slate-400">Model &amp; settings:</strong> <span className="text-slate-200">{sp.modelSettings}</span></div>
+                        <div><strong className="text-slate-400">Tools:</strong> <span className="font-mono text-sky-200">{sp.tools}</span></div>
+                        <div><strong className="text-slate-400">Skills:</strong> <span className="font-mono text-slate-200">{sp.skills}</span></div>
+                        <div><strong className="text-slate-400">Memory:</strong> <span className="text-slate-200">{sp.memory}</span></div>
+                        <div><strong className="text-slate-400">MCP:</strong> <span className="text-slate-200">{sp.mcp}</span></div>
+                        <div><strong className="text-slate-400">Plugins:</strong> <span className="text-slate-200">{sp.plugins}</span></div>
+                        <div><strong className="text-slate-400">Integrations:</strong> <span className="text-slate-200">{sp.integrations}</span></div>
+                        <div><strong className="text-slate-400">CLI:</strong> <span className="font-mono text-slate-200">{sp.cli}</span></div>
+                        <div><strong className="text-slate-400">Connectors:</strong> <span className="text-slate-200">{sp.connectors}</span></div>
+                        <div><strong className="text-slate-400">API:</strong> <span className="text-slate-200">{sp.api}</span></div>
+                        <div><strong className="text-slate-400">Permissions:</strong> <span className="text-amber-200">{sp.permissions}</span></div>
+                        <div><strong className="text-slate-400">Success measure:</strong> <span className="text-emerald-200">{sp.successMeasure}</span></div>
+                        <div className="md:col-span-2"><strong className="text-slate-400">Never:</strong> <span className="text-rose-200">{sp.never}</span></div>
+                        <div className="md:col-span-2"><strong className="text-slate-400">First assignment:</strong> <span className="text-slate-200">{sp.firstAssignment}</span></div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            </div>
+          )}
+        </div>
       )}
 
       {/* TAB: Portfolio Multi-Agent Project Applications */}

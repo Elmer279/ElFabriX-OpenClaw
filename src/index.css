@@ -349,3 +349,412 @@
   }
 }
 
+/* Full-body Pixar 3D character animations */
+@keyframes mesh-char-breathe {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-4.5px) scale(1.022);
+  }
+}
+
+@keyframes mesh-char-wave {
+  0% {
+    transform: translateY(0px) scale(1);
+  }
+  30% {
+    transform: translateY(-10px) scale(1.06);
+  }
+  65% {
+    transform: translateY(-2px) scale(1.025);
+  }
+  100% {
+    transform: translateY(-4px) scale(1.035);
+  }
+}
+
+@keyframes mesh-pedestal-glow {
+  0%,
+  100% {
+    opacity: 0.42;
+    transform: scaleX(0.94);
+  }
+  50% {
+    opacity: 0.92;
+    transform: scaleX(1.08);
+  }
+}
+
+.mesh-char-img {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mesh-char-idle {
+  animation: mesh-char-breathe var(--char-dur, 4.4s) ease-in-out var(--char-delay, 0s) infinite;
+}
+
+.mesh-char-dispatch {
+  animation: mesh-char-wave 680ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mesh-char-wrap:hover .mesh-char-img {
+  transform: translateY(-6px) scale(1.055);
+  filter: brightness(1.08) saturate(1.08);
+}
+
+.mesh-inspector-char {
+  animation: mesh-char-breathe 4.6s ease-in-out infinite;
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mesh-pedestal-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mesh-pedestal-glow var(--char-dur, 3.8s) ease-in-out var(--char-delay, 0s) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mesh-char-idle,
+  .mesh-char-dispatch,
+  .mesh-inspector-char,
+  .mesh-pedestal-pulse,
+  .office-char-alive,
+  .office-task-float,
+  .office-floor-ring,
+  .office-desk-jump {
+    animation: none !important;
+  }
+}
+
+/* 3D Pixar Office Stage animations */
+@keyframes office-char-sway {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg) scale(1);
+  }
+  25% {
+    transform: translateY(-3px) rotate(0.7deg) scale(1.015);
+  }
+  50% {
+    transform: translateY(-5px) rotate(0deg) scale(1.022);
+  }
+  75% {
+    transform: translateY(-2.5px) rotate(-0.7deg) scale(1.012);
+  }
+}
+
+@keyframes office-task-hover {
+  0%,
+  100% {
+    transform: translate(-50%, 0px);
+  }
+  50% {
+    transform: translate(-50%, -3.5px);
+  }
+}
+
+@keyframes office-floor-pulse {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(0.92);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.12);
+    opacity: 0.88;
+  }
+}
+
+@keyframes office-dispatch-jump {
+  0% {
+    transform: translateY(0px) scale(1);
+  }
+  30% {
+    transform: translateY(-14px) scale(1.09);
+  }
+  62% {
+    transform: translateY(-3px) scale(1.03);
+  }
+  100% {
+    transform: translateY(-6px) scale(1.05);
+  }
+}
+
+.office-stage-perspective {
+  perspective: 1400px;
+}
+
+.office-stage-plane {
+  transform-style: preserve-3d;
+  transition: transform 420ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+.office-char-mask {
+  -webkit-mask-image: radial-gradient(ellipse 68% 82% at 50% 48%, #000 58%, transparent 96%);
+  mask-image: radial-gradient(ellipse 68% 82% at 50% 48%, #000 58%, transparent 96%);
+}
+
+.office-char-alive {
+  transform-origin: center bottom;
+  animation: office-char-sway var(--char-dur, 4.4s) ease-in-out var(--char-delay, 0s) infinite;
+}
+
+.office-desk-jump {
+  transform-origin: center bottom;
+  animation: office-dispatch-jump 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.office-task-float {
+  animation: office-task-hover var(--task-dur, 3.8s) ease-in-out var(--char-delay, 0s) infinite;
+}
+
+.office-floor-ring {
+  animation: office-floor-pulse 3.2s ease-in-out var(--char-delay, 0s) infinite;
+}
+
+/* Task-specific per-agent micro-animations inside the 3D office */
+@keyframes task-write-draw {
+  0% {
+    stroke-dashoffset: 48;
+    opacity: 0.25;
+  }
+  42% {
+    stroke-dashoffset: 0;
+    opacity: 0.95;
+  }
+  78% {
+    stroke-dashoffset: 0;
+    opacity: 0.9;
+  }
+  100% {
+    stroke-dashoffset: -48;
+    opacity: 0.2;
+  }
+}
+
+@keyframes task-marker-glide {
+  0%,
+  100% {
+    transform: translate(0px, 0px);
+    opacity: 0.9;
+  }
+  25% {
+    transform: translate(11px, 4px);
+    opacity: 1;
+  }
+  50% {
+    transform: translate(3px, 11px);
+    opacity: 0.85;
+  }
+  75% {
+    transform: translate(15px, 15px);
+    opacity: 1;
+  }
+}
+
+@keyframes task-bar-wave {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes task-radar-scan {
+  0% {
+    transform: translateY(-7px);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.95;
+  }
+  82% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+}
+
+@keyframes task-blip-fade {
+  0%,
+  100% {
+    opacity: 0.15;
+    transform: scale(0.75);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes task-wireframe-bob {
+  0%,
+  100% {
+    transform: translateY(0px);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translateY(-3.5px);
+    opacity: 1;
+  }
+}
+
+@keyframes task-code-type {
+  0%,
+  10% {
+    transform: scaleX(0.08);
+    opacity: 0.45;
+  }
+  48%,
+  80% {
+    transform: scaleX(1);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scaleX(0.18);
+    opacity: 0.35;
+  }
+}
+
+@keyframes task-cursor-blink {
+  0%,
+  46% {
+    opacity: 1;
+  }
+  50%,
+  96% {
+    opacity: 0.08;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes task-qa-check {
+  0%,
+  12% {
+    opacity: 0.18;
+    stroke-dashoffset: 12;
+  }
+  26%,
+  82% {
+    opacity: 1;
+    stroke-dashoffset: 0;
+  }
+  100% {
+    opacity: 0.18;
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes task-shield-breathe {
+  0%,
+  100% {
+    transform: scale(0.9);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 0.9;
+  }
+}
+
+@keyframes task-dispatch-ring {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+}
+
+.task-write-stroke {
+  stroke-dasharray: 48;
+  animation: task-write-draw var(--task-dur, 4.6s) ease-in-out var(--task-delay, 0s) infinite;
+}
+
+.task-marker-tip {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: task-marker-glide 3.8s ease-in-out infinite;
+}
+
+.task-bar-pulse {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: task-bar-wave var(--task-dur, 1.8s) ease-in-out var(--task-delay, 0s) infinite;
+}
+
+.task-radar-line {
+  animation: task-radar-scan 2.8s ease-in-out infinite;
+}
+
+.task-radar-blip {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: task-blip-fade 2.4s ease-in-out var(--task-delay, 0s) infinite;
+}
+
+.task-wireframe-node {
+  animation: task-wireframe-bob 3.6s ease-in-out var(--task-delay, 0s) infinite;
+}
+
+.task-code-line {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: task-code-type var(--task-dur, 2.8s) steps(6, end) var(--task-delay, 0s) infinite;
+}
+
+.task-code-cursor {
+  animation: task-cursor-blink 0.9s steps(1, end) infinite;
+}
+
+.task-qa-tick {
+  stroke-dasharray: 12;
+  animation: task-qa-check 4.4s ease-in-out var(--task-delay, 0s) infinite;
+}
+
+.task-shield-halo {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: task-shield-breathe 3s ease-in-out infinite;
+}
+
+.task-dispatch-ripple {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: task-dispatch-ring 2.8s ease-out var(--task-delay, 0s) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-write-stroke,
+  .task-marker-tip,
+  .task-bar-pulse,
+  .task-radar-line,
+  .task-radar-blip,
+  .task-wireframe-node,
+  .task-code-line,
+  .task-code-cursor,
+  .task-qa-tick,
+  .task-shield-halo,
+  .task-dispatch-ripple {
+    animation: none !important;
+  }
+}
+
+
+

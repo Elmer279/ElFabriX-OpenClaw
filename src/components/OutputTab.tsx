@@ -15,13 +15,14 @@ import {
   type WorkflowGate,
 } from '../data/openClawSpecData';
 import { downloadJson } from '../utils/export';
+import { OutputWorkflowMesh } from './OutputWorkflowMesh';
 
 interface OutputTabProps {
   acceptedInput: string;
   integrations: OptionalIntegration[];
   gates: WorkflowGate[];
   acs: AcceptanceCriterion[];
-  onNavigateTab: (tab: 'input' | 'integrations' | 'routing' | 'agents' | 'gates' | 'quality' | 'memory' | 'appendix' | 'projects') => void;
+  onNavigateTab: (tab: 'input' | 'integrations' | 'routing' | 'gates' | 'quality' | 'memory' | 'appendix' | 'projects') => void;
 }
 
 interface DeliverableArtifact {
@@ -358,6 +359,19 @@ export function OutputTab({
           </button>
         </div>
       </div>
+
+      {/* Agent & Workflow Routing Mesh (All Agents + 9-Stage Pipeline) */}
+      <OutputWorkflowMesh
+        gates={gates}
+        onSelectArtifactByStage={(stage) => {
+          const match = artifacts.find((a) => a.stage === stage);
+          if (match) {
+            setCategoryFilter('All');
+            setSelectedId(match.id);
+          }
+        }}
+        onOpenGatesTab={() => onNavigateTab('gates')}
+      />
 
       {/* Status Row + Gate 8 Banner */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
