@@ -152,7 +152,7 @@ export function ProjectApplicationsView({
   const [statusFilter, setStatusFilter] = useState<'All' | ApplicationStatus>('All');
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState('');
-  const [owner, setOwner] = useState('ElFabriX');
+  const [owner, setOwner] = useState('OpenClaw');
   const [status, setStatus] = useState<ApplicationStatus>('Planning');
   const [summary, setSummary] = useState('');
   const [workflowId, setWorkflowId] = useState(workflows[0]?.id ?? '');
@@ -317,13 +317,13 @@ export function ProjectApplicationsView({
 
   const tabs: { id: WorkspaceTab; label: string }[] = [
     { id: 'input', label: 'A. User Input' },
-    { id: 'routing', label: 'C. Routing Mesh' },
-    { id: 'gates', label: 'Live Staging' },
-    { id: 'quality', label: 'E. QA & AC1–AC8' },
-    { id: 'output', label: 'F. Output' },
-    { id: 'spec', label: 'G. Output Specification' },
-    { id: 'deployer', label: 'Deployer' },
-    { id: 'projects', label: `Projects (${applications.length})` },
+    { id: 'routing', label: 'B. Routing Mesh' },
+    { id: 'gates', label: 'C. Live Staging' },
+    { id: 'quality', label: 'D. QA & AC1–AC8' },
+    { id: 'output', label: 'E. Output' },
+    { id: 'spec', label: 'F. Output Specification' },
+    { id: 'deployer', label: 'G. Deployer' },
+    { id: 'projects', label: `H. Projects (${applications.length})` },
   ];
 
   const handleProjectSubmit = (e: React.FormEvent) => {
@@ -331,11 +331,11 @@ export function ProjectApplicationsView({
     if (!name.trim()) return;
     onCreate({
       name: name.trim(),
-      owner: owner.trim() || 'ElFabriX',
+      owner: owner.trim() || 'OpenClaw',
       status,
       summary:
         summary.trim() ||
-        'Coordinated multi-agent application orchestrated through ElFabriX AI Automation & Development.',
+        'Coordinated multi-agent application orchestrated through the OpenClaw specialist agent system (Main Agent + six OpenClaw agents).',
       assignedAgentIds:
         selectedAgents.length > 0 ? selectedAgents : agents.slice(0, 1).map((a) => a.id),
       workflowId: workflowId || workflows[0]?.id || '',
@@ -376,7 +376,7 @@ export function ProjectApplicationsView({
         </div>
       </div>
 
-      {/* Section 10 Main Agent Dashboard Navigation Bar (A–G + Projects) */}
+      {/* Section 10 Main Agent Dashboard Navigation Bar (A–H) */}
       <div className="panel-surface rounded-2xl p-1.5 overflow-x-auto">
         <div className="flex items-center gap-1 min-w-max">
           {tabs.map((item) => (
@@ -527,9 +527,9 @@ export function ProjectApplicationsView({
         <div className="space-y-4">
           <div className="panel-surface rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-white">Output Specification</h2>
+              <h2 className="text-base font-semibold text-white">OpenClaw Output Specification</h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Structured memory records, Section 12 directives, Section 11.2 final project description, and verbatim Appendix A declarations.
+                OpenClaw workspace memory (MEMORY.md), Section 12 directives, Section 11.2 final project description, and verbatim OpenClaw_Agent_Specs.md (Appendix A) declarations.
               </p>
             </div>
 
@@ -822,7 +822,7 @@ export function ProjectApplicationsView({
                 type="button"
                 onClick={() =>
                   downloadCsv(
-                    'elfabrix-project-applications.csv',
+                    'openclaw-project-applications.csv',
                     applications.map((a) => ({
                       Code: a.code,
                       Name: a.name,

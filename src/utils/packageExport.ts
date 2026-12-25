@@ -164,17 +164,45 @@ export function buildPlacementGuide(p: ReleasePayload): string {
     `   Placement Notes:  ${p.destination.placementNotes || 'None provided'}`,
     '',
     '3. RECOMMENDED DEPLOYMENT ORDER',
-    '   a) Copy release files to the Destination Path above.',
-    '   b) Populate .env from .env.example on the host (never commit secrets).',
-    '   c) Run pre-deploy verification checks and backup snapshot.',
-    '   d) Publish or upload the bundle to the Deployment Address.',
-    '   e) Verify health endpoint at the Live Hosting URL.',
+    '   a) Copy release files and workspace/ into the Destination Path above.',
+    '   b) Confirm openclaw.json and OpenClaw_Agent_Specs.md match the six specialist agents.',
+    '   c) Populate .env from .env.example on the host (never commit secrets).',
+    '   d) Run pre-deploy AC1–AC8 checks (python3 -m unittest discover -v) and backup snapshot.',
+    '   e) Launch via OpenClaw CLI (python3 office/office.py; openclaw agent --agent office-publisher).',
+    '   f) Publish or upload the bundle to the Deployment Address after Gate #8 approval.',
+    '   g) Verify health endpoint at the Live Hosting URL.',
   ].join('\n');
 }
+
+const OPENCLAW_RUNTIME_CONTEXT = {
+  framework: 'OpenClaw Multi-Agent System',
+  orchestrator: 'main-agent',
+  specialists: [
+    'office-director',
+    'office-researcher',
+    'office-architect',
+    'office-builder',
+    'office-assessor',
+    'office-publisher',
+  ],
+  specReference: 'OpenClaw_Agent_Specs.md',
+  memoryFile: 'MEMORY.md',
+  configFile: 'openclaw.json',
+  cliEntry: 'python3 office/office.py',
+  workspaceArtifacts: [
+    'workspace/01_plan.md',
+    'workspace/02_research.md',
+    'workspace/03_design.md',
+    'workspace/04_build_notes.md',
+    'workspace/05_assessment.md',
+    'workspace/06_handover.md',
+  ],
+};
 
 export function generateJsonString(p: ReleasePayload): string {
   return JSON.stringify(
     {
+      openclawRuntime: OPENCLAW_RUNTIME_CONTEXT,
       exportedAt: p.exportedAt,
       projectName: p.projectName,
       target: p.target,
@@ -222,8 +250,11 @@ export function generateMarkdownString(p: ReleasePayload): string {
   const enabled = p.integrations.filter((i) => i.enabled);
 
   return [
-    `# ${p.projectName} — Deployment Package (${p.version})`,
+    `# ${p.projectName} — OpenClaw Deployment Package (${p.version})`,
     '',
+    `- **OpenClaw Runtime:** ${OPENCLAW_RUNTIME_CONTEXT.framework} (\`${OPENCLAW_RUNTIME_CONTEXT.cliEntry}\`)`,
+    `- **OpenClaw Specialists:** ${OPENCLAW_RUNTIME_CONTEXT.specialists.map((s) => `\`${s}\``).join(', ')}`,
+    `- **Spec & Memory:** \`${OPENCLAW_RUNTIME_CONTEXT.specReference}\` · \`${OPENCLAW_RUNTIME_CONTEXT.memoryFile}\``,
     `- **Environment:** ${p.targetLabel} (\`${p.target}\`)`,
     `- **Exported At:** ${p.exportedAt}`,
     `- **Gate #8 Approved:** ${p.gate8Approved ? 'Yes' : 'No (Production locked)'}`,
@@ -334,9 +365,10 @@ export function generateHtmlString(p: ReleasePayload): string {
 <body>
   <div class="container">
     <h1>${escapeHtml(p.projectName)} — Release ${escapeHtml(p.version)}</h1>
-    <div class="muted">${escapeHtml(p.targetLabel)} · Exported ${escapeHtml(p.exportedAt)} · Gate #8: ${p.gate8Approved ? 'Approved' : 'Pending'}</div>
+    <div class="muted">${escapeHtml(OPENCLAW_RUNTIME_CONTEXT.framework)} · ${escapeHtml(p.targetLabel)} · Exported ${escapeHtml(p.exportedAt)} · Gate #8: ${p.gate8Approved ? 'Approved' : 'Pending'}</div>
 
     <div class="grid">
+      <div class="card"><div class="label">OpenClaw Runtime</div><code>${escapeHtml(OPENCLAW_RUNTIME_CONTEXT.cliEntry)}</code></div>
       <div class="card"><div class="label">Export Deployment Address</div><code>${escapeHtml(p.deployAddress || 'Not specified')}</code></div>
       <div class="card"><div class="label">Output Destination Path</div><code>${escapeHtml(p.destination.outputPath || 'Not specified')}</code></div>
       <div class="card"><div class="label">Hosting URL</div><div>${escapeHtml(p.destination.hostingUrl || 'Not specified')}</div></div>
@@ -374,6 +406,7 @@ export function generateHtmlString(p: ReleasePayload): string {
 
 export function generateTypeScriptString(p: ReleasePayload): string {
   const configObj = {
+    openclawRuntime: OPENCLAW_RUNTIME_CONTEXT,
     projectName: p.projectName,
     version: p.version,
     environment: p.target,
@@ -387,8 +420,18 @@ export function generateTypeScriptString(p: ReleasePayload): string {
     passedAcs: p.acs.filter((a) => a.verdict === 'Pass').map((a) => a.id),
   };
 
-  return `// Auto-generated deployment configuration for ${p.projectName}
-export interface DeploymentReleaseConfig {
+  return `// Auto-generated OpenClaw deployment configuration for ${p.projectName}
+export interface OpenClawReleaseConfig {
+  openclawRuntime: {
+    framework: string;
+    orchestrator: string;
+    specialists: string[];
+    specReference: string;
+    memoryFile: string;
+    configFile: string;
+    cliEntry: string;
+    workspaceArtifacts: string[];
+  };
   projectName: string;
   version: string;
   environment: 'local' | 'staging' | 'production';
@@ -412,7 +455,7 @@ export interface DeploymentReleaseConfig {
   passedAcs: string[];
 }
 
-export const releaseConfig: DeploymentReleaseConfig = ${JSON.stringify(configObj, null, 2)};
+export const releaseConfig: OpenClawReleaseConfig = ${JSON.stringify(configObj, null, 2)};
 
 export default releaseConfig;
 `;
@@ -420,12 +463,17 @@ export default releaseConfig;
 
 export function generatePythonScriptString(p: ReleasePayload): string {
   return `#!/usr/bin/env python3
-"""Deployment helper for ${p.projectName} (${p.version})."""
+"""OpenClaw deployment helper for ${p.projectName} (${p.version})."""
 import json
 import os
 from pathlib import Path
 
 RELEASE = {
+    "openclaw_framework": ${JSON.stringify(OPENCLAW_RUNTIME_CONTEXT.framework)},
+    "openclaw_specialists": ${JSON.stringify(OPENCLAW_RUNTIME_CONTEXT.specialists)},
+    "openclaw_cli": ${JSON.stringify(OPENCLAW_RUNTIME_CONTEXT.cliEntry)},
+    "spec_reference": ${JSON.stringify(OPENCLAW_RUNTIME_CONTEXT.specReference)},
+    "memory_file": ${JSON.stringify(OPENCLAW_RUNTIME_CONTEXT.memoryFile)},
     "project": ${JSON.stringify(p.projectName)},
     "version": ${JSON.stringify(p.version)},
     "environment": ${JSON.stringify(p.target)},

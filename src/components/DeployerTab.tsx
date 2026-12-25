@@ -92,30 +92,31 @@ const TARGET_INFO: Record<
   },
   staging: {
     label: 'Staging Environment',
-    endpoint: 'staging.internal · Isolated container',
-    defaultAddress: 'https://staging.example.com/inquiry-desk',
-    defaultPath: '/var/www/staging/inquiry-desk',
+    endpoint: 'staging.openclaw.internal · Isolated container',
+    defaultAddress: 'https://staging.openclaw.internal/inquiry-desk',
+    defaultPath: '/var/www/staging/openclaw-inquiry-desk',
     note: 'Runs AC1–AC8 verification, creates backup snapshots, and keeps live sends mocked.',
     requiresGate8: false,
   },
   production: {
     label: 'Production Release',
-    endpoint: 'prod.internal · Release Gate #8',
-    defaultAddress: 'https://app.example.com/inquiry-desk',
-    defaultPath: '/var/www/production/inquiry-desk',
-    note: 'Full customer-facing release package. Strictly gated behind human approval.',
+    endpoint: 'prod.openclaw.internal · Release Gate #8',
+    defaultAddress: 'https://app.openclaw.internal/inquiry-desk',
+    defaultPath: '/var/www/production/openclaw-inquiry-desk',
+    note: 'Full OpenClaw customer-facing release package. Strictly gated behind Gate #8 human approval.',
     requiresGate8: true,
   },
 };
 
 const ADDRESS_PRESETS: Array<{ label: string; address: string }> = [
-  { label: 'HTTPS API', address: 'https://deploy.example.com/api/releases/inquiry-desk' },
-  { label: 'SSH Server', address: 'ssh://deploy@server.example.com/var/www/inquiry-desk' },
-  { label: 'Git Remote', address: 'git@github.com:org/inquiry-desk.git' },
-  { label: 'S3 Bucket', address: 's3://elfabrix-releases/inquiry-desk' },
+  { label: 'HTTPS API', address: 'https://deploy.openclaw.internal/api/releases/inquiry-desk' },
+  { label: 'SSH Server', address: 'ssh://deploy@openclaw.internal/var/www/inquiry-desk' },
+  { label: 'Git Remote', address: 'git@github.com:openclaw/inquiry-desk.git' },
+  { label: 'S3 Bucket', address: 's3://openclaw-releases/inquiry-desk' },
 ];
 
 const RUNTIME_OPTIONS = [
+  'OpenClaw Agent Runtime (Python)',
   'Node / Express',
   'Python / Flask',
   'Docker Container',
@@ -125,12 +126,12 @@ const RUNTIME_OPTIONS = [
 ];
 
 const DEFAULT_DESTINATION: OutputDestination = {
-  outputPath: '/var/www/staging/inquiry-desk',
-  hostingUrl: 'https://staging.example.com/inquiry-desk',
-  repoBranch: 'github.com/elfabrix/inquiry-desk#main',
-  runtime: 'Python / Flask',
+  outputPath: '/var/www/staging/openclaw-inquiry-desk',
+  hostingUrl: 'https://staging.openclaw.internal/inquiry-desk',
+  repoBranch: 'github.com/openclaw/inquiry-desk#main',
+  runtime: 'OpenClaw Agent Runtime (Python)',
   placementNotes:
-    'Place the release archive inside the destination folder, populate .env from .env.example on the host only, keep SQLite DB inside ./data/, and verify backups before switching traffic.',
+    'Place the OpenClaw release archive inside the destination folder, keep workspace/01_plan.md → 06_handover.md and MEMORY.md intact, populate .env from .env.example on the host only, keep SQLite DB inside ./data/, and verify backups before switching traffic.',
 };
 
 function loadHistory(): DeploymentRecord[] {
@@ -330,7 +331,10 @@ export function DeployerTab({
   const envTemplate = useMemo(() => {
     const destPath = destination.outputPath.trim() || targetMeta.defaultPath;
     const lines = [
-      `# Inquiry Desk Deployment Environment (${targetMeta.label})`,
+      `# OpenClaw Inquiry Desk Deployment Environment (${targetMeta.label})`,
+      `OPENCLAW_WORKSPACE=${destPath}/workspace`,
+      `OPENCLAW_AGENT_CONFIG=${destPath}/openclaw.json`,
+      `OPENCLAW_GATE8_REQUIRED=true`,
       `APP_ENV=${target}`,
       `APP_VERSION=${version}`,
       `DEPLOY_ADDRESS=${addressValidation.normalized || deployAddress}`,
@@ -428,12 +432,12 @@ export function DeployerTab({
       return `rsync -avz "${destination.outputPath || './dist'}" "${addr.replace(/^ssh:\/\//i, '')}"`;
     }
     if (addressValidation.protocol === 's3') {
-      return `aws s3 cp "elfabrix-${version}-bundle.zip" "${addr}/"`;
+      return `aws s3 cp "openclaw-${version}-bundle.zip" "${addr}/"`;
     }
     if (addressValidation.protocol === 'git') {
       return `git remote set-url deploy "${addr}" && git push deploy main`;
     }
-    return `curl -X POST "${addr}" \\\n  -H "Content-Type: application/json" \\\n  -H "X-Release-Version: ${version}" \\\n  -d @elfabrix-deploy-manifest-${target}-${version}.json`;
+    return `curl -X POST "${addr}" \\\n  -H "Content-Type: application/json" \\\n  -H "X-OpenClaw-Version: ${version}" \\\n  -d @openclaw-deploy-manifest-${target}-${version}.json`;
   }, [
     addressValidation.normalized,
     addressValidation.protocol,
@@ -447,11 +451,11 @@ export function DeployerTab({
   const releasePayload: ReleasePayload = useMemo(
     () => ({
       exportedAt: new Date().toISOString(),
-      projectName: 'ElFabriX Multi-Agent Inquiry Desk',
+      projectName: 'OpenClaw Multi-Agent Inquiry Desk',
       target,
       targetLabel: targetMeta.label,
       version: version.trim() || 'v1.0.0',
-      releaseNote: releaseNote.trim() || 'Standard multi-agent Inquiry Desk release package.',
+      releaseNote: releaseNote.trim() || 'Standard OpenClaw multi-agent Inquiry Desk release package.',
       deployAddress: addressValidation.normalized || deployAddress.trim(),
       destination,
       acceptedUserInput: acceptedInput,
@@ -544,7 +548,7 @@ export function DeployerTab({
       summary: `${runTestsFirst ? 'Tests queued · ' : ''}${
         backupBeforeDeploy ? 'Backup armed · ' : ''
       }${keepTelegramMocked ? 'OutboxSender (mocked Telegram)' : 'TelegramSender enabled'}`,
-      releaseNote: releaseNote.trim() || 'Standard multi-agent Inquiry Desk release package.',
+      releaseNote: releaseNote.trim() || 'Standard OpenClaw multi-agent Inquiry Desk release package.',
     };
     saveHistory([record, ...history]);
     showNotice(
@@ -567,7 +571,7 @@ export function DeployerTab({
       showNotice('Please enter a valid Deployment Address to export to.', 'error');
       return;
     }
-    const filename = `elfabrix-deploy-manifest-${target}-${version.trim() || 'v1.0.0'}.json`;
+    const filename = `openclaw-deploy-manifest-${target}-${version.trim() || 'v1.0.0'}.json`;
     downloadJson(filename, {
       ...JSON.parse(generateJsonString(releasePayload)),
       exportInstruction: {

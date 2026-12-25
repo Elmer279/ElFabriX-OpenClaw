@@ -516,11 +516,11 @@ export function OutputWorkflowMesh({
               <div className="rounded-lg border border-sky-400/30 bg-[#060f24] flex flex-col items-center justify-center py-6 gap-2">
                 <img
                   src={ELFABRIX_LOGO_SRC}
-                  alt="ElFabriX Main Agent emblem"
+                  alt="OpenClaw Main Agent emblem"
                   referrerPolicy="no-referrer"
                   className="w-16 h-16 object-contain logo-wing-img"
                 />
-                <span className="text-[11px] text-sky-200 font-medium">Central Orchestrator</span>
+                <span className="text-[11px] text-sky-200 font-medium">OpenClaw Orchestrator</span>
               </div>
             )}
 

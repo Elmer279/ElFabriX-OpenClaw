@@ -214,7 +214,7 @@ export function InputIntegrationAdvisor({
             <span className="text-[11px] font-medium text-slate-400">
               {advisorState.source === 'gemini'
                 ? '· Tailored by AI from your input'
-                : '· Baseline suggestions for Inquiry Desk'}
+                : '· Baseline OpenClaw suggestions for Inquiry Desk'}
             </span>
           </div>
           <p className="text-xs text-slate-400 leading-relaxed">
