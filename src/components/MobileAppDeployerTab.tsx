@@ -1,0 +1,832 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  GitBranch,
+  Link2,
+  Loader2,
+  Lock,
+  Play,
+  Rocket,
+  RotateCcw,
+  ShieldCheck,
+  Smartphone,
+  Workflow,
+} from 'lucide-react';
+import type { MobileAppConfig, MobileAppGate } from '../data/mobileAppSpecData';
+
+interface MobileAppDeployerTabProps {
+  config: MobileAppConfig;
+  gates: MobileAppGate[];
+  onApproveGate6: () => void;
+  onNavigateTab: (tab: 'output' | 'quality' | 'gates') => void;
+}
+
+type StoreTarget = 'google-play' | 'apple-testflight' | 'eas-both' | 'simulator';
+type TriggerMode = 'push' | 'tag' | 'schedule' | 'manual';
+type ConfigTab = 'github' | 'eas' | 'fastlane';
+
+const STORE_TARGETS: {
+  id: StoreTarget;
+  title: string;
+  subtitle: string;
+  defaultDest: string;
+}[] = [
+  {
+    id: 'google-play',
+    title: 'Google Play Console',
+    subtitle: 'Signed Android App Bundle (.aab)',
+    defaultDest: 'play://internal-testing',
+  },
+  {
+    id: 'apple-testflight',
+    title: 'Apple App Store / TestFlight',
+    subtitle: 'Signed iOS Archive (.ipa)',
+    defaultDest: 'appstoreconnect://testflight',
+  },
+  {
+    id: 'eas-both',
+    title: 'Dual CI Build (Android + iOS)',
+    subtitle: 'Cloud EAS / Fastlane matrix',
+    defaultDest: 'eas://production-matrix',
+  },
+  {
+    id: 'simulator',
+    title: 'Emulator & iOS Simulator',
+    subtitle: 'Local device testing & Maestro',
+    defaultDest: 'local://emulator+simulator',
+  },
+];
+
+const AUTO_DEPLOY_STEPS = [
+  { id: 'preflight', label: 'Preflight & Tests', detail: 'Run TypeScript check, lint, and Maestro smoke specs.' },
+  { id: 'version', label: 'Version & Build Bump', detail: 'Increment Android versionCode and iOS buildNumber.' },
+  { id: 'android', label: 'Build Android AAB', detail: 'Compile signed release App Bundle for Google Play.' },
+  { id: 'ios', label: 'Build Apple IPA', detail: 'Archive & sign iOS IPA for TestFlight / App Store.' },
+  { id: 'gate6', label: 'Gate #6 Policy Check', detail: 'Verify store compliance JSON and human approval.' },
+  { id: 'upload', label: 'Auto-Upload to Tracks', detail: 'Dispatch artifacts to Play Console and TestFlight.' },
+];
+
+function downloadFile(fileName: string, content: string) {
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function MobileAppDeployerTab({
+  config,
+  gates,
+  onApproveGate6,
+  onNavigateTab,
+}: MobileAppDeployerTabProps) {
+  const [target, setTarget] = useState<StoreTarget>('eas-both');
+  const [env, setEnv] = useState<'internal' | 'production'>('internal');
+  const [destination, setDestination] = useState(STORE_TARGETS[2].defaultDest);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  // Auto-deployment & domain configuration
+  const [autoDeployEnabled, setAutoDeployEnabled] = useState(true);
+  const [branch, setBranch] = useState('main');
+  const [triggerMode, setTriggerMode] = useState<TriggerMode>('push');
+  const [autoBumpVersion, setAutoBumpVersion] = useState(true);
+  const [rolloutPct, setRolloutPct] = useState(10);
+  const [appDomain, setAppDomain] = useState('app.elfabrix.io');
+  const [configTab, setConfigTab] = useState<ConfigTab>('github');
+
+  // Auto-deploy simulation state
+  const [deployRunning, setDeployRunning] = useState(false);
+  const [activeStepIdx, setActiveStepIdx] = useState(-1);
+  const [deployStatus, setDeployStatus] = useState<'idle' | 'running' | 'paused-gate6' | 'done'>('idle');
+  const [deployLog, setDeployLog] = useState<string[]>([
+    `[${config.bundleId}] Auto-deploy ready — configure branch, links, and trigger a dry-run.`,
+  ]);
+
+  const gate6 = gates.find((g) => g.stage === 6);
+  const gate6Approved = gate6?.status === 'Completed';
+  const cleanDomain = appDomain.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '') || 'app.example.com';
+
+  useEffect(() => {
+    if (!deployRunning) return;
+    const step = AUTO_DEPLOY_STEPS[activeStepIdx];
+    if (!step) {
+      setDeployRunning(false);
+      setDeployStatus('done');
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (step.id === 'gate6' && env === 'production' && !gate6Approved) {
+        setDeployLog((prev) => [
+          `[PAUSED] Gate #6 approval required before uploading Production release for ${config.bundleId}.`,
+          ...prev.slice(0, 7),
+        ]);
+        setDeployRunning(false);
+        setDeployStatus('paused-gate6');
+        return;
+      }
+
+      setDeployLog((prev) => [
+        `[OK] ${activeStepIdx + 1}/${AUTO_DEPLOY_STEPS.length} ${step.label}: ${step.detail}`,
+        ...prev.slice(0, 7),
+      ]);
+
+      if (activeStepIdx < AUTO_DEPLOY_STEPS.length - 1) {
+        setActiveStepIdx((i) => i + 1);
+      } else {
+        setDeployRunning(false);
+        setDeployStatus('done');
+        setDeployLog((prev) => [
+          `[COMPLETE] ${env === 'production' ? `Production (${rolloutPct}% staged)` : 'Internal / TestFlight'} pipeline verified for ${config.bundleId}.`,
+          ...prev.slice(0, 7),
+        ]);
+      }
+    }, 520);
+
+    return () => window.clearTimeout(timer);
+  }, [deployRunning, activeStepIdx, env, gate6Approved, config.bundleId, rolloutPct]);
+
+  const handleCopy = (key: string, text: string) => {
+    navigator.clipboard?.writeText(text).catch(() => undefined);
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey(null), 1800);
+  };
+
+  const handleStartAutoDeploy = () => {
+    setDeployStatus('running');
+    setActiveStepIdx(0);
+    setDeployLog([
+      `[START] ${autoDeployEnabled ? 'Auto-deploy' : 'Manual run'} triggered on branch "${branch}" (${env}).`,
+    ]);
+    setDeployRunning(true);
+  };
+
+  // Specific & detailed official console links + dynamic app/verification URLs
+  const storeConsoleLinks = useMemo(
+    () => [
+      {
+        title: 'Google Play Console',
+        platform: 'Android',
+        url: 'https://play.google.com/console/',
+        detail: 'Manage AAB releases, Internal/Closed/Production tracks, and Data Safety.',
+      },
+      {
+        title: 'Google Play App Signing',
+        platform: 'Android',
+        url: 'https://support.google.com/googleplay/android-developer/answer/9842756',
+        detail: 'Upload key rotation, SHA-256 fingerprints for App Links, and integrity.',
+      },
+      {
+        title: 'Apple App Store Connect',
+        platform: 'Apple iOS',
+        url: 'https://appstoreconnect.apple.com/',
+        detail: 'Upload IPA builds, TestFlight groups, Privacy Nutrition Labels, and review.',
+      },
+      {
+        title: 'Apple Developer Certificates & Keys',
+        platform: 'Apple iOS',
+        url: 'https://developer.apple.com/account/resources/certificates/list',
+        detail: 'Distribution certificates, Provisioning Profiles, and APNs (.p8) auth keys.',
+      },
+      {
+        title: 'Firebase Console (FCM Push)',
+        platform: 'Android + iOS',
+        url: 'https://console.firebase.google.com/',
+        detail: 'Download google-services.json and configure FCM server credentials.',
+      },
+      {
+        title: 'Expo EAS Build & Submit',
+        platform: 'CI / Cloud',
+        url: 'https://expo.dev/',
+        detail: 'Monitor cloud Android AAB + iOS IPA builds, queues, and store submissions.',
+      },
+    ],
+    []
+  );
+
+  const appDeepLinks = useMemo(
+    () => [
+      {
+        label: 'Google Play Listing URL',
+        url: `https://play.google.com/store/apps/details?id=${config.bundleId}`,
+        purpose: 'Public store install link once published on Google Play.',
+        external: true,
+      },
+      {
+        label: 'Android App Links Verification',
+        url: `https://${cleanDomain}/.well-known/assetlinks.json`,
+        purpose: 'Hosts SHA-256 cert fingerprint for verified Android deep links.',
+        external: false,
+      },
+      {
+        label: 'Apple Universal Links Verification',
+        url: `https://${cleanDomain}/.well-known/apple-app-site-association`,
+        purpose: 'Declares Team ID + bundleIdentifier for iOS Universal Links.',
+        external: false,
+      },
+      {
+        label: 'Privacy Policy URL (Required)',
+        url: `https://${cleanDomain}/privacy`,
+        purpose: 'Mandatory for Play Data Safety & Apple App Store submission.',
+        external: false,
+      },
+      {
+        label: 'In-App Account Deletion URL (Required)',
+        url: `https://${cleanDomain}/account/delete`,
+        purpose: 'Required by Google Play & Apple Guideline 5.1.1(v) when accounts exist.',
+        external: false,
+      },
+      {
+        label: 'Support & Release Status URL',
+        url: `https://${cleanDomain}/support`,
+        purpose: 'Required App Store Support URL and user help destination.',
+        external: false,
+      },
+    ],
+    [config.bundleId, cleanDomain]
+  );
+
+  // Dynamically generated CI/CD Auto-Deployment configs
+  const triggerYaml =
+    triggerMode === 'push'
+      ? `  push:\n    branches: ["${branch}"]`
+      : triggerMode === 'tag'
+      ? `  push:\n    tags: ["v*.*.*"]`
+      : triggerMode === 'schedule'
+      ? `  schedule:\n    - cron: "0 6 * * *"`
+      : `  workflow_dispatch:`;
+
+  const githubWorkflowYml = `name: Mobile Auto-Deploy (${config.appName})
+
+on:
+${triggerYaml}
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: npm run lint
+      - run: npx maestro test .maestro/smoke_flows/ || true
+
+  deploy_android_and_ios:
+    needs: verify
+    runs-on: ubuntu-latest${env === 'production' ? '\n    environment: production-gate-6 # Requires human approval' : ''}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: \${{ secrets.EXPO_TOKEN }}
+      - name: Build & Submit Android (${config.bundleId})
+        run: eas build --platform android --profile ${env === 'production' ? 'production' : 'preview'} --auto-submit --non-interactive
+      - name: Build & Submit Apple iOS (${config.bundleId})
+        run: eas build --platform ios --profile ${env === 'production' ? 'production' : 'preview'} --auto-submit --non-interactive
+`;
+
+  const easJson = JSON.stringify(
+    {
+      cli: {
+        version: '>= 12.0.0',
+        appVersionSource: autoBumpVersion ? 'remote' : 'local',
+      },
+      build: {
+        development: { developmentClient: true, distribution: 'internal' },
+        preview: {
+          distribution: 'internal',
+          autoIncrement: autoBumpVersion,
+          android: { buildType: 'app-bundle' },
+        },
+        production: {
+          autoIncrement: autoBumpVersion,
+          android: { buildType: 'app-bundle' },
+          ios: { resourceClass: 'm-medium' },
+        },
+      },
+      submit: {
+        preview: {
+          android: { track: 'internal' },
+          ios: { ascAppId: 'SET_IN_CI_SECRETS' },
+        },
+        production: {
+          android: {
+            track: 'production',
+            rollout: rolloutPct / 100,
+          },
+          ios: { ascAppId: 'SET_IN_CI_SECRETS' },
+        },
+      },
+    },
+    null,
+    2
+  );
+
+  const fastfileContent = `# fastlane/Fastfile — Auto-deploy for ${config.appName} (${config.bundleId})
+default_platform(:android)
+
+platform :android do
+  desc "Build & upload signed AAB to Google Play"
+  lane :deploy do
+    gradle(task: "clean bundleRelease")
+    upload_to_play_store(
+      package_name: "${config.bundleId}",
+      track: "${env === 'production' ? 'production' : 'internal'}",
+      rollout: "${(rolloutPct / 100).toFixed(2)}",
+      aab: "app/build/outputs/bundle/release/app-release.aab"
+    )
+  end
+end
+
+platform :ios do
+  desc "Build & upload signed IPA to TestFlight / App Store"
+  lane :deploy do
+    build_app(scheme: "${config.appName.replace(/\s+/g, '')}")
+    upload_to_testflight(
+      app_identifier: "${config.bundleId}",
+      skip_waiting_for_build_processing: true
+    )
+  end
+end
+`;
+
+  const activeConfig =
+    configTab === 'github'
+      ? { file: 'mobile-auto-deploy.yml', content: githubWorkflowYml }
+      : configTab === 'eas'
+      ? { file: 'eas.json', content: easJson }
+      : { file: 'Fastfile', content: fastfileContent };
+
+  const launchCommand =
+    target === 'google-play'
+      ? `eas build --platform android --profile ${env === 'production' ? 'production' : 'preview'} --auto-submit`
+      : target === 'apple-testflight'
+      ? `eas build --platform ios --profile ${env === 'production' ? 'production' : 'preview'} --auto-submit`
+      : target === 'eas-both'
+      ? `eas build --platform all --profile ${env === 'production' ? 'production' : 'preview'} --auto-submit --non-interactive`
+      : `maestro test .maestro/smoke_flows/ # Bundle: ${config.bundleId} (API ${config.minAndroidApi}+ & iOS ${config.minIosVersion}+)`;
+
+  const rollbackCommand = `# Halt staged rollout in Play Console & App Store Connect\n# Revert to previous signed tag for ${config.bundleId}`;
+
+  return (
+    <div className="space-y-4">
+      <div className="panel-surface rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold text-white">
+            Store Links &amp; Auto-Deployment — {config.appName}
+          </h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Direct Google Play &amp; Apple App Store links, verified deep-link URLs, and automated CI/CD deployment pipelines for{' '}
+            <span className="font-mono text-sky-300">{config.bundleId}</span>.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigateTab('output')}
+          className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0e1f44] border border-sky-400/35 text-sky-100 hover:bg-[#132d63] shrink-0"
+        >
+          Open App Bundle (Tab E)
+        </button>
+      </div>
+
+      {/* Store Target Picker */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        {STORE_TARGETS.map((item) => {
+          const active = target === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setTarget(item.id);
+                setDestination(item.defaultDest);
+              }}
+              className={`text-left rounded-2xl p-4 border transition-all ${
+                active
+                  ? 'bg-sky-500/15 border-sky-400/55 ring-1 ring-sky-400/40'
+                  : 'panel-surface border-white/10 hover:border-white/25'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <Smartphone className={`w-4 h-4 ${active ? 'text-sky-300' : 'text-slate-400'}`} />
+                {active && <CheckCircle2 className="w-4 h-4 text-sky-300" />}
+              </div>
+              <h3 className="text-sm font-bold text-white mt-2">{item.title}</h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">{item.subtitle}</p>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Auto-Deployment Pipeline Controls + Live Dry-Run */}
+      <section className="panel-surface rounded-2xl p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Workflow className="w-4 h-4 text-sky-300" />
+              <h3 className="text-base font-semibold text-white">Auto-Deployment Engine (CI/CD)</h3>
+            </div>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Automate Android AAB &amp; Apple IPA builds, version bumps, and uploads while keeping Production gated behind Gate #6.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setAutoDeployEnabled((v) => !v)}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors ${
+                autoDeployEnabled
+                  ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                  : 'bg-[#07122a] border-white/15 text-slate-400'
+              }`}
+            >
+              Auto-Deploy: {autoDeployEnabled ? 'ON' : 'OFF'}
+            </button>
+            <button
+              type="button"
+              disabled={deployRunning}
+              onClick={handleStartAutoDeploy}
+              className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-50 inline-flex items-center gap-1.5"
+            >
+              {deployRunning ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Running Pipeline...
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5" /> Run Auto-Deploy Dry-Run
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div>
+            <label className="block text-[11px] text-slate-400 mb-1">Environment</label>
+            <select
+              value={env}
+              onChange={(e) => setEnv(e.target.value as 'internal' | 'production')}
+              className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+            >
+              <option value="internal">Internal / TestFlight</option>
+              <option value="production">Production Store Rollout</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-400 mb-1 flex items-center gap-1">
+              <GitBranch className="w-3 h-3" /> Branch
+            </label>
+            <input
+              type="text"
+              value={branch}
+              onChange={(e) => setBranch(e.target.value.trim() || 'main')}
+              className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-sky-400"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-400 mb-1">Trigger Event</label>
+            <select
+              value={triggerMode}
+              onChange={(e) => setTriggerMode(e.target.value as TriggerMode)}
+              className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+            >
+              <option value="push">On push to branch</option>
+              <option value="tag">On Git tag (v*.*.*)</option>
+              <option value="schedule">Nightly schedule</option>
+              <option value="manual">Manual dispatch</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-400 mb-1">Staged Rollout (%)</label>
+            <select
+              value={rolloutPct}
+              onChange={(e) => setRolloutPct(Number(e.target.value))}
+              className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white tabular-nums focus:outline-none focus:border-sky-400"
+            >
+              <option value={10}>10% (Canary)</option>
+              <option value={25}>25% (Early)</option>
+              <option value={50}>50% (Half)</option>
+              <option value={100}>100% (Full)</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-400 mb-1">Build Numbering</label>
+            <button
+              type="button"
+              onClick={() => setAutoBumpVersion((b) => !b)}
+              className={`w-full px-3 py-2 rounded-lg text-xs font-semibold border transition-colors ${
+                autoBumpVersion
+                  ? 'bg-sky-500/18 border-sky-400/40 text-sky-200'
+                  : 'bg-[#07122a] border-white/15 text-slate-400'
+              }`}
+            >
+              {autoBumpVersion ? 'Auto-Bump ON' : 'Manual Version'}
+            </button>
+          </div>
+        </div>
+
+        {/* 6-Step Auto-Deploy Pipeline Visual */}
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
+          {AUTO_DEPLOY_STEPS.map((step, idx) => {
+            const isCurrent = deployRunning && idx === activeStepIdx;
+            const isPassed =
+              (deployStatus === 'done') ||
+              (activeStepIdx > idx && deployStatus !== 'idle') ||
+              (deployStatus === 'paused-gate6' && idx < 4);
+            const isPausedHere = deployStatus === 'paused-gate6' && step.id === 'gate6';
+
+            return (
+              <div
+                key={step.id}
+                className={`rounded-xl border p-3 text-xs space-y-1 transition-all ${
+                  isPausedHere
+                    ? 'bg-amber-500/15 border-amber-400/55 text-amber-100'
+                    : isPassed
+                    ? 'bg-emerald-500/12 border-emerald-400/40 text-emerald-100'
+                    : isCurrent
+                    ? 'bg-sky-500/18 border-sky-400 text-white ring-1 ring-sky-400/50'
+                    : 'bg-[#07122a] border-white/10 text-slate-400'
+                }`}
+              >
+                <div className="flex items-center justify-between font-mono text-[10.5px]">
+                  <span>0{idx + 1}</span>
+                  {isPausedHere ? (
+                    <Lock className="w-3.5 h-3.5 text-amber-300" />
+                  ) : isPassed ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                  ) : isCurrent ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-300" />
+                  ) : null}
+                </div>
+                <p className="font-semibold text-[11px] leading-snug">{step.label}</p>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Live Pipeline Log */}
+        <div className="rounded-xl bg-[#060f23] border border-white/[0.08] p-3 flex flex-col gap-1.5 font-mono text-[11px] max-h-36 overflow-y-auto">
+          {deployLog.map((line, i) => (
+            <div key={i} className={i === 0 ? 'text-sky-200' : 'text-slate-400'}>
+              {line}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Specific & Detailed Store Links + App Deep Links */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <section className="panel-surface rounded-2xl p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <ExternalLink className="w-4 h-4 text-sky-300" />
+            <h3 className="text-sm font-semibold text-white">
+              Official Android &amp; Apple Console Links
+            </h3>
+          </div>
+          <div className="space-y-2.5">
+            {storeConsoleLinks.map((item) => (
+              <div
+                key={item.title}
+                className="rounded-xl bg-[#07122a] border border-white/[0.08] p-3.5 flex items-start justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-white">{item.title}</span>
+                    <span className="text-[10px] font-mono text-sky-300">{item.platform}</span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">{item.detail}</p>
+                  <p className="text-[10.5px] font-mono text-sky-200/80 truncate">{item.url}</p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(item.title, item.url)}
+                    className="p-1.5 rounded-md bg-[#0e1f44] border border-white/15 text-slate-300 hover:text-white"
+                    aria-label={`Copy ${item.title} URL`}
+                  >
+                    {copiedKey === item.title ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-300" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  <a
+                    href={item.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1.5 rounded-md bg-sky-500/20 border border-sky-400/35 text-[11px] font-semibold text-sky-100 hover:bg-sky-500/30 inline-flex items-center gap-1"
+                  >
+                    Open <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="panel-surface rounded-2xl p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Link2 className="w-4 h-4 text-emerald-300" />
+              <h3 className="text-sm font-semibold text-white">
+                App Deep Links &amp; Verification URLs
+              </h3>
+            </div>
+            <input
+              type="text"
+              value={appDomain}
+              onChange={(e) => setAppDomain(e.target.value)}
+              aria-label="App production domain"
+              placeholder="app.yourdomain.com"
+              className="px-2.5 py-1 rounded-lg bg-[#07122a] border border-white/15 text-[11px] font-mono text-sky-200 focus:outline-none focus:border-sky-400 sm:w-48"
+            />
+          </div>
+
+          <div className="space-y-2.5">
+            {appDeepLinks.map((link) => (
+              <div
+                key={link.label}
+                className="rounded-xl bg-[#07122a] border border-white/[0.08] p-3.5 flex items-start justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-xs font-bold text-white">{link.label}</p>
+                  <p className="text-[11px] text-slate-400">{link.purpose}</p>
+                  <p className="text-[10.5px] font-mono text-emerald-300/90 break-all">
+                    {link.url}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(link.label, link.url)}
+                  className="px-2.5 py-1.5 rounded-md bg-[#0e1f44] border border-white/15 text-[11px] text-slate-200 hover:bg-white/10 inline-flex items-center gap-1 shrink-0"
+                >
+                  {copiedKey === link.label ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-300" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" /> Copy
+                    </>
+                  )}
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      {/* Ready-to-Use Auto-Deployment CI/CD Configs */}
+      <section className="panel-surface rounded-2xl p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-white">
+              Generated Auto-Deployment Configuration Files
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Synced live with branch <span className="font-mono text-sky-300">{branch}</span>, trigger <span className="font-mono text-sky-300">{triggerMode}</span>, and rollout <span className="font-mono text-sky-300">{rolloutPct}%</span>.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-[#07122a] border border-white/10">
+              {[
+                { id: 'github' as const, label: 'GitHub Actions' },
+                { id: 'eas' as const, label: 'eas.json' },
+                { id: 'fastlane' as const, label: 'Fastfile' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setConfigTab(t.id)}
+                  className={`px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap ${
+                    configTab === t.id
+                      ? 'nav-active-pill text-white font-semibold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => handleCopy(activeConfig.file, activeConfig.content)}
+              className="px-3 py-1.5 rounded-lg bg-[#0e1f44] border border-white/15 text-xs text-slate-200 hover:bg-white/10 inline-flex items-center gap-1"
+            >
+              {copiedKey === activeConfig.file ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-300" /> Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" /> Copy
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => downloadFile(activeConfig.file, activeConfig.content)}
+              className="px-3 py-1.5 rounded-lg bg-sky-500/20 border border-sky-400/35 text-xs font-semibold text-sky-100 hover:bg-sky-500/30 inline-flex items-center gap-1"
+            >
+              <Download className="w-3.5 h-3.5" /> {activeConfig.file}
+            </button>
+          </div>
+        </div>
+        <pre className="p-4 rounded-xl bg-[#060f23] border border-white/[0.08] font-mono text-[11px] leading-relaxed text-slate-200 overflow-x-auto max-h-72">
+          {activeConfig.content}
+        </pre>
+      </section>
+
+      {/* Gate #6 Lock + Direct CLI Commands */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <section className="panel-surface rounded-2xl p-5 flex flex-col justify-between gap-4">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              {gate6Approved ? (
+                <ShieldCheck className="w-5 h-5 text-emerald-300" />
+              ) : (
+                <Lock className="w-5 h-5 text-amber-300" />
+              )}
+              <h3 className="text-sm font-semibold text-white">Gate #6 Release Approval</h3>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {gate6Approved
+                ? 'Approved — Production Play Store and Apple App Store auto-submit commands are unlocked.'
+                : 'Required before auto-deploying to Google Play Production or Apple App Store Review.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {!gate6Approved ? (
+              <button
+                type="button"
+                onClick={onApproveGate6}
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 hover:brightness-110 inline-flex items-center gap-1.5"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" /> Approve Gate #6
+              </button>
+            ) : (
+              <span className="px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-xs font-semibold text-emerald-200 inline-flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5" /> Approved
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigateTab('quality')}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10"
+            >
+              Device QA
+            </button>
+          </div>
+        </section>
+
+        {[
+          { key: 'launch', title: `Manual Trigger (${destination})`, icon: Rocket, cmd: launchCommand, accent: 'text-sky-300' },
+          { key: 'rollback', title: 'Instant Rollback', icon: RotateCcw, cmd: rollbackCommand, accent: 'text-emerald-300' },
+        ].map((box) => {
+          const Icon = box.icon;
+          const blockedLive = box.key === 'launch' && env === 'production' && !gate6Approved;
+          return (
+            <section key={box.key} className="panel-surface rounded-2xl p-5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className={`text-xs font-semibold inline-flex items-center gap-1.5 truncate ${box.accent}`}>
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{box.title}</span>
+                </span>
+                <button
+                  type="button"
+                  disabled={blockedLive}
+                  onClick={() => handleCopy(box.key, box.cmd)}
+                  className="px-2.5 py-1 rounded-md bg-[#0e1f44] border border-white/15 text-[11px] text-slate-200 hover:bg-white/10 disabled:opacity-40 inline-flex items-center gap-1 shrink-0"
+                >
+                  {copiedKey === box.key ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-300" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" /> Copy
+                    </>
+                  )}
+                </button>
+              </div>
+              <pre className="p-3.5 rounded-xl bg-[#060f23] border border-white/[0.08] font-mono text-[11px] text-slate-200 whitespace-pre-wrap break-all">
+                {blockedLive ? '# Approve Gate #6 first to unlock Production store submit command.' : box.cmd}
+              </pre>
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

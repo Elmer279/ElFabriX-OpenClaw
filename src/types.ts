@@ -2,6 +2,8 @@ export type NavSection =
   | 'dashboard'
   | 'agents'
   | 'applications'
+  | 'agent-application'
+  | 'app-application'
   | 'workflows'
   | 'tasks'
   | 'routing'

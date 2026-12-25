@@ -362,6 +362,14 @@ export function ProjectApplicationsView({
         </div>
 
         <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0">
+          <a
+            href="/Multi_Agent_Project_Application_Complete_Instructions.pdf"
+            download="Multi_Agent_Project_Application_Complete_Instructions.pdf"
+            className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0e1f44] border border-sky-400/35 text-sky-100 hover:bg-[#132d63] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Page Instructions PDF
+          </a>
           <button
             type="button"
             onClick={() => {

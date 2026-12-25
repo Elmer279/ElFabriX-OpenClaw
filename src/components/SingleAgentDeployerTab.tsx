@@ -1,0 +1,266 @@
+import React, { useState } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Lock,
+  Rocket,
+  ShieldCheck,
+  Terminal,
+} from 'lucide-react';
+import type { SingleAgentConfig, SingleAgentGate } from '../data/singleAgentSpecData';
+
+interface SingleAgentDeployerTabProps {
+  config: SingleAgentConfig;
+  gates: SingleAgentGate[];
+  onApproveGate6: () => void;
+  onNavigateTab: (tab: 'output' | 'quality' | 'gates') => void;
+}
+
+type RuntimeTarget = 'local-cli' | 'docker' | 'cron-worker' | 'serverless';
+
+const RUNTIME_TARGETS: {
+  id: RuntimeTarget;
+  title: string;
+  subtitle: string;
+  defaultAddr: string;
+}[] = [
+  {
+    id: 'local-cli',
+    title: 'Local Python CLI',
+    subtitle: 'Fastest dry-run & operator review mode',
+    defaultAddr: 'file://./workspace/outbox',
+  },
+  {
+    id: 'docker',
+    title: 'Docker Container',
+    subtitle: 'Isolated single-agent worker image',
+    defaultAddr: 'docker://autonomous-agent:latest',
+  },
+  {
+    id: 'cron-worker',
+    title: 'Scheduled Worker',
+    subtitle: 'Hands-free recurring autonomous runs',
+    defaultAddr: 'cron://0 8 * * *',
+  },
+  {
+    id: 'serverless',
+    title: 'HTTPS Webhook Endpoint',
+    subtitle: 'HMAC-signed event-driven invocation',
+    defaultAddr: 'https://agent.example.internal/run',
+  },
+];
+
+export function SingleAgentDeployerTab({
+  config,
+  gates,
+  onApproveGate6,
+  onNavigateTab,
+}: SingleAgentDeployerTabProps) {
+  const [target, setTarget] = useState<RuntimeTarget>('local-cli');
+  const [env, setEnv] = useState<'dry-run' | 'production'>('dry-run');
+  const [endpoint, setEndpoint] = useState(RUNTIME_TARGETS[0].defaultAddr);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const gate6 = gates.find((g) => g.stage === 6);
+  const gate6Approved = gate6?.status === 'Completed';
+
+  const handleCopy = (key: string, text: string) => {
+    navigator.clipboard?.writeText(text).catch(() => undefined);
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey(null), 1800);
+  };
+
+  const launchCommand =
+    target === 'local-cli'
+      ? `python3 agent_loop.py --brief workspace/brief.md --mode ${env === 'production' ? 'live' : 'dry-run'} --max-steps ${config.maxIterations} --max-cost ${config.maxCostUsd.toFixed(2)}`
+      : target === 'docker'
+      ? `docker run --rm -e SENDER_MODE=${env === 'production' ? 'telegram' : 'outbox'} -v $(pwd)/workspace:/app/workspace ${config.agentId}:latest`
+      : target === 'cron-worker'
+      ? `0 8 * * * cd /opt/${config.agentId} && python3 agent_loop.py --mode ${env === 'production' ? 'live' : 'dry-run'} >> workspace/run_log.md 2>&1`
+      : `curl -X POST ${endpoint} -H "X-Agent-Id: ${config.agentId}" -H "Content-Type: application/json" -d '{"mode":"${env === 'production' ? 'live' : 'dry-run'}"}'`;
+
+  const rollbackCommand = `cp backups/episodic-latest.db workspace/episodic.db && export SENDER_MODE=outbox`;
+
+  return (
+    <div className="space-y-4">
+      <div className="panel-surface rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold text-white">
+            Deploy Single Autonomous Agent — {config.agentName}
+          </h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Choose a standalone runtime target, verify Gate #6 approval, and copy exact launch and rollback commands.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('output')}
+          className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0e1f44] border border-sky-400/35 text-sky-100 hover:bg-[#132d63] shrink-0"
+        >
+          Open Output Bundle (Tab E)
+        </button>
+      </div>
+
+      {/* Runtime Target Picker */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        {RUNTIME_TARGETS.map((item) => {
+          const active = target === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setTarget(item.id);
+                setEndpoint(item.defaultAddr);
+              }}
+              className={`text-left rounded-2xl p-4 border transition-all ${
+                active
+                  ? 'bg-sky-500/15 border-sky-400/55 ring-1 ring-sky-400/40'
+                  : 'panel-surface border-white/10 hover:border-white/25'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <Terminal className={`w-4 h-4 ${active ? 'text-sky-300' : 'text-slate-400'}`} />
+                {active && <CheckCircle2 className="w-4 h-4 text-sky-300" />}
+              </div>
+              <h3 className="text-sm font-bold text-white mt-2">{item.title}</h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">{item.subtitle}</p>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Environment & Gate #6 Approval Lock */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <section className="panel-surface rounded-2xl p-5 space-y-4">
+          <h3 className="text-sm font-semibold text-white">Target Configuration</h3>
+
+          <div className="flex items-center gap-2 p-1 rounded-xl bg-[#07122a] border border-white/10 w-fit">
+            <button
+              type="button"
+              onClick={() => setEnv('dry-run')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${
+                env === 'dry-run' ? 'bg-sky-500/25 text-white border border-sky-400/40' : 'text-slate-400'
+              }`}
+            >
+              Dry-Run / Sandbox
+            </button>
+            <button
+              type="button"
+              onClick={() => setEnv('production')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${
+                env === 'production'
+                  ? 'bg-amber-500/25 text-amber-100 border border-amber-400/45'
+                  : 'text-slate-400'
+              }`}
+            >
+              Autonomous Production
+            </button>
+          </div>
+
+          <div>
+            <label className="block text-[11px] text-slate-400 mb-1">Deployment Destination</label>
+            <input
+              type="text"
+              value={endpoint}
+              onChange={(e) => setEndpoint(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-sky-400"
+            />
+          </div>
+
+          <div className="text-xs text-slate-300 space-y-1 pt-2 border-t border-white/[0.07]">
+            <p>Agent ID: <span className="font-mono text-sky-300">{config.agentId}</span></p>
+            <p>Loop Limit: <strong className="text-white">{config.maxIterations} steps</strong> · Cost Cap: <strong className="text-white">${config.maxCostUsd.toFixed(2)} USD</strong></p>
+            <p>Sub-agent spawning: <span className="text-rose-300 font-semibold">Disabled</span></p>
+          </div>
+        </section>
+
+        <section className="panel-surface rounded-2xl p-5 flex flex-col justify-between gap-4">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              {gate6Approved ? (
+                <ShieldCheck className="w-5 h-5 text-emerald-300" />
+              ) : (
+                <Lock className="w-5 h-5 text-amber-300" />
+              )}
+              <h3 className="text-sm font-semibold text-white">
+                Gate #6 Human Release Approval
+              </h3>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {gate6Approved
+                ? 'Gate #6 is approved. You may proceed to run the single autonomous agent in production with configured safety caps.'
+                : 'Dry-run deployments are always safe. Switching to live Autonomous Production requires explicit human approval at Gate #6.'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {!gate6Approved ? (
+              <button
+                type="button"
+                onClick={onApproveGate6}
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 hover:brightness-110 inline-flex items-center gap-1.5"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Approve Gate #6
+              </button>
+            ) : (
+              <span className="px-3.5 py-2 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-xs font-semibold text-emerald-200 inline-flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5" /> Approved for Release
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigateTab('quality')}
+              className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10"
+            >
+              Review AC1–AC8
+            </button>
+          </div>
+        </section>
+      </div>
+
+      {/* Launch & Rollback Commands */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {[
+          { key: 'launch', title: 'Launch Command', icon: Rocket, cmd: launchCommand, accent: 'text-sky-300' },
+          { key: 'rollback', title: 'Instant Rollback Command', icon: ShieldCheck, cmd: rollbackCommand, accent: 'text-emerald-300' },
+        ].map((box) => {
+          const Icon = box.icon;
+          const blockedLive = box.key === 'launch' && env === 'production' && !gate6Approved;
+          return (
+            <section key={box.key} className="panel-surface rounded-2xl p-5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className={`text-xs font-semibold inline-flex items-center gap-1.5 ${box.accent}`}>
+                  <Icon className="w-4 h-4" />
+                  {box.title}
+                </span>
+                <button
+                  type="button"
+                  disabled={blockedLive}
+                  onClick={() => handleCopy(box.key, box.cmd)}
+                  className="px-2.5 py-1 rounded-md bg-[#0e1f44] border border-white/15 text-[11px] text-slate-200 hover:bg-white/10 disabled:opacity-40 inline-flex items-center gap-1"
+                >
+                  {copiedKey === box.key ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-300" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" /> Copy
+                    </>
+                  )}
+                </button>
+              </div>
+              <pre className="p-3.5 rounded-xl bg-[#060f23] border border-white/[0.08] font-mono text-[11px] text-slate-200 whitespace-pre-wrap break-all">
+                {blockedLive ? '# Approve Gate #6 first to unlock live production command.' : box.cmd}
+              </pre>
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

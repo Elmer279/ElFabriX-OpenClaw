@@ -26,6 +26,8 @@ import {
   WorkflowsView,
 } from './components/ModulesViews';
 import { OverviewView } from './components/OverviewView';
+import { AgentProjectApplicationView } from './components/AgentProjectApplicationView';
+import { AppProjectApplicationView } from './components/AppProjectApplicationView';
 import { ProjectApplicationsView } from './components/ProjectApplicationsView';
 import { Sidebar } from './components/Sidebar';
 import {
@@ -749,6 +751,38 @@ export default function App() {
 
             {activeSection === 'applications' && (
               <ProjectApplicationsView
+                applications={applications}
+                agents={agents}
+                workflows={workflows}
+                routes={routes}
+                onUpdateRouteModel={handleUpdateRouteModel}
+                onToggleFallback={handleToggleFallback}
+                onCreate={handleCreateApplication}
+                onToggleStatus={handleToggleApplicationStatus}
+                onLaunch={handleLaunchApplication}
+                onDelete={handleDeleteApplication}
+                onOpenWorkflows={() => setActiveSection('workflows')}
+              />
+            )}
+
+            {activeSection === 'agent-application' && (
+              <AgentProjectApplicationView
+                applications={applications}
+                agents={agents}
+                workflows={workflows}
+                routes={routes}
+                onUpdateRouteModel={handleUpdateRouteModel}
+                onToggleFallback={handleToggleFallback}
+                onCreate={handleCreateApplication}
+                onToggleStatus={handleToggleApplicationStatus}
+                onLaunch={handleLaunchApplication}
+                onDelete={handleDeleteApplication}
+                onOpenWorkflows={() => setActiveSection('workflows')}
+              />
+            )}
+
+            {activeSection === 'app-application' && (
+              <AppProjectApplicationView
                 applications={applications}
                 agents={agents}
                 workflows={workflows}
