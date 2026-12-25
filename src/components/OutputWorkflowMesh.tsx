@@ -17,6 +17,7 @@ import { SPECIALIST_AVATARS } from './specialistAvatars';
 interface OutputWorkflowMeshProps {
   gates: WorkflowGate[];
   onSelectArtifactByStage?: (stage: number) => void;
+  onOpenIntakeEnhance?: () => void;
   onOpenGatesTab: () => void;
 }
 
@@ -83,6 +84,7 @@ const STATUS_BADGE: Record<WorkflowGate['status'], { text: string; stroke: strin
 export function OutputWorkflowMesh({
   gates,
   onSelectArtifactByStage,
+  onOpenIntakeEnhance,
   onOpenGatesTab,
 }: OutputWorkflowMeshProps) {
   const [selectedStage, setSelectedStage] = useState<number>(2);
@@ -558,14 +560,26 @@ export function OutputWorkflowMesh({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenGatesTab}
-            className="w-full px-3 py-2 rounded-lg text-xs font-semibold bg-[#0d1f45] border border-sky-400/35 text-sky-200 hover:bg-[#132d63] inline-flex items-center justify-center gap-1.5 transition-colors"
-          >
-            Manage Live Staging
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          <div className="space-y-2">
+            {selectedStage === 1 && onOpenIntakeEnhance && (
+              <button
+                type="button"
+                onClick={onOpenIntakeEnhance}
+                className="w-full px-3 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 inline-flex items-center justify-center gap-1.5 transition-all"
+              >
+                Open Intake &amp; Enhance
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenGatesTab}
+              className="w-full px-3 py-2 rounded-lg text-xs font-semibold bg-[#0d1f45] border border-sky-400/35 text-sky-200 hover:bg-[#132d63] inline-flex items-center justify-center gap-1.5 transition-colors"
+            >
+              Manage Live Staging
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
     </div>

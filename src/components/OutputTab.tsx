@@ -5,10 +5,8 @@ import {
   Copy,
   Download,
   FileCode2,
-  FileText,
   Lock,
   PackageCheck,
-  Pencil,
 } from 'lucide-react';
 import {
   DEFAULT_RAW_INPUT,
@@ -17,11 +15,15 @@ import {
   type OptionalIntegration,
   type WorkflowGate,
 } from '../data/openClawSpecData';
+import type { SuggestedIntegrationItem } from '../data/integrationSuggestions';
 import { downloadJson } from '../utils/export';
 import { OutputWorkflowMesh } from './OutputWorkflowMesh';
+import { SpecInputEnhancer } from './SpecInputEnhancer';
 
 interface OutputTabProps {
   acceptedInput: string;
+  onAcceptedInput: (text: string) => void;
+  onSyncIntegration?: (item: SuggestedIntegrationItem) => void;
   integrations: OptionalIntegration[];
   gates: WorkflowGate[];
   acs: AcceptanceCriterion[];
@@ -61,6 +63,8 @@ function downloadMarkdown(filename: string, content: string) {
 
 export function OutputTab({
   acceptedInput,
+  onAcceptedInput,
+  onSyncIntegration,
   integrations,
   gates,
   acs,
@@ -69,7 +73,14 @@ export function OutputTab({
   const [selectedId, setSelectedId] = useState<string>('01_plan');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<'All' | DeliverableArtifact['category']>('All');
-  const [inputViewMode, setInputViewMode] = useState<'accepted' | 'original'>('accepted');
+  const [intakeFocused, setIntakeFocused] = useState(false);
+  const intakeSectionRef = React.useRef<HTMLElement | null>(null);
+
+  const focusIntakeEnhance = () => {
+    setIntakeFocused(true);
+    intakeSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    window.setTimeout(() => setIntakeFocused(false), 2000);
+  };
 
   const latestOriginalInput = useMemo(() => {
     try {
@@ -89,12 +100,6 @@ export function OutputTab({
   }, [acceptedInput]);
 
   const hasAcceptedInput = acceptedInput.trim().length > 0;
-  const displayedUserInput =
-    inputViewMode === 'original'
-      ? latestOriginalInput
-      : hasAcceptedInput
-      ? acceptedInput
-      : 'No accepted enhanced instructions yet. Open A. User Input, review the AI-enhanced draft, and click Accept to lock it as the primary reference.';
 
   const enabledIntegrations = useMemo(
     () => integrations.filter((i) => i.enabled),
@@ -400,86 +405,52 @@ export function OutputTab({
       <OutputWorkflowMesh
         gates={gates}
         onSelectArtifactByStage={(stage) => {
+          if (stage === 1) {
+            focusIntakeEnhance();
+            return;
+          }
           const match = artifacts.find((a) => a.stage === stage);
           if (match) {
             setCategoryFilter('All');
             setSelectedId(match.id);
           }
         }}
+        onOpenIntakeEnhance={focusIntakeEnhance}
         onOpenGatesTab={() => onNavigateTab('gates')}
       />
 
-      {/* User Input Record (Accepted Enhanced & Original Raw Brief) */}
-      <section className="panel-surface rounded-2xl p-5 space-y-3.5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
-          <div>
-            <h3 className="text-sm sm:text-base font-semibold text-white flex items-center gap-2">
-              <FileText className="w-4 h-4 text-sky-400" />
-              User Input
-              <span
-                className={`text-[11px] font-medium ${
-                  hasAcceptedInput ? 'text-emerald-300' : 'text-amber-300'
-                }`}
-              >
-                · {hasAcceptedInput ? 'Accepted Reference' : 'Pending Acceptance'}
-              </span>
+      {/* Stage 1: Intake & Enhance — Full Main Agent Intelligent User Input (Section 2) */}
+      <section
+        id="output-intake-enhance"
+        ref={intakeSectionRef}
+        className={`space-y-3 rounded-2xl transition-all duration-500 scroll-mt-4 ${
+          intakeFocused ? 'ring-2 ring-sky-400/70 p-2 -m-2 bg-sky-500/[0.04]' : ''
+        }`}
+      >
+        <div className="panel-surface rounded-2xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-xs font-bold text-sky-300">S1</span>
+            <h3 className="text-sm sm:text-base font-semibold text-white">
+              Intake &amp; Enhance
             </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Authoritative user brief and accepted enhanced instructions driving all six specialist outputs.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div className="flex items-center gap-0.5 p-1 rounded-lg bg-[#07122a] border border-white/10">
-              <button
-                type="button"
-                onClick={() => setInputViewMode('accepted')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors ${
-                  inputViewMode === 'accepted'
-                    ? 'bg-sky-500/25 text-sky-100'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                Accepted Enhanced
-              </button>
-              <button
-                type="button"
-                onClick={() => setInputViewMode('original')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors ${
-                  inputViewMode === 'original'
-                    ? 'bg-sky-500/25 text-sky-100'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                Original Raw
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => handleCopy('user-input', displayedUserInput)}
-              className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-[#07122a] border border-white/15 text-slate-200 hover:border-sky-400/50 inline-flex items-center gap-1"
+            <span
+              className={`text-[11px] font-medium ${
+                hasAcceptedInput ? 'text-emerald-300' : 'text-amber-300'
+              }`}
             >
-              {copiedId === 'user-input' ? (
-                <ClipboardCheck className="w-3 h-3 text-emerald-300" />
-              ) : (
-                <Copy className="w-3 h-3" />
-              )}
-              {copiedId === 'user-input' ? 'Copied' : 'Copy'}
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('input')}
-              className="px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-[#0e1f44] border border-sky-400/35 text-sky-200 hover:bg-[#142d61] inline-flex items-center gap-1.5"
-            >
-              <Pencil className="w-3 h-3" />
-              Edit in A. User Input
-            </button>
+              · {hasAcceptedInput ? 'Accepted Reference' : 'Pending Acceptance'}
+            </span>
           </div>
+          <p className="text-xs text-slate-400">
+            Full Section 2 workspace synced with A. User Input, Integration Advisor (Q1–Q7), and Version History.
+          </p>
         </div>
 
-        <pre className="rounded-xl bg-[#050d21] border border-white/10 p-4 text-[12px] leading-relaxed text-slate-200 font-mono whitespace-pre-wrap overflow-x-auto max-h-[260px]">
-          {displayedUserInput}
-        </pre>
+        <SpecInputEnhancer
+          acceptedText={acceptedInput}
+          onAccepted={onAcceptedInput}
+          onSyncIntegration={onSyncIntegration}
+        />
       </section>
 
       {/* Status Row + Gate 8 Banner */}

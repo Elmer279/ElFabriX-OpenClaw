@@ -8,7 +8,6 @@ import {
   FileText,
   FolderKanban,
   GitBranch,
-  Lock,
   Pause,
   Play,
   Plus,
@@ -41,6 +40,7 @@ import type {
 import { downloadCsv } from '../utils/export';
 import { HeroBannerBackdrop } from './OpenClawArt';
 import { DeployerTab } from './DeployerTab';
+import { LiveStagingTab } from './LiveStagingTab';
 import { OutputTab } from './OutputTab';
 import { RoutingMeshTab } from './RoutingMeshTab';
 import { SpecInputEnhancer } from './SpecInputEnhancer';
@@ -418,89 +418,9 @@ export function ProjectApplicationsView({
         />
       )}
 
-      {/* TAB: Live Staging — Workflow & Acceptance Gates (Section 8) */}
+      {/* TAB: Live Staging — Animated Workflow & Acceptance Gates (Section 8) */}
       {tab === 'gates' && (
-        <div className="panel-surface rounded-2xl p-5 space-y-4">
-          <div>
-            <h2 className="text-base font-semibold text-white">
-              Live Staging — Workflow and Acceptance Gates (Stages 1–9)
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              No stage starts without its inputs. Failed acceptance criteria block completion. No agent may approve its own restricted work.
-            </p>
-          </div>
-
-          <div className="divide-y divide-white/[0.07]">
-            {gates.map((gate) => {
-              const prevComplete =
-                gate.stage === 1 || gates.find((g) => g.stage === gate.stage - 1)?.status === 'Completed';
-              return (
-                <div
-                  key={gate.stage}
-                  className="py-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
-                >
-                  <div className="flex items-start gap-3.5 min-w-0">
-                    <div
-                      className={`w-10 h-10 rounded-xl border flex items-center justify-center font-mono text-sm font-bold shrink-0 ${
-                        gate.status === 'Completed'
-                          ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-300'
-                          : gate.requiresHumanApproval
-                          ? 'bg-amber-500/20 border-amber-400/45 text-amber-300'
-                          : gate.status === 'In Progress'
-                          ? 'bg-sky-500/20 border-sky-400/45 text-sky-300'
-                          : 'bg-[#07122a] border-white/10 text-slate-400'
-                      }`}
-                    >
-                      {gate.stage}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-semibold text-white text-sm">{gate.title}</span>
-                        <span className="font-mono text-sky-300">{gate.owner}</span>
-                        {gate.requiresHumanApproval && (
-                          <span className="inline-flex items-center gap-1 text-amber-300 font-medium">
-                            <Lock className="w-3 h-3" /> Human Approval Required
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-300 mt-1">{gate.summary}</p>
-                      <p className="text-[11px] text-slate-400 mt-1">
-                        Output: <span className="font-mono text-slate-200">{gate.expectedOutput}</span>
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span
-                      className={`text-xs font-semibold ${
-                        gate.status === 'Completed'
-                          ? 'text-emerald-300'
-                          : gate.status === 'Awaiting Approval'
-                          ? 'text-amber-300'
-                          : gate.status === 'In Progress'
-                          ? 'text-sky-300'
-                          : 'text-slate-400'
-                      }`}
-                    >
-                      {gate.status}
-                    </span>
-
-                    {gate.status !== 'Completed' && (
-                      <button
-                        type="button"
-                        disabled={!prevComplete}
-                        onClick={() => advanceGate(gate.stage)}
-                        className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-500/20 border border-sky-400/40 text-sky-200 hover:bg-sky-500/30 disabled:opacity-40 whitespace-nowrap"
-                      >
-                        {gate.requiresHumanApproval ? 'Approve Release' : 'Mark Complete'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        <LiveStagingTab gates={gates} onAdvanceGate={advanceGate} />
       )}
 
       {/* TAB E: Quality Assurance & Inquiry Desk AC1–AC8 (Section 9) */}
@@ -583,6 +503,11 @@ export function ProjectApplicationsView({
       {tab === 'output' && (
         <OutputTab
           acceptedInput={acceptedInput}
+          onAcceptedInput={(text) => {
+            setAcceptedInput(text);
+            persistWorkspace({ acceptedInput: text });
+          }}
+          onSyncIntegration={handleSyncAdvisorIntegration}
           integrations={integrations}
           gates={gates}
           acs={acs}

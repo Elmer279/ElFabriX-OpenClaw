@@ -1,22 +1,48 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   CheckCircle2,
   ClipboardCheck,
+  Code2,
   Copy,
   Download,
+  ExternalLink,
+  FileCode2,
+  FileJson,
+  FileText,
+  FolderOutput,
+  Globe,
+  Loader2,
   Lock,
   Rocket,
   RotateCcw,
+  Send,
   Server,
   ShieldCheck,
   Terminal,
 } from 'lucide-react';
-import type {
-  AcceptanceCriterion,
-  OptionalIntegration,
-  WorkflowGate,
+import {
+  DEFAULT_RAW_INPUT,
+  type AcceptanceCriterion,
+  type OptionalIntegration,
+  type WorkflowGate,
 } from '../data/openClawSpecData';
+import {
+  AUTO_ZIP_THRESHOLD_OPTIONS,
+  downloadFullProjectZip,
+  downloadWithAutoZip,
+  formatBytes,
+  generateHtmlString,
+  generateJsonString,
+  generateMarkdownString,
+  generatePythonScriptString,
+  generateTypeScriptString,
+  validateDeployAddress,
+  type ExportFormat,
+  type OutputDestination,
+  type ReleasePayload,
+} from '../utils/packageExport';
 import { downloadJson } from '../utils/export';
 
 interface DeployerTabProps {
@@ -35,48 +61,119 @@ interface DeploymentRecord {
   timestamp: string;
   target: DeployTarget;
   version: string;
-  status: 'Dry-Run Passed' | 'Deployed' | 'Rolled Back';
+  deployAddress: string;
+  outputPath: string;
+  status: 'Dry-Run Passed' | 'Deployed' | 'Exported' | 'Rolled Back';
   summary: string;
   releaseNote: string;
 }
 
 const DEPLOYER_STORAGE_KEY = 'elfabrix-deployer-history-v1';
+const DEPLOYER_DEST_STORAGE_KEY = 'elfabrix-deployer-destination-v1';
 
 const TARGET_INFO: Record<
   DeployTarget,
-  { label: string; endpoint: string; note: string; requiresGate8: boolean }
+  {
+    label: string;
+    endpoint: string;
+    defaultAddress: string;
+    defaultPath: string;
+    note: string;
+    requiresGate8: boolean;
+  }
 > = {
   local: {
     label: 'Local Sandbox',
     endpoint: 'localhost · SQLite temp/local DB',
+    defaultAddress: 'http://localhost:8080/inquiry-desk',
+    defaultPath: './dist/inquiry-desk-local',
     note: 'Safe developer deployment using OutboxSender and mocked Telegram tests.',
     requiresGate8: false,
   },
   staging: {
     label: 'Staging Environment',
     endpoint: 'staging.internal · Isolated container',
+    defaultAddress: 'https://staging.example.com/inquiry-desk',
+    defaultPath: '/var/www/staging/inquiry-desk',
     note: 'Runs AC1–AC8 verification, creates backup snapshots, and keeps live sends mocked.',
     requiresGate8: false,
   },
   production: {
     label: 'Production Release',
     endpoint: 'prod.internal · Release Gate #8',
+    defaultAddress: 'https://app.example.com/inquiry-desk',
+    defaultPath: '/var/www/production/inquiry-desk',
     note: 'Full customer-facing release package. Strictly gated behind human approval.',
     requiresGate8: true,
   },
+};
+
+const ADDRESS_PRESETS: Array<{ label: string; address: string }> = [
+  { label: 'HTTPS API', address: 'https://deploy.example.com/api/releases/inquiry-desk' },
+  { label: 'SSH Server', address: 'ssh://deploy@server.example.com/var/www/inquiry-desk' },
+  { label: 'Git Remote', address: 'git@github.com:org/inquiry-desk.git' },
+  { label: 'S3 Bucket', address: 's3://elfabrix-releases/inquiry-desk' },
+];
+
+const RUNTIME_OPTIONS = [
+  'Node / Express',
+  'Python / Flask',
+  'Docker Container',
+  'Static Web Host',
+  'Cloud VM / VPS',
+  'S3 / Object Storage',
+];
+
+const DEFAULT_DESTINATION: OutputDestination = {
+  outputPath: '/var/www/staging/inquiry-desk',
+  hostingUrl: 'https://staging.example.com/inquiry-desk',
+  repoBranch: 'github.com/elfabrix/inquiry-desk#main',
+  runtime: 'Python / Flask',
+  placementNotes:
+    'Place the release archive inside the destination folder, populate .env from .env.example on the host only, keep SQLite DB inside ./data/, and verify backups before switching traffic.',
 };
 
 function loadHistory(): DeploymentRecord[] {
   try {
     const raw = localStorage.getItem(DEPLOYER_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as DeploymentRecord[];
-      if (Array.isArray(parsed)) return parsed;
+      const parsed = JSON.parse(raw) as Partial<DeploymentRecord>[];
+      if (Array.isArray(parsed)) {
+        return parsed.map((rec) => ({
+          id: rec.id ?? `dep-${Date.now()}`,
+          timestamp: rec.timestamp ?? '',
+          target: rec.target ?? 'staging',
+          version: rec.version ?? 'v1.0.0',
+          deployAddress: rec.deployAddress ?? TARGET_INFO[rec.target ?? 'staging'].defaultAddress,
+          outputPath: rec.outputPath ?? TARGET_INFO[rec.target ?? 'staging'].defaultPath,
+          status: rec.status ?? 'Dry-Run Passed',
+          summary: rec.summary ?? '',
+          releaseNote: rec.releaseNote ?? '',
+        }));
+      }
     }
   } catch {
     // Ignore storage read errors
   }
   return [];
+}
+
+function loadSavedDestination(): {
+  deployAddress?: string;
+  destination?: OutputDestination;
+} {
+  try {
+    const raw = localStorage.getItem(DEPLOYER_DEST_STORAGE_KEY);
+    if (raw) {
+      return JSON.parse(raw) as {
+        deployAddress?: string;
+        destination?: OutputDestination;
+      };
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return {};
 }
 
 export function DeployerTab({
@@ -87,30 +184,117 @@ export function DeployerTab({
   onApproveGate8,
   onNavigateTab,
 }: DeployerTabProps) {
+  const savedConfig = useMemo(() => loadSavedDestination(), []);
+
   const [target, setTarget] = useState<DeployTarget>('staging');
   const [version, setVersion] = useState('v1.0.0-rc1');
   const [releaseNote, setReleaseNote] = useState('');
+  const [deployAddress, setDeployAddress] = useState(
+    savedConfig.deployAddress ?? TARGET_INFO.staging.defaultAddress
+  );
+  const [destination, setDestination] = useState<OutputDestination>(
+    savedConfig.destination ?? DEFAULT_DESTINATION
+  );
+  const [inputPreviewMode, setInputPreviewMode] = useState<'accepted' | 'original'>('accepted');
+  const [autoZipThreshold, setAutoZipThreshold] = useState<number>(50 * 1024);
+  const [downloadingFormat, setDownloadingFormat] = useState<ExportFormat | null>(null);
+
   const [keepTelegramMocked, setKeepTelegramMocked] = useState(true);
   const [backupBeforeDeploy, setBackupBeforeDeploy] = useState(true);
   const [runTestsFirst, setRunTestsFirst] = useState(true);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [history, setHistory] = useState<DeploymentRecord[]>(loadHistory);
-  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [statusBanner, setStatusBanner] = useState<{
+    tone: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const latestOriginalInput = useMemo(() => {
+    try {
+      const saved = localStorage.getItem('elfabrix-openclaw-input-versions-v1');
+      if (saved) {
+        const versions = JSON.parse(saved) as { accepted?: boolean; original?: string }[];
+        if (Array.isArray(versions) && versions.length > 0) {
+          const acceptedVer = versions.find((v) => v.accepted && v.original);
+          if (acceptedVer?.original) return acceptedVer.original;
+          if (versions[0]?.original) return versions[0].original;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return DEFAULT_RAW_INPUT;
+  }, [acceptedInput]);
 
   const gate8Approved = gates.some((g) => g.stage === 8 && g.status === 'Completed');
-  const completedStagesBeforeGate8 = gates.filter((g) => g.stage < 8 && g.status === 'Completed').length;
+  const completedStagesBeforeGate8 = gates.filter(
+    (g) => g.stage < 8 && g.status === 'Completed'
+  ).length;
   const passedAcs = acs.filter((a) => a.verdict === 'Pass').length;
   const enabledIntegrations = integrations.filter((i) => i.enabled);
   const hasAcceptedInput = acceptedInput.trim().length > 0;
 
   const targetMeta = TARGET_INFO[target];
   const productionBlocked = targetMeta.requiresGate8 && !gate8Approved;
+  const addressValidation = useMemo(
+    () => validateDeployAddress(deployAddress),
+    [deployAddress]
+  );
+
+  const persistDestination = (nextAddress: string, nextDest: OutputDestination) => {
+    try {
+      localStorage.setItem(
+        DEPLOYER_DEST_STORAGE_KEY,
+        JSON.stringify({ deployAddress: nextAddress, destination: nextDest })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const handleAddressChange = (value: string) => {
+    setDeployAddress(value);
+    persistDestination(value, destination);
+  };
+
+  const updateDestination = (patch: Partial<OutputDestination>) => {
+    setDestination((prev) => {
+      const next = { ...prev, ...patch };
+      persistDestination(deployAddress, next);
+      return next;
+    });
+  };
+
+  const handleTargetChange = (env: DeployTarget) => {
+    setTarget(env);
+    const presetAddress = TARGET_INFO[env].defaultAddress;
+    const presetPath = TARGET_INFO[env].defaultPath;
+    setDeployAddress(presetAddress);
+    setDestination((prev) => {
+      const next = {
+        ...prev,
+        outputPath: presetPath,
+        hostingUrl: presetAddress.startsWith('http') ? presetAddress : prev.hostingUrl,
+      };
+      persistDestination(presetAddress, next);
+      return next;
+    });
+  };
+
+  const showNotice = (text: string, tone: 'success' | 'error' = 'success') => {
+    setStatusBanner({ text, tone });
+    window.setTimeout(() => {
+      setStatusBanner((curr) => (curr?.text === text ? null : curr));
+    }, 4200);
+  };
 
   const checklist = [
     {
       id: 'input',
       label: 'Accepted User Input locked',
-      detail: hasAcceptedInput ? 'Enhanced specification accepted as primary reference' : 'Pending acceptance in A. User Input',
+      detail: hasAcceptedInput
+        ? 'Enhanced specification accepted as primary reference'
+        : 'Pending acceptance in A. User Input',
       ok: hasAcceptedInput,
       actionLabel: 'Open A. User Input',
       actionTab: 'input' as const,
@@ -134,7 +318,9 @@ export function DeployerTab({
     {
       id: 'gate8',
       label: 'Human Release Approval (Gate #8)',
-      detail: gate8Approved ? 'Approved by authorized operator' : 'Required before Production release or live Telegram send',
+      detail: gate8Approved
+        ? 'Approved by authorized operator'
+        : 'Required before Production release or live Telegram send',
       ok: gate8Approved,
       actionLabel: 'Open Live Staging',
       actionTab: 'gates' as const,
@@ -142,16 +328,21 @@ export function DeployerTab({
   ];
 
   const envTemplate = useMemo(() => {
+    const destPath = destination.outputPath.trim() || targetMeta.defaultPath;
     const lines = [
       `# Inquiry Desk Deployment Environment (${targetMeta.label})`,
       `APP_ENV=${target}`,
       `APP_VERSION=${version}`,
-      `SQLITE_DB_PATH=./data/inquiry_desk_${target}.db`,
+      `DEPLOY_ADDRESS=${addressValidation.normalized || deployAddress}`,
+      `OUTPUT_DEST_PATH=${destPath}`,
+      `HOSTING_URL=${destination.hostingUrl}`,
+      `TARGET_RUNTIME=${destination.runtime}`,
+      `SQLITE_DB_PATH=${destPath}/data/inquiry_desk_${target}.db`,
       `SENDER_BACKEND=${keepTelegramMocked ? 'outbox' : 'telegram'}`,
       `TELEGRAM_MOCK_MODE=${keepTelegramMocked ? 'true' : 'false'}`,
       'TELEGRAM_BOT_TOKEN=',
       `BACKUP_ENABLED=${backupBeforeDeploy ? 'true' : 'false'}`,
-      'BACKUP_DIR=./backups',
+      `BACKUP_DIR=${destPath}/backups`,
     ];
     if (enabledIntegrations.some((i) => i.id.includes('email'))) {
       lines.push('# Email intake (fill on host only — never commit secrets)');
@@ -159,12 +350,27 @@ export function DeployerTab({
       lines.push('EMAIL_IMAP_USER=');
     }
     return lines.join('\n');
-  }, [backupBeforeDeploy, enabledIntegrations, keepTelegramMocked, target, targetMeta.label, version]);
+  }, [
+    addressValidation.normalized,
+    backupBeforeDeploy,
+    deployAddress,
+    destination.hostingUrl,
+    destination.outputPath,
+    destination.runtime,
+    enabledIntegrations,
+    keepTelegramMocked,
+    target,
+    targetMeta.defaultPath,
+    targetMeta.label,
+    version,
+  ]);
 
   const runCommands = useMemo(() => {
+    const destPath = destination.outputPath.trim() || targetMeta.defaultPath;
+    const addr = addressValidation.normalized || deployAddress.trim() || targetMeta.defaultAddress;
     const cmds = [
-      `# 1. Verify runtime and package layout`,
-      `python3 --version`,
+      `# 1. Prepare output destination directory`,
+      `mkdir -p "${destPath}" && mkdir -p "${destPath}/data"`,
     ];
     if (runTestsFirst) {
       cmds.push(`# 2. Run AC1–AC8 automated test suite`);
@@ -172,14 +378,130 @@ export function DeployerTab({
     }
     if (backupBeforeDeploy) {
       cmds.push(`# 3. Create pre-deploy SQLite snapshot`);
-      cmds.push(`mkdir -p backups && sqlite3 ./data/inquiry_desk_${target}.db ".backup './backups/pre_${version}.db'"`);
+      cmds.push(
+        `mkdir -p "${destPath}/backups" && sqlite3 "${destPath}/data/inquiry_desk_${target}.db" ".backup '${destPath}/backups/pre_${version}.db'"`
+      );
     }
-    cmds.push(`# 4. Launch Inquiry Desk (${targetMeta.label})`);
-    cmds.push(`python3 -m inquiry_desk --env ${target} --sender ${keepTelegramMocked ? 'outbox' : 'telegram'}`);
+    cmds.push(`# 4. Publish package to target address`);
+    if (addressValidation.protocol === 'ssh') {
+      cmds.push(`scp -r "${destPath}/"* "${addr.replace(/^ssh:\/\//i, '')}"`);
+    } else if (addressValidation.protocol === 's3') {
+      cmds.push(`aws s3 sync "${destPath}" "${addr}" --delete`);
+    } else if (addressValidation.protocol === 'git') {
+      cmds.push(`git push "${addr}" HEAD:main`);
+    } else if (addressValidation.protocol === 'https' || addressValidation.protocol === 'http') {
+      cmds.push(
+        `curl -X POST "${addr}" -H "Content-Type: application/json" -d @release-manifest.json`
+      );
+    } else {
+      cmds.push(`cp -r "${destPath}/"* "${addr}"`);
+    }
+    cmds.push(`# 5. Launch Inquiry Desk (${targetMeta.label})`);
+    cmds.push(
+      `python3 -m inquiry_desk --env ${target} --sender ${keepTelegramMocked ? 'outbox' : 'telegram'}`
+    );
     return cmds.join('\n');
-  }, [backupBeforeDeploy, keepTelegramMocked, runTestsFirst, target, targetMeta.label, version]);
+  }, [
+    addressValidation.normalized,
+    addressValidation.protocol,
+    backupBeforeDeploy,
+    deployAddress,
+    destination.outputPath,
+    keepTelegramMocked,
+    runTestsFirst,
+    target,
+    targetMeta.defaultAddress,
+    targetMeta.defaultPath,
+    targetMeta.label,
+    version,
+  ]);
 
-  const rollbackCommand = `sqlite3 ./data/inquiry_desk_${target}.db ".restore './backups/pre_${version}.db'" && python3 -m unittest discover -v`;
+  const rollbackCommand = `sqlite3 "${
+    destination.outputPath.trim() || targetMeta.defaultPath
+  }/data/inquiry_desk_${target}.db" ".restore '${
+    destination.outputPath.trim() || targetMeta.defaultPath
+  }/backups/pre_${version}.db'" && python3 -m unittest discover -v`;
+
+  const exportWebhookCmd = useMemo(() => {
+    const addr = addressValidation.normalized || deployAddress.trim() || targetMeta.defaultAddress;
+    if (addressValidation.protocol === 'ssh') {
+      return `rsync -avz "${destination.outputPath || './dist'}" "${addr.replace(/^ssh:\/\//i, '')}"`;
+    }
+    if (addressValidation.protocol === 's3') {
+      return `aws s3 cp "elfabrix-${version}-bundle.zip" "${addr}/"`;
+    }
+    if (addressValidation.protocol === 'git') {
+      return `git remote set-url deploy "${addr}" && git push deploy main`;
+    }
+    return `curl -X POST "${addr}" \\\n  -H "Content-Type: application/json" \\\n  -H "X-Release-Version: ${version}" \\\n  -d @elfabrix-deploy-manifest-${target}-${version}.json`;
+  }, [
+    addressValidation.normalized,
+    addressValidation.protocol,
+    deployAddress,
+    destination.outputPath,
+    target,
+    targetMeta.defaultAddress,
+    version,
+  ]);
+
+  const releasePayload: ReleasePayload = useMemo(
+    () => ({
+      exportedAt: new Date().toISOString(),
+      projectName: 'ElFabriX Multi-Agent Inquiry Desk',
+      target,
+      targetLabel: targetMeta.label,
+      version: version.trim() || 'v1.0.0',
+      releaseNote: releaseNote.trim() || 'Standard multi-agent Inquiry Desk release package.',
+      deployAddress: addressValidation.normalized || deployAddress.trim(),
+      destination,
+      acceptedUserInput: acceptedInput,
+      originalUserInput: latestOriginalInput,
+      gate8Approved,
+      safeguards: {
+        runTestsFirst,
+        backupBeforeDeploy,
+        keepTelegramMocked,
+      },
+      integrations,
+      gates,
+      acs,
+      envTemplate,
+      runCommands,
+      rollbackCommand,
+    }),
+    [
+      acceptedInput,
+      acs,
+      addressValidation.normalized,
+      backupBeforeDeploy,
+      deployAddress,
+      destination,
+      envTemplate,
+      gate8Approved,
+      gates,
+      integrations,
+      keepTelegramMocked,
+      latestOriginalInput,
+      releaseNote,
+      rollbackCommand,
+      runCommands,
+      runTestsFirst,
+      target,
+      targetMeta.label,
+      version,
+    ]
+  );
+
+  // Quick live size estimates for text formats (PDF/DOCX are measured on generation)
+  const formatEstimates = useMemo(() => {
+    const encoder = new TextEncoder();
+    const jsonSize = encoder.encode(generateJsonString(releasePayload)).length;
+    const htmlSize = encoder.encode(generateHtmlString(releasePayload)).length;
+    const mdSize = encoder.encode(generateMarkdownString(releasePayload)).length;
+    const tsSize = encoder.encode(generateTypeScriptString(releasePayload)).length;
+    const pySize = encoder.encode(generatePythonScriptString(releasePayload)).length;
+    return { jsonSize, htmlSize, mdSize, tsSize, pySize };
+  }, [releasePayload]);
 
   const saveHistory = (next: DeploymentRecord[]) => {
     setHistory(next);
@@ -196,12 +518,16 @@ export function DeployerTab({
       setCopiedKey(key);
       window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
     } catch {
-      // Ignore clipboard failures
+      showNotice('Clipboard access blocked in this browser.', 'error');
     }
   };
 
   const handleDeploy = () => {
     if (productionBlocked) return;
+    if (!addressValidation.valid) {
+      showNotice('Enter a valid Deployment Address before running deploy.', 'error');
+      return;
+    }
     const record: DeploymentRecord = {
       id: `dep-${Date.now()}`,
       timestamp: new Date().toLocaleString('en-US', {
@@ -212,19 +538,20 @@ export function DeployerTab({
       }),
       target,
       version: version.trim() || 'v1.0.0',
+      deployAddress: addressValidation.normalized,
+      outputPath: destination.outputPath.trim() || targetMeta.defaultPath,
       status: target === 'production' ? 'Deployed' : 'Dry-Run Passed',
-      summary: `${runTestsFirst ? 'Tests queued · ' : ''}${backupBeforeDeploy ? 'Backup armed · ' : ''}${
-        keepTelegramMocked ? 'OutboxSender (mocked Telegram)' : 'TelegramSender enabled'
-      }`,
+      summary: `${runTestsFirst ? 'Tests queued · ' : ''}${
+        backupBeforeDeploy ? 'Backup armed · ' : ''
+      }${keepTelegramMocked ? 'OutboxSender (mocked Telegram)' : 'TelegramSender enabled'}`,
       releaseNote: releaseNote.trim() || 'Standard multi-agent Inquiry Desk release package.',
     };
     saveHistory([record, ...history]);
-    setStatusBanner(
+    showNotice(
       target === 'production'
-        ? `Production package ${record.version} recorded with Gate #8 sign-off.`
-        : `${targetMeta.label} deployment check (${record.version}) completed.`
+        ? `Production package ${record.version} recorded targeting ${record.deployAddress}.`
+        : `${targetMeta.label} check (${record.version}) passed targeting ${record.deployAddress}.`
     );
-    window.setTimeout(() => setStatusBanner(null), 3200);
   };
 
   const handleRollbackRecord = (id: string) => {
@@ -232,31 +559,152 @@ export function DeployerTab({
       rec.id === id ? { ...rec, status: 'Rolled Back' as const } : rec
     );
     saveHistory(next);
-    setStatusBanner('Deployment marked as rolled back.');
-    window.setTimeout(() => setStatusBanner(null), 2600);
+    showNotice('Deployment marked as rolled back.');
   };
 
-  const handleExportManifest = () => {
-    downloadJson(`elfabrix-deploy-manifest-${target}-${version}.json`, {
-      exportedAt: new Date().toISOString(),
-      target,
-      version,
-      gate8Approved,
-      safeguards: {
-        runTestsFirst,
-        backupBeforeDeploy,
-        keepTelegramMocked,
+  const handleExportToAddress = () => {
+    if (!addressValidation.valid) {
+      showNotice('Please enter a valid Deployment Address to export to.', 'error');
+      return;
+    }
+    const filename = `elfabrix-deploy-manifest-${target}-${version.trim() || 'v1.0.0'}.json`;
+    downloadJson(filename, {
+      ...JSON.parse(generateJsonString(releasePayload)),
+      exportInstruction: {
+        protocol: addressValidation.protocol,
+        address: addressValidation.normalized,
+        command: exportWebhookCmd,
       },
-      readiness: {
-        hasAcceptedInput,
-        completedStagesBeforeGate8,
-        passedAcs,
-        totalAcs: acs.length,
-        enabledIntegrations: enabledIntegrations.map((i) => i.name),
-      },
-      rollbackCommand,
     });
+    const record: DeploymentRecord = {
+      id: `exp-${Date.now()}`,
+      timestamp: new Date().toLocaleString('en-US', {
+        month: 'short',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      target,
+      version: version.trim() || 'v1.0.0',
+      deployAddress: addressValidation.normalized,
+      outputPath: destination.outputPath.trim() || targetMeta.defaultPath,
+      status: 'Exported',
+      summary: `Exported manifest targeting ${addressValidation.protocol.toUpperCase()} address`,
+      releaseNote: releaseNote.trim() || 'Address-targeted export package.',
+    };
+    saveHistory([record, ...history]);
+    showNotice(`Exported ${filename} pointing to ${addressValidation.normalized}`);
   };
+
+  const handleDownloadFormat = async (format: Exclude<ExportFormat, 'zip'>) => {
+    setDownloadingFormat(format);
+    try {
+      const result = await downloadWithAutoZip(format, releasePayload, autoZipThreshold);
+      showNotice(
+        result.zipped
+          ? `Size reached threshold — packaged and downloaded ${result.filename} (${formatBytes(
+              result.sizeBytes
+            )}) as a ZIP folder.`
+          : `Downloaded ${result.filename} (${formatBytes(result.sizeBytes)}).`
+      );
+    } catch (err) {
+      showNotice(
+        `Failed to generate ${format.toUpperCase()} export: ${
+          err instanceof Error ? err.message : 'unexpected error'
+        }`,
+        'error'
+      );
+    } finally {
+      setDownloadingFormat(null);
+    }
+  };
+
+  const handleDownloadZipBundle = async () => {
+    setDownloadingFormat('zip');
+    try {
+      const result = await downloadFullProjectZip(releasePayload);
+      showNotice(
+        `Downloaded full ZIP folder ${result.filename} (${result.fileCount} files · ${formatBytes(
+          result.sizeBytes
+        )}).`
+      );
+    } catch (err) {
+      showNotice(
+        `Failed to build ZIP bundle: ${err instanceof Error ? err.message : 'unexpected error'}`,
+        'error'
+      );
+    } finally {
+      setDownloadingFormat(null);
+    }
+  };
+
+  const downloadCards: Array<{
+    id: Exclude<ExportFormat, 'zip'>;
+    label: string;
+    ext: string;
+    hint: string;
+    icon: React.ReactNode;
+    sizeLabel: string;
+  }> = [
+    {
+      id: 'pdf',
+      label: 'PDF Report',
+      ext: '.pdf',
+      hint: 'Printable multi-page release dossier',
+      icon: <FileText className="w-4 h-4 text-rose-300" />,
+      sizeLabel: 'Auto-ZIP if large',
+    },
+    {
+      id: 'docx',
+      label: 'Word Document',
+      ext: '.docx',
+      hint: 'Editable Microsoft Word / Docs file',
+      icon: <FileText className="w-4 h-4 text-sky-300" />,
+      sizeLabel: 'Auto-ZIP if large',
+    },
+    {
+      id: 'html',
+      label: 'HTML Page',
+      ext: '.html',
+      hint: 'Standalone styled web deliverable',
+      icon: <Globe className="w-4 h-4 text-amber-300" />,
+      sizeLabel: formatBytes(formatEstimates.htmlSize),
+    },
+    {
+      id: 'json',
+      label: 'JSON Manifest',
+      ext: '.json',
+      hint: 'Machine-readable API & deploy payload',
+      icon: <FileJson className="w-4 h-4 text-emerald-300" />,
+      sizeLabel: formatBytes(formatEstimates.jsonSize),
+    },
+    {
+      id: 'md',
+      label: 'Markdown',
+      ext: '.md',
+      hint: 'README & developer handover spec',
+      icon: <FileCode2 className="w-4 h-4 text-violet-300" />,
+      sizeLabel: formatBytes(formatEstimates.mdSize),
+    },
+    {
+      id: 'ts',
+      label: 'TypeScript',
+      ext: '.config.ts',
+      hint: 'Typed release configuration module',
+      icon: <Code2 className="w-4 h-4 text-cyan-300" />,
+      sizeLabel: formatBytes(formatEstimates.tsSize),
+    },
+    {
+      id: 'py',
+      label: 'Python Script',
+      ext: '.py',
+      hint: 'Runnable deploy & placement helper',
+      icon: <Terminal className="w-4 h-4 text-yellow-300" />,
+      sizeLabel: formatBytes(formatEstimates.pySize),
+    },
+  ];
+
+  const isValidHttpUrl = /^https?:\/\//i.test(addressValidation.normalized);
 
   return (
     <div className="space-y-4">
@@ -268,18 +716,31 @@ export function DeployerTab({
             Deployer
           </h2>
           <p className="text-xs text-slate-400 mt-1">
-            Release packaging, environment configuration, pre-flight gate verification, and rollback controls for the multi-agent application.
+            Export to a deployment address, specify where to place the finished output, and download in PDF, Word, HTML, JSON, code formats, or a full ZIP folder.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={handleExportManifest}
-            className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#07122a] border border-sky-400/35 text-sky-200 hover:bg-[#0d224c] inline-flex items-center gap-1.5"
+            onClick={handleExportToAddress}
+            className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#07122a] border border-sky-400/40 text-sky-200 hover:bg-[#0d224c] inline-flex items-center gap-1.5"
           >
-            <Download className="w-3.5 h-3.5" />
-            Export Manifest
+            <Send className="w-3.5 h-3.5" />
+            Export to Address
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadZipBundle}
+            disabled={downloadingFormat !== null}
+            className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#07122a] border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/15 disabled:opacity-50 inline-flex items-center gap-1.5"
+          >
+            {downloadingFormat === 'zip' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Archive className="w-3.5 h-3.5" />
+            )}
+            Download ZIP Folder
           </button>
           <button
             type="button"
@@ -294,10 +755,326 @@ export function DeployerTab({
       </div>
 
       {statusBanner && (
-        <div className="px-4 py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-xs text-emerald-100">
-          {statusBanner}
+        <div
+          className={`px-4 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+            statusBanner.tone === 'error'
+              ? 'bg-rose-500/15 border-rose-400/35 text-rose-100'
+              : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-100'
+          }`}
+        >
+          <span>{statusBanner.text}</span>
+          <button
+            type="button"
+            onClick={() => setStatusBanner(null)}
+            className="text-[11px] opacity-80 hover:opacity-100"
+          >
+            Dismiss
+          </button>
         </div>
       )}
+
+      {/* Enhanced Export Deployment Address + Users Input (Output Destination) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+        {/* Export Address Card */}
+        <section className="xl:col-span-6 panel-surface rounded-2xl p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                <Globe className="w-4 h-4 text-sky-400" />
+                Export Deployment Address
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Point the exported release manifest and deploy commands to the exact address where you will deploy the project.
+              </p>
+            </div>
+            {isValidHttpUrl && (
+              <span className="text-[10.5px] font-mono text-sky-300 shrink-0 inline-flex items-center gap-1">
+                <ExternalLink className="w-3 h-3" />
+                {addressValidation.protocol.toUpperCase()}
+              </span>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-[11px] font-medium text-slate-300">
+              Target Address (URL, SSH, Git, S3, or Path)
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={deployAddress}
+                onChange={(e) => handleAddressChange(e.target.value)}
+                placeholder="https://deploy.example.com/releases/inquiry-desk"
+                className={`flex-1 h-10 px-3 rounded-lg bg-[#07122a] border text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none ${
+                  addressValidation.valid
+                    ? 'border-sky-400/45 focus:border-sky-300'
+                    : 'border-rose-400/55 focus:border-rose-300'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={handleExportToAddress}
+                className="h-10 px-4 rounded-lg text-xs font-semibold bg-sky-500/20 border border-sky-400/45 text-sky-100 hover:bg-sky-500/30 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <Send className="w-3.5 h-3.5" />
+                Export Now
+              </button>
+            </div>
+            <p
+              className={`text-[11px] ${
+                addressValidation.valid ? 'text-emerald-300' : 'text-rose-300'
+              }`}
+            >
+              {addressValidation.hint}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10.5px] text-slate-400 mr-1">Presets:</span>
+            {ADDRESS_PRESETS.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => handleAddressChange(preset.address)}
+                className="px-2.5 py-1 rounded-md text-[10.5px] bg-[#07122a] border border-white/12 text-slate-300 hover:text-white hover:border-sky-400/45"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-1.5 pt-2 border-t border-white/[0.07]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-slate-300">
+                Generated Export Command for Address
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleCopy('export-json', generateJsonString(releasePayload))}
+                  className="text-[11px] text-slate-300 hover:text-white font-medium"
+                >
+                  {copiedKey === 'export-json' ? 'Copied JSON' : 'Copy JSON'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCopy('export-cmd', exportWebhookCmd)}
+                  className="text-[11px] text-sky-300 hover:text-sky-200 font-medium inline-flex items-center gap-1"
+                >
+                  {copiedKey === 'export-cmd' ? (
+                    <ClipboardCheck className="w-3 h-3 text-emerald-300" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                  {copiedKey === 'export-cmd' ? 'Copied' : 'Copy Cmd'}
+                </button>
+              </div>
+            </div>
+            <pre className="rounded-lg bg-[#050d21] border border-white/10 p-3 text-[11px] leading-relaxed text-sky-200/90 font-mono whitespace-pre-wrap overflow-x-auto">
+              {exportWebhookCmd}
+            </pre>
+          </div>
+        </section>
+
+        {/* Users Input — Where to Place the Finished Product / Output */}
+        <section className="xl:col-span-6 panel-surface rounded-2xl p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                <FolderOutput className="w-4 h-4 text-emerald-300" />
+                Users Input — Output Placement
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Specify where the finished product and generated output files should be placed and served.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('input')}
+              className="text-[11px] font-medium text-sky-300 hover:text-sky-200 whitespace-nowrap shrink-0"
+            >
+              Edit A. User Input
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                Output Destination Path / Folder
+              </label>
+              <input
+                type="text"
+                value={destination.outputPath}
+                onChange={(e) => updateDestination({ outputPath: e.target.value })}
+                placeholder="/var/www/staging/inquiry-desk"
+                className="w-full h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                Live Hosting URL / Domain
+              </label>
+              <input
+                type="text"
+                value={destination.hostingUrl}
+                onChange={(e) => updateDestination({ hostingUrl: e.target.value })}
+                placeholder="https://inquiry.company.com"
+                className="w-full h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                Repository / Branch
+              </label>
+              <input
+                type="text"
+                value={destination.repoBranch}
+                onChange={(e) => updateDestination({ repoBranch: e.target.value })}
+                placeholder="github.com/org/inquiry-desk#main"
+                className="w-full h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                Target Runtime / Platform
+              </label>
+              <select
+                value={destination.runtime}
+                onChange={(e) => updateDestination({ runtime: e.target.value })}
+                className="w-full h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-emerald-400"
+              >
+                {RUNTIME_OPTIONS.map((rt) => (
+                  <option key={rt} value={rt}>
+                    {rt}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-medium text-slate-300 mb-1">
+              Placement Notes &amp; Delivery Instructions
+            </label>
+            <textarea
+              rows={2}
+              value={destination.placementNotes}
+              onChange={(e) => updateDestination({ placementNotes: e.target.value })}
+              placeholder="Explain where to unpack the finished build, attach data volumes, or hand off outputs..."
+              className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400 resize-y"
+            />
+          </div>
+
+          {/* Linked Project User Input reference */}
+          <div className="pt-2 border-t border-white/[0.07] space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-slate-300">
+                Linked Project User Input (included in exports)
+              </span>
+              <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#07122a] border border-white/10">
+                {(['accepted', 'original'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setInputPreviewMode(mode)}
+                    className={`px-2 py-0.5 rounded text-[10.5px] font-medium ${
+                      inputPreviewMode === mode
+                        ? 'bg-sky-500/25 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {mode === 'accepted' ? 'Enhanced' : 'Original'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="rounded-lg bg-[#050d21] border border-white/10 px-3 py-2 text-[11px] text-slate-300 line-clamp-2 whitespace-pre-wrap">
+              {inputPreviewMode === 'accepted'
+                ? acceptedInput.trim() || 'No accepted enhanced input yet — Original Raw will be packaged.'
+                : latestOriginalInput}
+            </p>
+          </div>
+        </section>
+      </div>
+
+      {/* Multi-Format Download Center (with automatic ZIP for large payloads) */}
+      <section className="panel-surface rounded-2xl p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <Download className="w-4 h-4 text-sky-400" />
+              Download Output Package
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Download as PDF, Word (.docx), HTML, JSON, Markdown, TypeScript, or Python. Any file meeting the size threshold is automatically packaged inside a <strong>.zip folder</strong> with placement notes.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <label className="text-[11px] text-slate-400 flex items-center gap-1.5">
+              Auto-ZIP at:
+              <select
+                value={autoZipThreshold}
+                onChange={(e) => setAutoZipThreshold(Number(e.target.value))}
+                className="h-8 px-2 rounded-lg bg-[#07122a] border border-white/15 text-[11px] text-white focus:outline-none focus:border-sky-400"
+              >
+                {AUTO_ZIP_THRESHOLD_OPTIONS.map((opt) => (
+                  <option key={opt.label} value={opt.bytes}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={handleDownloadZipBundle}
+              disabled={downloadingFormat !== null}
+              className="h-8 px-3.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 hover:brightness-110 disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              {downloadingFormat === 'zip' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Archive className="w-3.5 h-3.5" />
+              )}
+              Download All (.zip Folder)
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
+          {downloadCards.map((card) => {
+            const isBusy = downloadingFormat === card.id;
+            return (
+              <button
+                key={card.id}
+                type="button"
+                disabled={downloadingFormat !== null}
+                onClick={() => handleDownloadFormat(card.id)}
+                className="rounded-xl p-3 bg-[#07122a] border border-white/10 hover:border-sky-400/55 hover:bg-[#0d2148] disabled:opacity-55 text-left transition-all flex flex-col justify-between gap-2 group"
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  {card.icon}
+                  <span className="font-mono text-[10px] text-slate-400 group-hover:text-sky-300">
+                    {card.ext}
+                  </span>
+                </div>
+                <div>
+                  <p className="text-xs font-semibold text-white">{card.label}</p>
+                  <p className="text-[10.5px] text-slate-400 mt-0.5 leading-snug">{card.hint}</p>
+                </div>
+                <div className="flex items-center justify-between text-[10px] pt-1.5 border-t border-white/[0.06] text-sky-300">
+                  <span className="tabular-nums">{card.sizeLabel}</span>
+                  {isBusy ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Download className="w-3 h-3" />
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Environment Selection & Safeguards */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
@@ -318,7 +1095,7 @@ export function DeployerTab({
                 <button
                   key={env}
                   type="button"
-                  onClick={() => setTarget(env)}
+                  onClick={() => handleTargetChange(env)}
                   className={`rounded-xl p-3.5 border text-left transition-all ${
                     isSelected
                       ? 'bg-sky-500/18 border-sky-400/60 text-white'
@@ -470,7 +1247,11 @@ export function DeployerTab({
               onClick={() => handleCopy('cmds', runCommands)}
               className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[#07122a] border border-white/15 text-slate-200 hover:border-sky-400/50 inline-flex items-center gap-1"
             >
-              {copiedKey === 'cmds' ? <ClipboardCheck className="w-3 h-3 text-emerald-300" /> : <Copy className="w-3 h-3" />}
+              {copiedKey === 'cmds' ? (
+                <ClipboardCheck className="w-3 h-3 text-emerald-300" />
+              ) : (
+                <Copy className="w-3 h-3" />
+              )}
               {copiedKey === 'cmds' ? 'Copied' : 'Copy'}
             </button>
           </div>
@@ -503,7 +1284,11 @@ export function DeployerTab({
               onClick={() => handleCopy('env', envTemplate)}
               className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[#07122a] border border-white/15 text-slate-200 hover:border-sky-400/50 inline-flex items-center gap-1"
             >
-              {copiedKey === 'env' ? <ClipboardCheck className="w-3 h-3 text-emerald-300" /> : <Copy className="w-3 h-3" />}
+              {copiedKey === 'env' ? (
+                <ClipboardCheck className="w-3 h-3 text-emerald-300" />
+              ) : (
+                <Copy className="w-3 h-3" />
+              )}
               {copiedKey === 'env' ? 'Copied' : 'Copy'}
             </button>
           </div>
@@ -517,12 +1302,14 @@ export function DeployerTab({
       <section className="panel-surface rounded-2xl p-5 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white">Deployment History</h3>
-          <span className="text-[11px] text-slate-400 tabular-nums">{history.length} run{history.length === 1 ? '' : 's'}</span>
+          <span className="text-[11px] text-slate-400 tabular-nums">
+            {history.length} run{history.length === 1 ? '' : 's'}
+          </span>
         </div>
 
         {history.length === 0 ? (
           <div className="rounded-xl bg-[#07122a] border border-white/[0.08] py-7 text-center text-xs text-slate-400">
-            No deployments recorded yet. Select an environment above and click <strong>Run Deploy Check</strong> or <strong>Deploy Release</strong>.
+            No deployments or exports recorded yet. Set your address and destination above, then export or run a deploy check.
           </div>
         ) : (
           <div className="divide-y divide-white/[0.06]">
@@ -531,7 +1318,7 @@ export function DeployerTab({
                 key={rec.id}
                 className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
               >
-                <div>
+                <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono font-semibold text-sky-300">{rec.version}</span>
                     <span aria-hidden="true" className="text-slate-600">·</span>
@@ -543,6 +1330,8 @@ export function DeployerTab({
                           ? 'text-emerald-300 font-semibold'
                           : rec.status === 'Rolled Back'
                           ? 'text-rose-300 font-semibold'
+                          : rec.status === 'Exported'
+                          ? 'text-amber-300 font-semibold'
                           : 'text-sky-200 font-medium'
                       }
                     >
@@ -551,7 +1340,12 @@ export function DeployerTab({
                     <span aria-hidden="true" className="text-slate-600">·</span>
                     <span className="text-slate-400 tabular-nums">{rec.timestamp}</span>
                   </div>
-                  <p className="text-[11px] text-slate-400 mt-0.5">{rec.summary} — {rec.releaseNote}</p>
+                  <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                    {rec.summary} — {rec.releaseNote}
+                  </p>
+                  <p className="text-[10.5px] font-mono text-slate-500 mt-0.5 truncate">
+                    Target: {rec.deployAddress} · Dest: {rec.outputPath}
+                  </p>
                 </div>
 
                 {rec.status !== 'Rolled Back' && (
