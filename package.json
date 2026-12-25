@@ -8,7 +8,7 @@
     "build": "vite build",
     "start": "node server.ts",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "rm -rf dist server.js", "scan:free-llm": "node scripts/scan-free-llm-api.mjs", "scan:free-llm:fast": "node scripts/scan-free-llm-api.mjs --fastest --interactive", "refresh:llm-registry": "node scripts/refresh-llm-registry.mjs", "refresh:llm-registry:dry": "node scripts/refresh-llm-registry.mjs --dry-run --json",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
@@ -30,7 +30,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.2",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"
