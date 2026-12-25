@@ -42,10 +42,12 @@ const DATA_FILE = path.resolve(DATA_DIR, 'elfabrix-openclaw-state.json');
 const REGISTRY_FILE = path.resolve(DATA_DIR, 'llm-provider-registry.json');
 const execFileAsync = promisify(execFile);
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-});
+function getGeminiClient(apiKey: string): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
 
 interface ServerState {
   settings: AppSettings;
@@ -285,6 +287,7 @@ Strict rules:
       },
     };
 
+    const ai = getGeminiClient(apiKey);
     const runCall = async () =>
       ai.interactions.create({
         model: 'gemini-helium',
