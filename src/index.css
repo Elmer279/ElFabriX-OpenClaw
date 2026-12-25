@@ -192,7 +192,160 @@
 
 @media (prefers-reduced-motion: reduce) {
   .logo-float-wrap::before,
-  .logo-wing-img {
-    animation: none;
+  .logo-wing-img,
+  .mesh-flow-dash,
+  .mesh-flow-dash-reverse,
+  .mesh-flow-denied,
+  .mesh-hub-ring,
+  .mesh-hub-orbit,
+  .mesh-node-active-glow,
+  .mesh-inspector-in {
+    animation: none !important;
   }
 }
+
+/* Routing Mesh animations */
+@keyframes mesh-dash-flow {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes mesh-dash-flow-reverse {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 36;
+  }
+}
+
+@keyframes mesh-hub-breathe {
+  0%,
+  100% {
+    opacity: 0.28;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.62;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes mesh-orbit-dash {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes mesh-node-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.55), 0 10px 28px rgba(14, 165, 233, 0.16);
+  }
+  50% {
+    box-shadow: 0 0 0 1px rgba(125, 211, 252, 0.85), 0 12px 36px rgba(56, 189, 248, 0.34);
+  }
+}
+
+@keyframes mesh-inspector-fade {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mesh-scan-sweep {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.45;
+  }
+  80% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+
+.mesh-grid-bg {
+  background-image:
+    radial-gradient(rgba(125, 178, 255, 0.14) 1px, transparent 1px),
+    radial-gradient(circle at 50% 44%, rgba(14, 165, 233, 0.14), transparent 56%);
+  background-size: 24px 24px, 100% 100%;
+}
+
+.mesh-flow-dash {
+  stroke-dasharray: 6 12;
+  animation: mesh-dash-flow var(--mesh-speed, 1.4s) linear infinite;
+}
+
+.mesh-flow-dash-reverse {
+  stroke-dasharray: 4 14;
+  animation: mesh-dash-flow-reverse var(--mesh-return-speed, 2.2s) linear infinite;
+}
+
+.mesh-flow-denied {
+  stroke-dasharray: 5 7;
+  animation: mesh-dash-flow 3.4s linear infinite;
+}
+
+.mesh-flow-paused {
+  animation-play-state: paused !important;
+}
+
+.mesh-hub-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mesh-hub-breathe 3.6s ease-in-out infinite;
+}
+
+.mesh-hub-orbit {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mesh-orbit-dash 18s linear infinite;
+}
+
+.mesh-node-active-glow {
+  animation: mesh-node-pulse 2.6s ease-in-out infinite;
+}
+
+.mesh-inspector-in {
+  animation: mesh-inspector-fade 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.mesh-gate-sweep {
+  position: relative;
+  overflow: hidden;
+}
+
+.mesh-gate-sweep::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(251, 191, 36, 0.14), transparent);
+  animation: mesh-scan-sweep 5.5s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mesh-gate-sweep::after {
+    animation: none;
+    display: none;
+  }
+}
+
