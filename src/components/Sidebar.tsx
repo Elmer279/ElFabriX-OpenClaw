@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Activity,
   Bot,
+  Radar,
   ChevronRight,
   Coins,
   ExternalLink,
@@ -85,6 +86,7 @@ export function Sidebar({
     { id: 'tools', label: 'Memory & Tools', icon: Wrench },
     { id: 'api', label: 'API', icon: Terminal },
     { id: 'logs', label: 'Reports & Logs', icon: ScrollText },
+    { id: 'provider-discovery', label: 'Provider Discovery', icon: Radar },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 

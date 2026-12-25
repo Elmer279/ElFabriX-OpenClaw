@@ -10,7 +10,8 @@ export type NavSection =
   | 'tools'
   | 'api'
   | 'logs'
-  | 'settings';
+  | 'settings'
+  | 'provider-discovery';
 
 export type AgentRole =
   | 'Orchestrator'
@@ -22,7 +23,19 @@ export type AgentRole =
 
 export type AgentStatus = 'Active' | 'Idle' | 'Paused' | 'Degraded';
 
-export type ModelProvider = 'Google' | 'Anthropic' | 'OpenAI' | 'Meta' | 'DeepSeek';
+export type ModelProvider =
+  | 'Automatic'
+  | 'FreeLLMAPI'
+  | 'Groq'
+  | 'Gemini'
+  | 'Mistral'
+  | 'OpenRouter'
+  | 'Ollama'
+  | 'Google'
+  | 'Anthropic'
+  | 'OpenAI'
+  | 'Meta'
+  | 'DeepSeek';
 
 export interface AgentRecord {
   id: string;
@@ -157,6 +170,10 @@ export interface AppSettings {
   autoRetryFailed: boolean;
   emailAlerts: boolean;
   auditRetentionDays: number;
+  providerDiscoveryEnabled: boolean;
+  providerDiscoveryAutoRefresh: boolean;
+  providerDiscoveryIntervalMinutes: number;
+  providerDiscoveryApprovalRequired: boolean;
 }
 
 export interface AppNotification {

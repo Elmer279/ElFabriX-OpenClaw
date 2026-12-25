@@ -17,12 +17,16 @@ export const INITIAL_SETTINGS: AppSettings = {
   workspaceName: 'ElFabriX AI Automation & Development',
   operatorName: 'ElFabriX',
   operatorRole: '',
-  defaultProvider: 'Google',
+  defaultProvider: 'Automatic',
   monthlyBudgetUsd: 4800,
   maxGlobalConcurrency: 64,
   autoRetryFailed: true,
   emailAlerts: true,
   auditRetentionDays: 90,
+  providerDiscoveryEnabled: true,
+  providerDiscoveryAutoRefresh: true,
+  providerDiscoveryIntervalMinutes: 60,
+  providerDiscoveryApprovalRequired: true,
 };
 
 export const INITIAL_DISPATCHES: DispatchNotice[] = [

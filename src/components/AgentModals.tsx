@@ -18,7 +18,7 @@ const ROLES: AgentRole[] = [
   'Content',
 ];
 
-const PROVIDERS: Record<ModelProvider, string[]> = {
+const PROVIDERS: Partial<Record<ModelProvider, string[]>> = {
   Google: ['Gemini 2.5 Pro', 'Gemini 2.5 Flash'],
   Anthropic: ['Claude 3.7 Sonnet', 'Claude 3.5 Haiku'],
   OpenAI: ['GPT-4.1', 'GPT-4.1 Mini'],
@@ -49,7 +49,7 @@ export function DeployAgentModal({
   const [name, setName] = useState('');
   const [role, setRole] = useState<AgentRole>('Engineering');
   const [provider, setProvider] = useState<ModelProvider>('Google');
-  const [model, setModel] = useState(PROVIDERS.Google[0]);
+  const [model, setModel] = useState(PROVIDERS.Google?.[0] ?? 'Gemini 2.5 Flash');
   const [owner, setOwner] = useState('Platform Core');
   const [concurrency, setConcurrency] = useState(6);
   const [temperature, setTemperature] = useState(0.2);
@@ -152,7 +152,7 @@ export function DeployAgentModal({
                 onChange={(e) => {
                   const next = e.target.value as ModelProvider;
                   setProvider(next);
-                  setModel(PROVIDERS[next][0]);
+                  setModel(PROVIDERS[next]?.[0] ?? '');
                 }}
                 className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
               >
@@ -170,7 +170,7 @@ export function DeployAgentModal({
                 onChange={(e) => setModel(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
               >
-                {PROVIDERS[provider].map((m) => (
+                {(PROVIDERS[provider] ?? []).map((m) => (
                   <option key={m} value={m}>
                     {m}
                   </option>

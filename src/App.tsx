@@ -20,6 +20,7 @@ import {
   MemoryToolsView,
   ModelRoutingView,
   SettingsView,
+  ProviderDiscoveryView,
   TaskQueueView,
   TokenSpendView,
   WorkflowsView,
@@ -90,6 +91,13 @@ function loadLocalFallback(): PersistedState | null {
       if (parsed.settings.operatorRole === 'Fleet Lead') {
         parsed.settings.operatorRole = '';
       }
+      if (!['Automatic', 'FreeLLMAPI', 'Groq', 'Gemini', 'Mistral', 'OpenRouter', 'Ollama'].includes(parsed.settings.defaultProvider)) {
+        parsed.settings.defaultProvider = 'Automatic';
+      }
+      parsed.settings.providerDiscoveryEnabled ??= true;
+      parsed.settings.providerDiscoveryAutoRefresh ??= true;
+      parsed.settings.providerDiscoveryIntervalMinutes ??= 60;
+      parsed.settings.providerDiscoveryApprovalRequired ??= true;
     }
     return parsed;
   } catch {
@@ -150,7 +158,15 @@ export default function App() {
       const res = await fetch('/api/state');
       if (!res.ok) return;
       const data = (await res.json()) as Partial<PersistedState>;
-      if (data.settings) setSettings(data.settings);
+      if (data.settings) {
+        const nextSettings = { ...data.settings };
+        if (!['Automatic', 'FreeLLMAPI', 'Groq', 'Gemini', 'Mistral', 'OpenRouter', 'Ollama'].includes(nextSettings.defaultProvider)) nextSettings.defaultProvider = 'Automatic';
+        nextSettings.providerDiscoveryEnabled ??= true;
+        nextSettings.providerDiscoveryAutoRefresh ??= true;
+        nextSettings.providerDiscoveryIntervalMinutes ??= 60;
+        nextSettings.providerDiscoveryApprovalRequired ??= true;
+        setSettings(nextSettings);
+      }
       if (Array.isArray(data.agents)) setAgents(data.agents);
       if (Array.isArray(data.applications)) setApplications(data.applications);
       if (Array.isArray(data.tasks)) setTasks(data.tasks);
@@ -758,6 +774,10 @@ export default function App() {
                 onUpdateStatus={handleUpdateTaskStatus}
                 onDeleteTask={handleDeleteTask}
               />
+            )}
+
+            {activeSection === 'provider-discovery' && (
+              <ProviderDiscoveryView settings={settings} onRefresh={hydrateFromApi} />
             )}
 
             {activeSection === 'routing' && (

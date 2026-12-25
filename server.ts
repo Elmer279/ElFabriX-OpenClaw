@@ -1,6 +1,8 @@
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import {
@@ -36,6 +38,8 @@ const __dirname = path.dirname(__filename);
 
 const DATA_DIR = path.resolve(__dirname, 'data');
 const DATA_FILE = path.resolve(DATA_DIR, 'elfabrix-openclaw-state.json');
+const REGISTRY_FILE = path.resolve(DATA_DIR, 'llm-provider-registry.json');
+const execFileAsync = promisify(execFile);
 
 interface ServerState {
   settings: AppSettings;
@@ -75,6 +79,11 @@ function loadState(): ServerState {
       ) {
         loadedSettings.workspaceName = 'ElFabriX AI Automation & Development';
       }
+      if (!['Automatic', 'FreeLLMAPI', 'Groq', 'Gemini', 'Mistral', 'OpenRouter', 'Ollama'].includes(loadedSettings.defaultProvider)) loadedSettings.defaultProvider = 'Automatic';
+      loadedSettings.providerDiscoveryEnabled ??= true;
+      loadedSettings.providerDiscoveryAutoRefresh ??= true;
+      loadedSettings.providerDiscoveryIntervalMinutes ??= 60;
+      loadedSettings.providerDiscoveryApprovalRequired ??= true;
       return {
         settings: loadedSettings,
         agents: Array.isArray(parsed.agents) ? parsed.agents : fallback.agents,
@@ -182,6 +191,27 @@ async function startServer() {
     });
   });
 
+  app.get('/api/provider-discovery/status', (_req: Request, res: Response) => {
+    let registry: any = { providers: [], updatedAt: null, changes: [] };
+    try { if (fs.existsSync(REGISTRY_FILE)) registry = JSON.parse(fs.readFileSync(REGISTRY_FILE, 'utf-8')); } catch { /* report empty registry */ }
+    res.json({ settings: { enabled: state.settings.providerDiscoveryEnabled, autoRefresh: state.settings.providerDiscoveryAutoRefresh, intervalMinutes: state.settings.providerDiscoveryIntervalMinutes, approvalRequired: state.settings.providerDiscoveryApprovalRequired, routingProvider: state.settings.defaultProvider }, ...registry });
+  });
+
+  app.post('/api/provider-discovery/refresh', async (_req: Request, res: Response) => {
+    if (!state.settings.providerDiscoveryEnabled) { res.status(409).json({ error: 'Provider discovery is disabled' }); return; }
+    try {
+      const script = path.resolve(__dirname, 'scripts/refresh-llm-registry.mjs');
+      const { stdout, stderr } = await execFileAsync(process.execPath, [script], { cwd: __dirname, timeout: 90000, env: process.env });
+      let registry: any = { providers: [], updatedAt: new Date().toISOString(), changes: [] };
+      try { if (fs.existsSync(REGISTRY_FILE)) registry = JSON.parse(fs.readFileSync(REGISTRY_FILE, 'utf-8')); } catch { /* use fallback */ }
+      logActivity('Provider inventory refreshed', `${registry.providers?.length ?? 0} providers checked`, 'route', 'Provider Discovery');
+      persistState();
+      res.json({ ...registry, output: stdout, warnings: stderr });
+    } catch (err: any) {
+      res.status(502).json({ error: 'Provider refresh failed', detail: err?.stderr || err?.message || 'Unknown refresh error' });
+    }
+  });
+
   app.get('/api/state', (_req: Request, res: Response) => {
     res.json({
       ...state,
@@ -256,8 +286,8 @@ async function startServer() {
     }
     const role: AgentRole =
       body.role && VALID_ROLES.has(body.role) ? body.role : 'Engineering';
-    const provider = body.provider ?? 'Google';
-    const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : 'Gemini 2.5 Pro';
+    const provider = body.provider ?? 'Automatic';
+    const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : 'Automatic';
     const codename =
       typeof body.codename === 'string' && body.codename.trim()
         ? body.codename.trim()

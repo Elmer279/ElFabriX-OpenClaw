@@ -1,0 +1,24 @@
+flowchart TD
+  A[CLI start] --> B[Read flags + environment]
+  B --> C[Configure remote providers]
+  C --> D[Add Ollama local candidate]
+  D --> E{List-only?}
+  E -- yes --> Z[Print config; stop]
+  E -- no --> F[Discover OpenRouter free models]
+  F --> G[Discover local APIs via /v1/models]
+  G --> H{Mode}
+  H -- probe --> I[Health-check each provider]
+  H -- rank/fastest --> J[Health-check + measure latency]
+  H -- chat/interactive --> K[Route prompt]
+  J --> K
+  K --> L[Remote providers first]
+  L --> M{Answer valid?}
+  M -- yes --> N[Return answer]
+  M -- no --> O[Apply 429/quota cooldown]
+  O --> P{More remote providers?}
+  P -- yes --> L
+  P -- no --> Q[Discovered local APIs]
+  Q --> R[Ollama last]
+  R --> S{Answer valid?}
+  S -- yes --> T[Return localFallback=true]
+  S -- no --> U[No service available]

@@ -4,5 +4,6 @@ dist/
 coverage/
 .DS_Store
 *.log
+.openclaw/tmp/
 .env*
 !.env.example

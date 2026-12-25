@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Bot,
@@ -972,6 +972,34 @@ export function AuditLogsView({
   );
 }
 
+export function ProviderDiscoveryView({ settings, onRefresh }: { settings: AppSettings; onRefresh: () => Promise<void> }) {
+  const [status, setStatus] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const refresh = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch('/api/provider-discovery/refresh', { method: 'POST' });
+      if (res.ok) setStatus(await res.json());
+      await onRefresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    fetch('/api/provider-discovery/status').then((res) => res.ok ? res.json() : null).then(setStatus).catch(() => {});
+  }, []);
+  const providers = status?.providers ?? [];
+  return (
+    <div className="space-y-4 max-w-5xl">
+      <SectionHeader title="Provider Discovery" subtitle="Automatically discover, health-check, rank, and safely route across approved LLM providers." action={<button type="button" onClick={refresh} disabled={busy} className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white disabled:opacity-50">{busy ? 'Refreshing…' : 'Refresh inventory'}</button>} />
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {[['Routing', settings.defaultProvider === 'Automatic' ? 'Automatic' : settings.defaultProvider], ['Refresh', settings.providerDiscoveryAutoRefresh ? `${settings.providerDiscoveryIntervalMinutes} min` : 'Manual'], ['Approval', settings.providerDiscoveryApprovalRequired ? 'Required' : 'Automatic']].map(([label, value]) => <div key={label} className="panel-surface rounded-xl p-4"><p className="text-[11px] text-slate-400">{label}</p><p className="text-lg font-semibold text-white mt-1">{value}</p></div>)}
+      </div>
+      <div className="panel-surface rounded-2xl overflow-hidden"><div className="px-5 py-4 border-b border-white/[0.08]"><p className="text-sm font-semibold text-white">Discovered providers</p><p className="text-[11.5px] text-slate-400 mt-1">New remote providers remain pending approval; unavailable providers are retained for retry.</p></div><div className="divide-y divide-white/[0.06]">{providers.length ? providers.map((provider: any) => <div key={provider.id ?? provider.name} className="px-5 py-4 flex items-center justify-between gap-4"><div><p className="text-sm font-semibold text-white">{provider.name ?? provider.id}</p><p className="text-[11px] text-slate-400">{provider.modelCount ?? provider.models?.length ?? 0} models · {provider.status ?? 'unknown'}</p></div><span className="text-xs text-sky-300">{provider.approvalStatus ?? 'configured'}</span></div>) : <div className="px-5 py-8 text-sm text-slate-400">No live inventory yet. Use Refresh inventory to check configured providers.</div>}</div></div>
+    </div>
+  );
+}
+
 /* 9. Settings View */
 export function SettingsView({
   settings,
@@ -1008,7 +1036,7 @@ export function SettingsView({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Default Provider</label>
+            <label className="block text-xs font-medium text-slate-300 mb-1">Routing Provider</label>
             <select
               value={draft.defaultProvider}
               onChange={(e) =>
@@ -1016,15 +1044,18 @@ export function SettingsView({
               }
               className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
             >
-              {(['Google', 'Anthropic', 'OpenAI', 'Meta', 'DeepSeek'] as ModelProvider[]).map(
+              {(['Automatic', 'FreeLLMAPI', 'Groq', 'Gemini', 'Mistral', 'OpenRouter', 'Ollama'] as ModelProvider[]).map(
                 (p) => (
                   <option key={p} value={p}>
-                    {p}
+                    {p === 'Automatic' ? 'Automatic — best healthy provider' : p}
                   </option>
                 )
               )}
             </select>
           </div>
+          <p className="text-[11px] text-sky-300 sm:col-span-2 -mt-2">
+            Automatic routing uses the discovery registry, health checks, latency ranking, cooldowns, and local fallback providers.
+          </p>
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1">Operator Name</label>
             <input
@@ -1073,6 +1104,27 @@ export function SettingsView({
               className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white tabular-nums focus:outline-none focus:border-sky-400"
             />
           </div>
+        </div>
+
+        <div className="space-y-4 pt-4 border-t border-white/[0.08]">
+          <div>
+            <p className="text-sm font-semibold text-white">LLM Provider Discovery Agent</p>
+            <p className="text-[11.5px] text-slate-400 mt-1">Maintain approved provider/model inventories and local endpoints. New remote providers remain pending approval.</p>
+          </div>
+          {[
+            ['providerDiscoveryEnabled', 'Enable provider discovery', 'Maintain the provider registry.'],
+            ['providerDiscoveryAutoRefresh', 'Automatic refresh', 'Refresh provider and model inventories automatically.'],
+            ['providerDiscoveryApprovalRequired', 'Approval required', 'Keep new remote providers pending until approved.'],
+          ].map(([key, label, help]) => (
+            <label key={key} className="flex items-center justify-between gap-3 cursor-pointer">
+              <div><p className="text-xs font-semibold text-white">{label}</p><p className="text-[11.5px] text-slate-400">{help}</p></div>
+              <input type="checkbox" checked={Boolean(draft[key as keyof AppSettings])} onChange={(e) => setDraft({ ...draft, [key]: e.target.checked })} className="w-4 h-4 accent-sky-500" />
+            </label>
+          ))}
+          <label className="flex items-center justify-between gap-3">
+            <div><p className="text-xs font-semibold text-white">Refresh interval</p><p className="text-[11.5px] text-slate-400">Minutes between automatic discovery runs.</p></div>
+            <input type="number" min={5} max={1440} value={draft.providerDiscoveryIntervalMinutes} onChange={(e) => setDraft({ ...draft, providerDiscoveryIntervalMinutes: Number(e.target.value) })} className="w-24 px-2 py-1.5 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white tabular-nums" />
+          </label>
         </div>
 
         <div className="space-y-3 pt-2 border-t border-white/[0.08]">
