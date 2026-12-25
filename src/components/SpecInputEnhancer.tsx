@@ -10,6 +10,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { DEFAULT_RAW_INPUT } from '../data/openClawSpecData';
+import type { SuggestedIntegrationItem } from '../data/integrationSuggestions';
+import { InputIntegrationAdvisor } from './InputIntegrationAdvisor';
 
 export interface InputVersion {
   id: string;
@@ -106,11 +108,16 @@ function computeChangedLines(original: string, enhanced: string) {
 interface SpecInputEnhancerProps {
   onAccepted: (acceptedText: string) => void;
   acceptedText: string;
+  onSyncIntegration?: (item: SuggestedIntegrationItem) => void;
 }
 
 const INPUT_STORAGE_KEY = 'elfabrix-openclaw-input-versions-v1';
 
-export function SpecInputEnhancer({ onAccepted, acceptedText }: SpecInputEnhancerProps) {
+export function SpecInputEnhancer({
+  onAccepted,
+  acceptedText,
+  onSyncIntegration,
+}: SpecInputEnhancerProps) {
   const initialEnhanced = useMemo(
     () => acceptedText || standardizeUserInput(DEFAULT_RAW_INPUT),
     [acceptedText]
@@ -195,6 +202,19 @@ export function SpecInputEnhancer({ onAccepted, acceptedText }: SpecInputEnhance
     } else {
       flash(`Saved snapshot ${nextVer.label}.`);
     }
+  };
+
+  const handleApplyIncludedToDraft = (items: SuggestedIntegrationItem[]) => {
+    const markerHeader = 'User-Approved Integrations (from A. User Input Advisor):';
+    const baseText = enhancedDraft.split(`\n\n${markerHeader}`)[0].trimEnd();
+    const lines = items.map(
+      (item) => `- [Included · ${item.priority}] ${item.name} — ${item.functionality}`
+    );
+    const updated = `${baseText}\n\n${markerHeader}\n${lines.join('\n')}`;
+    setEnhancedDraft(updated);
+    setIsEditingEnhanced(false);
+    setShowCompare(true);
+    flash(`Merged ${items.length} approved integration${items.length === 1 ? '' : 's'} into AI-Enhanced Instructions.`);
   };
 
   return (
@@ -341,6 +361,14 @@ export function SpecInputEnhancer({ onAccepted, acceptedText }: SpecInputEnhance
           </div>
         </section>
       </div>
+
+      {/* Agentic AI Integration Advisor (Question-Style Enhancements) */}
+      <InputIntegrationAdvisor
+        rawInput={originalInput}
+        enhancedDraft={enhancedDraft}
+        onApplyIncludedToDraft={handleApplyIncludedToDraft}
+        onSyncIntegration={onSyncIntegration}
+      />
 
       {/* Revision History */}
       <section className="panel-surface rounded-2xl p-5">

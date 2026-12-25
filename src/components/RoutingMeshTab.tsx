@@ -16,7 +16,7 @@ import {
 import { OPENCLAW_SPECIALISTS, type OpenClawSpecialist } from '../data/openClawSpecData';
 import type { ModelRoute } from '../types';
 import { SPECIALIST_AVATARS } from './specialistAvatars';
-import officeWithRequesterImg from '../assets/images/iso_office_with_requester_wb_1798218125605.jpg';
+import officeWithRequesterImg from '../assets/images/iso_office_req_back_release_1798220484619.jpg';
 
 interface RoutingMeshTabProps {
   routes: ModelRoute[];
@@ -142,7 +142,7 @@ const OFFICE_STATIONS: OfficeStation[] = [
   {
     agentId: 'requester',
     roleTitle: 'Requester (User Input)',
-    zoneName: 'Whiteboard Intake Corner',
+    zoneName: 'East Whiteboard Corner (Behind Release Officer)',
     statusLabel: 'Active · Writing Brief',
     statusTone: 'cyan',
     taskJob: 'Framing Project Input on Whiteboard',
@@ -151,15 +151,15 @@ const OFFICE_STATIONS: OfficeStation[] = [
     outputSchema: '{ originalSnapshot: string, acceptedEnhancement: boolean, enabledIntegrations: string[] }',
     routingRule: 'Submits raw input strictly to main-agent; retains sole sign-off authority at Gate #8.',
     parameters: 'actor: human · immutable_v1: true · approval_scope: release + live_send',
-    leftPct: 37.8,
-    topPct: 44.5,
-    hitWidthPct: 10.6,
-    hitHeightPct: 20,
-    floorX: 392,
-    floorY: 300,
+    leftPct: 72.5,
+    topPct: 35.3,
+    hitWidthPct: 9.8,
+    hitHeightPct: 14.6,
+    floorX: 696,
+    floorY: 248,
     isRequester: true,
     requiresApproval: true,
-    popoverSide: 'right',
+    popoverSide: 'left',
     extraSpec: REQUESTER_SPEC,
   },
   {
@@ -303,10 +303,10 @@ const OFFICE_STATIONS: OfficeStation[] = [
     routingRule: 'No message tool allowed; holds final ZIP package for explicit human approval.',
     parameters: 'message_tool: denied · mcp: denied · browser: off · human_gate: #8_mandatory',
     routeWorkload: 'Executive Writing & Summaries',
-    leftPct: 73.2,
-    topPct: 45.9,
-    hitWidthPct: 8.8,
-    hitHeightPct: 16.5,
+    leftPct: 73.4,
+    topPct: 49.0,
+    hitWidthPct: 8.6,
+    hitHeightPct: 12.2,
     floorX: 702,
     floorY: 300,
     requiresApproval: true,
@@ -326,7 +326,7 @@ const DIRECTOR_HUB = {
 
 // Exact anchor coordinates on the floor plane & hub ellipse perimeter (zero detached gaps)
 const HUB_JUNCTIONS: { id: string; x: number; y: number; color: string }[] = [
-  { id: 'j-req', x: 394, y: 300, color: '#0ea5e9' },
+  { id: 'j-req', x: 696, y: 248, color: '#0ea5e9' },
   { id: 'j-main', x: 582, y: 196, color: '#0284c7' },
   { id: 'j-hub-main', x: 573, y: 230, color: '#0284c7' },
   { id: 'j-hub-res', x: 476, y: 225, color: '#0891b2' },
@@ -348,9 +348,9 @@ const FLOOR_EDGES: FloorEdge[] = [
     from: 'requester',
     to: 'main-agent',
     color: '#0ea5e9',
-    path: 'M 394 300 C 424 282, 424 236, 444 214 C 462 194, 526 196, 582 196',
-    returnPath: 'M 582 196 C 526 196, 462 194, 444 214 C 424 236, 424 282, 394 300',
-    baseDurationSec: 5.8,
+    path: 'M 696 248 C 668 258, 636 254, 616 236 C 600 220, 594 206, 582 196',
+    returnPath: 'M 582 196 C 594 206, 600 220, 616 236 C 636 254, 668 258, 696 248',
+    baseDurationSec: 4.9,
   },
   {
     id: 'main-director',
@@ -972,10 +972,10 @@ export function RoutingMeshTab({
 
               {/* 3. TASK-SPECIFIC LIVE MICRO-ANIMATIONS ON EACH ACTOR'S PROP/SCREEN/WHITEBOARD */}
 
-              {/* (a) Requester: actively writing project brief lines & sketch arrows on whiteboard */}
-              <g transform="translate(332 213) skewY(24)">
+              {/* (a) Requester: actively writing project brief lines & sketch arrows on whiteboard (behind Release Officer) */}
+              <g transform="translate(720 183) skewY(-4)">
                 <path
-                  d="M 2 4 L 22 4"
+                  d="M 2 4 L 28 4"
                   fill="none"
                   stroke="#0284c7"
                   strokeWidth="1.8"
@@ -984,7 +984,7 @@ export function RoutingMeshTab({
                   style={{ '--task-dur': '4.2s', '--task-delay': '0s' } as React.CSSProperties}
                 />
                 <path
-                  d="M 2 10 L 26 10"
+                  d="M 2 11 L 32 11"
                   fill="none"
                   stroke="#0f172a"
                   strokeWidth="1.4"
@@ -993,7 +993,7 @@ export function RoutingMeshTab({
                   style={{ '--task-dur': '4.6s', '--task-delay': '0.5s' } as React.CSSProperties}
                 />
                 <path
-                  d="M 2 16 L 19 16"
+                  d="M 2 18 L 24 18"
                   fill="none"
                   stroke="#0ea5e9"
                   strokeWidth="1.4"
@@ -1002,7 +1002,7 @@ export function RoutingMeshTab({
                   style={{ '--task-dur': '4.8s', '--task-delay': '1.0s' } as React.CSSProperties}
                 />
                 <path
-                  d="M 3 23 Q 13 19 24 23"
+                  d="M 3 26 Q 16 21 30 26"
                   fill="none"
                   stroke="#0369a1"
                   strokeWidth="1.4"
@@ -1012,8 +1012,8 @@ export function RoutingMeshTab({
                 />
                 {/* Moving glowing marker tip */}
                 <circle
-                  cx="10"
-                  cy="6"
+                  cx="8"
+                  cy="7"
                   r="2.4"
                   fill="#38bdf8"
                   filter="url(#task-micro-glow)"

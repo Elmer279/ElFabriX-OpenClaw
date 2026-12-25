@@ -5,10 +5,13 @@ import {
   Copy,
   Download,
   FileCode2,
+  FileText,
   Lock,
   PackageCheck,
+  Pencil,
 } from 'lucide-react';
 import {
+  DEFAULT_RAW_INPUT,
   OPENCLAW_SPECIALISTS,
   type AcceptanceCriterion,
   type OptionalIntegration,
@@ -22,7 +25,7 @@ interface OutputTabProps {
   integrations: OptionalIntegration[];
   gates: WorkflowGate[];
   acs: AcceptanceCriterion[];
-  onNavigateTab: (tab: 'input' | 'integrations' | 'routing' | 'gates' | 'quality' | 'memory' | 'appendix' | 'projects') => void;
+  onNavigateTab: (tab: 'input' | 'routing' | 'gates' | 'quality' | 'memory' | 'appendix' | 'projects') => void;
 }
 
 interface DeliverableArtifact {
@@ -66,6 +69,32 @@ export function OutputTab({
   const [selectedId, setSelectedId] = useState<string>('01_plan');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<'All' | DeliverableArtifact['category']>('All');
+  const [inputViewMode, setInputViewMode] = useState<'accepted' | 'original'>('accepted');
+
+  const latestOriginalInput = useMemo(() => {
+    try {
+      const saved = localStorage.getItem('elfabrix-openclaw-input-versions-v1');
+      if (saved) {
+        const versions = JSON.parse(saved) as { accepted?: boolean; original?: string }[];
+        if (Array.isArray(versions) && versions.length > 0) {
+          const acceptedVer = versions.find((v) => v.accepted && v.original);
+          if (acceptedVer?.original) return acceptedVer.original;
+          if (versions[0]?.original) return versions[0].original;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return DEFAULT_RAW_INPUT;
+  }, [acceptedInput]);
+
+  const hasAcceptedInput = acceptedInput.trim().length > 0;
+  const displayedUserInput =
+    inputViewMode === 'original'
+      ? latestOriginalInput
+      : hasAcceptedInput
+      ? acceptedInput
+      : 'No accepted enhanced instructions yet. Open A. User Input, review the AI-enhanced draft, and click Accept to lock it as the primary reference.';
 
   const enabledIntegrations = useMemo(
     () => integrations.filter((i) => i.enabled),
@@ -266,6 +295,13 @@ export function OutputTab({
       `Verified ACs: ${passedAcs} / ${acs.length}`,
       `Enabled Integrations: ${enabledIntegrations.length} / ${integrations.length}`,
       '',
+      '---',
+      '## User Input',
+      hasAcceptedInput ? acceptedInput : '(Not yet accepted — showing raw brief below)',
+      '',
+      '### Original Raw Input',
+      latestOriginalInput,
+      '',
       ...artifacts.flatMap((a) => [
         `---`,
         `## ${a.title} (${a.path})`,
@@ -275,7 +311,7 @@ export function OutputTab({
         '',
       ]),
     ].join('\n');
-  }, [acs.length, artifacts, completedGates, enabledIntegrations.length, gate8Completed, gates.length, integrations.length, passedAcs]);
+  }, [acceptedInput, acs.length, artifacts, completedGates, enabledIntegrations.length, gate8Completed, gates.length, hasAcceptedInput, integrations.length, latestOriginalInput, passedAcs]);
 
   const handleCopy = async (id: string, text: string) => {
     try {
@@ -372,6 +408,79 @@ export function OutputTab({
         }}
         onOpenGatesTab={() => onNavigateTab('gates')}
       />
+
+      {/* User Input Record (Accepted Enhanced & Original Raw Brief) */}
+      <section className="panel-surface rounded-2xl p-5 space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
+          <div>
+            <h3 className="text-sm sm:text-base font-semibold text-white flex items-center gap-2">
+              <FileText className="w-4 h-4 text-sky-400" />
+              User Input
+              <span
+                className={`text-[11px] font-medium ${
+                  hasAcceptedInput ? 'text-emerald-300' : 'text-amber-300'
+                }`}
+              >
+                · {hasAcceptedInput ? 'Accepted Reference' : 'Pending Acceptance'}
+              </span>
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Authoritative user brief and accepted enhanced instructions driving all six specialist outputs.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex items-center gap-0.5 p-1 rounded-lg bg-[#07122a] border border-white/10">
+              <button
+                type="button"
+                onClick={() => setInputViewMode('accepted')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  inputViewMode === 'accepted'
+                    ? 'bg-sky-500/25 text-sky-100'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Accepted Enhanced
+              </button>
+              <button
+                type="button"
+                onClick={() => setInputViewMode('original')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  inputViewMode === 'original'
+                    ? 'bg-sky-500/25 text-sky-100'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Original Raw
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleCopy('user-input', displayedUserInput)}
+              className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-[#07122a] border border-white/15 text-slate-200 hover:border-sky-400/50 inline-flex items-center gap-1"
+            >
+              {copiedId === 'user-input' ? (
+                <ClipboardCheck className="w-3 h-3 text-emerald-300" />
+              ) : (
+                <Copy className="w-3 h-3" />
+              )}
+              {copiedId === 'user-input' ? 'Copied' : 'Copy'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('input')}
+              className="px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-[#0e1f44] border border-sky-400/35 text-sky-200 hover:bg-[#142d61] inline-flex items-center gap-1.5"
+            >
+              <Pencil className="w-3 h-3" />
+              Edit in A. User Input
+            </button>
+          </div>
+        </div>
+
+        <pre className="rounded-xl bg-[#050d21] border border-white/10 p-4 text-[12px] leading-relaxed text-slate-200 font-mono whitespace-pre-wrap overflow-x-auto max-h-[260px]">
+          {displayedUserInput}
+        </pre>
+      </section>
 
       {/* Status Row + Gate 8 Banner */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -520,7 +629,7 @@ export function OutputTab({
                 onClick={() => onNavigateTab('gates')}
                 className="text-sky-300 hover:text-sky-200 font-medium"
               >
-                Open Gates
+                Open Live Staging
               </button>
               <button
                 type="button"

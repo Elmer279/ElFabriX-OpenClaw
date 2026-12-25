@@ -40,9 +40,11 @@ import type {
 } from '../types';
 import { downloadCsv } from '../utils/export';
 import { HeroBannerBackdrop } from './OpenClawArt';
+import { DeployerTab } from './DeployerTab';
 import { OutputTab } from './OutputTab';
 import { RoutingMeshTab } from './RoutingMeshTab';
 import { SpecInputEnhancer } from './SpecInputEnhancer';
+import type { SuggestedIntegrationItem } from '../data/integrationSuggestions';
 
 interface ProjectApplicationsViewProps {
   applications: ProjectApplication[];
@@ -69,12 +71,12 @@ interface ProjectApplicationsViewProps {
 
 type WorkspaceTab =
   | 'input'
-  | 'integrations'
   | 'routing'
   | 'gates'
   | 'quality'
   | 'output'
   | 'spec'
+  | 'deployer'
   | 'memory'
   | 'appendix'
   | 'projects';
@@ -176,10 +178,47 @@ export function ProjectApplicationsView({
     }
   };
 
-  const toggleIntegration = (id: string) => {
-    const next = integrations.map((item) =>
-      item.id === id ? { ...item, enabled: !item.enabled } : item
+  const handleSyncAdvisorIntegration = (item: SuggestedIntegrationItem) => {
+    const normalizedName = item.name.toLowerCase();
+    const existing = integrations.find(
+      (ig) =>
+        ig.id === item.id ||
+        ig.name.toLowerCase() === normalizedName ||
+        (normalizedName.includes('telegram') && ig.id === 'int-telegram') ||
+        (normalizedName.includes('email') && ig.id === 'int-email') ||
+        (normalizedName.includes('backup') && ig.id === 'int-backup')
     );
+
+    if (existing) {
+      if (!existing.enabled) {
+        const next = integrations.map((ig) =>
+          ig.id === existing.id ? { ...ig, enabled: true } : ig
+        );
+        setIntegrations(next);
+        persistWorkspace({ integrations: next });
+      }
+      return;
+    }
+
+    const added: OptionalIntegration = {
+      id: item.id,
+      name: item.name,
+      category: item.category,
+      description: item.description,
+      purpose: item.explanation,
+      recommendedUse: item.functionality,
+      assignedAgents: item.targetAgents,
+      technicalRequirements: item.setupHint,
+      compatibility: 'Unverified',
+      pricing: 'Freemium',
+      priority: item.priority,
+      securityNotes: item.setupHint,
+      configuration: 'Proposed via A. User Input Integration Advisor; confirm details during Research.',
+      availability: 'Optional',
+      enabled: true,
+    };
+
+    const next = [...integrations, added];
     setIntegrations(next);
     persistWorkspace({ integrations: next });
   };
@@ -278,12 +317,12 @@ export function ProjectApplicationsView({
 
   const tabs: { id: WorkspaceTab; label: string }[] = [
     { id: 'input', label: 'A. User Input' },
-    { id: 'integrations', label: 'B. Integrations' },
     { id: 'routing', label: 'C. Routing Mesh' },
-    { id: 'gates', label: 'D. Gates' },
+    { id: 'gates', label: 'Live Staging' },
     { id: 'quality', label: 'E. QA & AC1–AC8' },
     { id: 'output', label: 'F. Output' },
     { id: 'spec', label: 'G. Output Specification' },
+    { id: 'deployer', label: 'Deployer' },
     { id: 'projects', label: `Projects (${applications.length})` },
   ];
 
@@ -365,98 +404,8 @@ export function ProjectApplicationsView({
             setAcceptedInput(text);
             persistWorkspace({ acceptedInput: text });
           }}
+          onSyncIntegration={handleSyncAdvisorIntegration}
         />
-      )}
-
-      {/* TAB B: Optional Integration Recommendations (Section 6) */}
-      {tab === 'integrations' && (
-        <div className="space-y-4">
-          <div className="panel-surface rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-white">
-                6. Automatic Optional Integration Recommendations
-              </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Transparent compatibility, pricing, security, and agent assignment. No paid services or external actions activate without user consent.
-              </p>
-            </div>
-            <span className="text-xs font-mono tabular-nums text-emerald-300">
-              {enabledIntegrations} of {integrations.length} enabled
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {integrations.map((intg) => (
-              <section key={intg.id} className="panel-surface rounded-2xl p-5 space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                      <span className="text-sky-300 font-medium">{intg.category}</span>
-                      <span aria-hidden="true">·</span>
-                      <span
-                        className={
-                          intg.compatibility === 'Verified'
-                            ? 'text-emerald-300 font-medium'
-                            : 'text-amber-300 font-medium'
-                        }
-                      >
-                        {intg.compatibility}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{intg.pricing}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-violet-300 font-medium">{intg.priority}</span>
-                    </div>
-                    <h3 className="text-base font-bold text-white mt-1">{intg.name}</h3>
-                    <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                      {intg.description}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => toggleIntegration(intg.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border whitespace-nowrap shrink-0 transition-colors ${
-                      intg.enabled
-                        ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
-                        : 'bg-[#07122a] border-white/15 text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {intg.enabled ? 'Enabled' : 'Disabled'}
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 gap-1.5 text-xs pt-2 border-t border-white/[0.07]">
-                  <p className="text-slate-300">
-                    <span className="text-slate-400">Purpose:</span> {intg.purpose}
-                  </p>
-                  <p className="text-slate-300">
-                    <span className="text-slate-400">Recommended use:</span> {intg.recommendedUse}
-                  </p>
-                  <p className="text-slate-300">
-                    <span className="text-slate-400">Agents:</span>{' '}
-                    <span className="font-mono text-[11px] text-sky-300">
-                      {intg.assignedAgents.join(', ')}
-                    </span>
-                  </p>
-                  <p className="text-slate-300">
-                    <span className="text-slate-400">Requirements:</span>{' '}
-                    {intg.technicalRequirements}
-                  </p>
-                  <p className="text-slate-300">
-                    <span className="text-slate-400">Security:</span> {intg.securityNotes}
-                  </p>
-                  <p className="text-slate-300">
-                    <span className="text-slate-400">Config:</span>{' '}
-                    <span className="font-mono text-[11px] text-slate-200">
-                      {intg.configuration}
-                    </span>
-                  </p>
-                </div>
-              </section>
-            ))}
-          </div>
-        </div>
       )}
 
       {/* TAB C: Routing Mesh */}
@@ -469,12 +418,12 @@ export function ProjectApplicationsView({
         />
       )}
 
-      {/* TAB D: Workflow & Acceptance Gates (Section 8) */}
+      {/* TAB: Live Staging — Workflow & Acceptance Gates (Section 8) */}
       {tab === 'gates' && (
         <div className="panel-surface rounded-2xl p-5 space-y-4">
           <div>
             <h2 className="text-base font-semibold text-white">
-              8. Workflow and Acceptance Gates (Stages 1–9)
+              Live Staging — Workflow and Acceptance Gates (Stages 1–9)
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
               No stage starts without its inputs. Failed acceptance criteria block completion. No agent may approve its own restricted work.
@@ -898,6 +847,18 @@ export function ProjectApplicationsView({
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB: Deployer */}
+      {tab === 'deployer' && (
+        <DeployerTab
+          acceptedInput={acceptedInput}
+          integrations={integrations}
+          gates={gates}
+          acs={acs}
+          onApproveGate8={() => advanceGate(8)}
+          onNavigateTab={(target) => setTab(target)}
+        />
       )}
 
       {/* TAB: Portfolio Multi-Agent Project Applications */}

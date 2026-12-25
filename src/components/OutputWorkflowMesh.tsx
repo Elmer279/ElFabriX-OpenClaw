@@ -563,7 +563,7 @@ export function OutputWorkflowMesh({
             onClick={onOpenGatesTab}
             className="w-full px-3 py-2 rounded-lg text-xs font-semibold bg-[#0d1f45] border border-sky-400/35 text-sky-200 hover:bg-[#132d63] inline-flex items-center justify-center gap-1.5 transition-colors"
           >
-            Manage Gates
+            Manage Live Staging
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>

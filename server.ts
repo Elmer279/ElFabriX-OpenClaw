@@ -5,6 +5,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import { GoogleGenAI } from '@google/genai';
 import {
   INITIAL_ACTIVITY,
   INITIAL_AGENTS,
@@ -40,6 +41,11 @@ const DATA_DIR = path.resolve(__dirname, 'data');
 const DATA_FILE = path.resolve(DATA_DIR, 'elfabrix-openclaw-state.json');
 const REGISTRY_FILE = path.resolve(DATA_DIR, 'llm-provider-registry.json');
 const execFileAsync = promisify(execFile);
+
+const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+});
 
 interface ServerState {
   settings: AppSettings;
@@ -189,6 +195,150 @@ async function startServer() {
         workflows: state.workflows.length,
       },
     });
+  });
+
+  // AI-Powered Agentic Integration Advisor for Tab A (User Input)
+  app.post('/api/input/suggest-integrations', async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server. Please check Settings > Secrets to attach a key.',
+      });
+      return;
+    }
+
+    const body = req.body as { userInput?: unknown; enhancedInput?: unknown };
+    const userInput = typeof body.userInput === 'string' ? body.userInput.trim() : '';
+    const enhancedInput = typeof body.enhancedInput === 'string' ? body.enhancedInput.trim() : '';
+
+    if (!userInput || userInput.length > 8000) {
+      res.status(400).json({ error: 'Please provide between 1 and 8,000 characters of project input.' });
+      return;
+    }
+
+    const systemInstruction = `You are a Principal Systems Architect, Senior AI Product Strategist, and OpenClaw Integration Specialist operating at the highest level of engineering and product mastery.
+
+Your mission: analyze the user's raw project brief (and optional standardized instructions) and identify 6 to 7 high-value integration elements that will meaningfully enhance the final output product—spanning areas like Intake & Channels, Security & Privacy, Storage & Resilience, Messaging & Approvals, UX & Human Gate, AI & Automation, and Analytics & Reporting.
+
+Strict rules:
+1. Write EVERY "question" field in warm, consultative, question-style text speaking directly to the user (e.g., "Would you like to add...?", "Should we include...?", "Would it help your team if we integrated...?").
+2. Tie every "description", "explanation", and "functionality" directly to the actual project described in the user's input—be concrete, specific, and insightful (never generic filler).
+3. Clearly explain:
+   - description: concise overview of what this integration element is.
+   - explanation: why it specifically enhances the user's output product, lowers risk, or closes a real gap in their input.
+   - functionality: exact technical behavior, data flow, edge cases handled, and operational capabilities it provides.
+4. Assign appropriate OpenClaw specialist agents exclusively from: "office-director", "office-researcher", "office-architect", "office-builder", "office-assessor", "office-publisher".
+5. Keep setupHint concise, practical, and security-conscious (never suggest committing secrets or bypassing human approvals).
+6. Output strictly valid JSON matching the provided schema.`;
+
+    const promptText = [
+      'RAW USER INPUT:',
+      userInput,
+      enhancedInput ? `\nSTANDARDIZED INSTRUCTIONS:\n${enhancedInput.slice(0, 4000)}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const schema = {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Short kebab-case unique identifier' },
+          question: {
+            type: 'string',
+            description: 'Consultative question-style prompt addressed directly to the user',
+          },
+          name: { type: 'string', description: 'Concise integration or enhancement element name' },
+          category: { type: 'string', description: 'Category such as Security & Privacy or Intake & Channels' },
+          priority: { type: 'string', enum: ['Essential', 'Recommended', 'Optional'] },
+          impactLevel: { type: 'string', enum: ['Transformative', 'High Impact', 'Value Add'] },
+          description: { type: 'string', description: 'What this integration element is' },
+          explanation: {
+            type: 'string',
+            description: 'Why this element elevates the specific output product described by the user',
+          },
+          functionality: {
+            type: 'string',
+            description: 'Exact capabilities, workflow behavior, and edge cases handled',
+          },
+          targetAgents: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Relevant OpenClaw specialist agent IDs',
+          },
+          setupHint: { type: 'string', description: 'Brief security/configuration requirement' },
+        },
+        required: [
+          'id',
+          'question',
+          'name',
+          'category',
+          'priority',
+          'impactLevel',
+          'description',
+          'explanation',
+          'functionality',
+          'targetAgents',
+          'setupHint',
+        ],
+      },
+    };
+
+    const runCall = async () =>
+      ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        input: promptText,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
+        },
+      });
+
+    try {
+      let interaction;
+      try {
+        interaction = await runCall();
+      } catch (firstErr: any) {
+        const status = Number(firstErr?.status ?? firstErr?.code ?? 0);
+        if (status === 429 || (status >= 500 && status < 600)) {
+          await new Promise((resolve) => setTimeout(resolve, 900));
+          interaction = await runCall();
+        } else {
+          throw firstErr;
+        }
+      }
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'The AI returned an empty response. Please try generating again.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson);
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        res.status(502).json({ error: 'The AI response did not contain any integration suggestions.' });
+        return;
+      }
+
+      logActivity('AI integrations suggested', `${parsed.length} product enhancements drafted`, 'route', 'Main Agent');
+      persistState();
+      res.json({
+        source: 'gemini',
+        model: 'gemini-helium',
+        generatedAt: new Date().toISOString(),
+        suggestions: parsed,
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to generate AI integration suggestions.';
+      const status = Number(err?.status ?? 502);
+      res.status(status >= 400 && status < 600 ? status : 502).json({
+        error: msg,
+      });
+    }
   });
 
   app.get('/api/provider-discovery/status', (_req: Request, res: Response) => {
