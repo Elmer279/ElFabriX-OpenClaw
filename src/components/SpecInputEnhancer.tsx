@@ -58,7 +58,7 @@ export function standardizeUserInput(raw: string): string {
     'Title: Inquiry Desk Reference Implementation',
     '',
     'Executive Summary:',
-    'Build a permission-bounded, testable Inquiry Desk application orchestrated through ElFabriX - OpenClaw specialist agents with preserved requirements and mandatory human release approval.',
+    'Build a permission-bounded, testable Inquiry Desk application orchestrated through ElFabriX AI Automation & Development specialist agents with preserved requirements and mandatory human release approval.',
     '',
     'Standardized Requirements:',
     requirements || '1. Define project objectives, scope, deliverables, and constraints.',

@@ -14,7 +14,7 @@ import type {
 } from '../types';
 
 export const INITIAL_SETTINGS: AppSettings = {
-  workspaceName: 'ElFabriX - OpenClaw',
+  workspaceName: 'ElFabriX AI Automation & Development',
   operatorName: 'ElFabriX',
   operatorRole: '',
   defaultProvider: 'Google',

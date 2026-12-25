@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ArrowRight,
   Bot,
   Calendar,
   CheckCircle2,
@@ -20,8 +19,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  AGENTIC_LOOP_STEPS,
-  CORE_OBJECTIVES,
   INITIAL_INQUIRY_ACS,
   INITIAL_MEMORY_LAYERS,
   INITIAL_OPTIONAL_INTEGRATIONS,
@@ -67,7 +64,6 @@ interface ProjectApplicationsViewProps {
 
 type WorkspaceTab =
   | 'input'
-  | 'overview'
   | 'integrations'
   | 'agents'
   | 'gates'
@@ -129,7 +125,7 @@ export function ProjectApplicationsView({
 }: ProjectApplicationsViewProps) {
   const cached = useMemo(() => loadSpecWorkspace(), []);
 
-  const [tab, setTab] = useState<WorkspaceTab>('overview');
+  const [tab, setTab] = useState<WorkspaceTab>('input');
   const [acceptedInput, setAcceptedInput] = useState(cached?.acceptedInput ?? '');
   const [integrations, setIntegrations] = useState<OptionalIntegration[]>(
     cached?.integrations ?? INITIAL_OPTIONAL_INTEGRATIONS
@@ -279,14 +275,13 @@ export function ProjectApplicationsView({
   }, [agents]);
 
   const tabs: { id: WorkspaceTab; label: string }[] = [
-    { id: 'overview', label: 'B. Overview' },
     { id: 'input', label: 'A. User Input' },
-    { id: 'integrations', label: 'C. Integrations' },
-    { id: 'agents', label: 'D. Specialist Agents' },
-    { id: 'gates', label: 'E. Gates' },
-    { id: 'quality', label: 'F. QA & AC1–AC8' },
-    { id: 'memory', label: 'G. Memory' },
-    { id: 'appendix', label: 'H. Final & Appendix A' },
+    { id: 'integrations', label: 'B. Integrations' },
+    { id: 'agents', label: 'C. Specialist Agents' },
+    { id: 'gates', label: 'D. Gates' },
+    { id: 'quality', label: 'E. QA & AC1–AC8' },
+    { id: 'memory', label: 'F. Memory' },
+    { id: 'appendix', label: 'G. Final & Appendix A' },
     { id: 'projects', label: `Projects (${applications.length})` },
   ];
 
@@ -299,7 +294,7 @@ export function ProjectApplicationsView({
       status,
       summary:
         summary.trim() ||
-        'Coordinated multi-agent application orchestrated through ElFabriX - OpenClaw.',
+        'Coordinated multi-agent application orchestrated through ElFabriX AI Automation & Development.',
       assignedAgentIds:
         selectedAgents.length > 0 ? selectedAgents : agents.slice(0, 1).map((a) => a.id),
       workflowId: workflowId || workflows[0]?.id || '',
@@ -353,58 +348,7 @@ export function ProjectApplicationsView({
         </div>
       </div>
 
-      {/* 4 Signature KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <button
-          type="button"
-          onClick={() => setTab('agents')}
-          className="kpi-blue rounded-2xl p-4 text-left hover:-translate-y-0.5 transition-transform"
-        >
-          <p className="text-[11.5px] font-medium text-slate-200/90">OpenClaw Specialists</p>
-          <p className="text-2xl font-bold text-white tabular-nums mt-1">
-            {OPENCLAW_SPECIALISTS.length}
-          </p>
-          <p className="text-[11px] text-sky-200/80 mt-0.5">Distinct workspaces &amp; policies</p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setTab('gates')}
-          className="kpi-emerald rounded-2xl p-4 text-left hover:-translate-y-0.5 transition-transform"
-        >
-          <p className="text-[11.5px] font-medium text-slate-200/90">Acceptance Gates</p>
-          <p className="text-2xl font-bold text-white tabular-nums mt-1">
-            {completedGates} / {gates.length}
-          </p>
-          <p className="text-[11px] text-emerald-200/80 mt-0.5">Stages completed (human gate #8)</p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setTab('integrations')}
-          className="kpi-purple rounded-2xl p-4 text-left hover:-translate-y-0.5 transition-transform"
-        >
-          <p className="text-[11.5px] font-medium text-slate-200/90">Optional Integrations</p>
-          <p className="text-2xl font-bold text-white tabular-nums mt-1">
-            {enabledIntegrations} / {integrations.length}
-          </p>
-          <p className="text-[11px] text-violet-200/80 mt-0.5">Enabled with cost transparency</p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setTab('quality')}
-          className="kpi-amber rounded-2xl p-4 text-left hover:-translate-y-0.5 transition-transform"
-        >
-          <p className="text-[11.5px] font-medium text-slate-200/90">Inquiry Desk AC1–AC8</p>
-          <p className="text-2xl font-bold text-white tabular-nums mt-1">
-            {passedAcs} / {acs.length}
-          </p>
-          <p className="text-[11px] text-amber-200/80 mt-0.5">Verified acceptance criteria</p>
-        </button>
-      </div>
-
-      {/* Section 10 Main Agent Dashboard Navigation Bar (A–H + Projects) */}
+      {/* Section 10 Main Agent Dashboard Navigation Bar (A–G + Projects) */}
       <div className="panel-surface rounded-2xl p-1.5 overflow-x-auto">
         <div className="flex items-center gap-1 min-w-max">
           {tabs.map((item) => (
@@ -435,156 +379,7 @@ export function ProjectApplicationsView({
         />
       )}
 
-      {/* TAB B: Project Overview (Sections 1, 3, 4, 11.1) */}
-      {tab === 'overview' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-            {/* Core System Objective */}
-            <section className="xl:col-span-7 panel-surface rounded-2xl p-5 space-y-4">
-              <div>
-                <h2 className="text-base font-semibold text-white">
-                  1. Core System Objective
-                </h2>
-                <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                  Develop a centralized, user-driven, fully agentic AI development and orchestration platform. The user&apos;s original input is the authoritative requirements source. The system preserves that input, automatically produces a professional standardized version, proposes optional integrations, delegates work to specialized agents, verifies outputs, and prepares release materials under human approval.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {CORE_OBJECTIVES.map((item, i) => (
-                  <div
-                    key={i}
-                    className="p-3 rounded-xl bg-[#07122a] border border-white/[0.08] text-xs text-slate-200 leading-relaxed"
-                  >
-                    <span className="font-mono text-sky-300 mr-1.5">0{i + 1}.</span>
-                    {item}
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            {/* Initial Project Description (11.1) */}
-            <section className="xl:col-span-5 panel-surface rounded-2xl p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold text-white">
-                  11.1 Initial Project Description
-                </h2>
-                <span className="text-[11px] font-medium text-sky-300">Auto-Generated</span>
-              </div>
-              <div className="divide-y divide-white/[0.06] text-xs">
-                <div className="py-2 flex justify-between gap-4">
-                  <span className="text-slate-400">Title</span>
-                  <span className="text-white font-semibold text-right">
-                    Inquiry Desk Reference Project
-                  </span>
-                </div>
-                <div className="py-2 flex justify-between gap-4">
-                  <span className="text-slate-400">Architecture</span>
-                  <span className="text-slate-200 text-right">
-                    Main Agent + 6 OpenClaw Specialists
-                  </span>
-                </div>
-                <div className="py-2 flex justify-between gap-4">
-                  <span className="text-slate-400">Core Modules</span>
-                  <span className="text-slate-200 text-right">
-                    Importer · Classifier · Drafts · Store · Sender · Report
-                  </span>
-                </div>
-                <div className="py-2 flex justify-between gap-4">
-                  <span className="text-slate-400">States</span>
-                  <span className="font-mono text-emerald-300 text-right">
-                    new → drafted → approved → sent
-                  </span>
-                </div>
-                <div className="py-2 flex justify-between gap-4">
-                  <span className="text-slate-400">Security</span>
-                  <span className="text-slate-200 text-right">
-                    Parameterized SQL · Human Approval Gate
-                  </span>
-                </div>
-                <div className="py-2 flex justify-between gap-4">
-                  <span className="text-slate-400">Deliverables</span>
-                  <span className="font-mono text-sky-300 text-right">
-                    01_plan → 06_handover.md
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTab('input')}
-                className="w-full py-2 rounded-lg text-xs font-semibold bg-sky-500/18 border border-sky-400/35 text-sky-200 hover:bg-sky-500/28 transition-colors"
-              >
-                Open User Input &amp; Standardization
-              </button>
-            </section>
-          </div>
-
-          {/* Section 3: Agentic Execution Loop */}
-          <section className="panel-surface rounded-2xl p-5 space-y-4">
-            <div>
-              <h2 className="text-base font-semibold text-white">
-                3. Fully Agentic AI Architecture
-              </h2>
-              <p className="text-xs text-slate-400 mt-1">
-                Every task records objective, owner, inputs, plan, dependencies, authorized tools, execution history, memory, outputs, tests, and completion status. Human authorization is mandatory for sensitive actions, paid services, external sends, deployment, and release.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {AGENTIC_LOOP_STEPS.map((step, idx) => (
-                <React.Fragment key={step}>
-                  <div className="px-3.5 py-2 rounded-xl bg-[#081634] border border-sky-400/25 text-xs font-semibold text-white">
-                    <span className="font-mono text-sky-300 mr-1.5">{idx + 1}.</span>
-                    {step}
-                  </div>
-                  {idx < AGENTIC_LOOP_STEPS.length - 1 && (
-                    <ArrowRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                  )}
-                </React.Fragment>
-              ))}
-            </div>
-          </section>
-
-          {/* Quick Preview of the 6 OpenClaw Agents */}
-          <section className="panel-surface rounded-2xl p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold text-white">
-                4. Central Main Agent &amp; OpenClaw Specialist Structure
-              </h2>
-              <button
-                type="button"
-                onClick={() => setTab('agents')}
-                className="text-xs font-medium text-sky-300 hover:text-sky-200 inline-flex items-center gap-1"
-              >
-                Inspect All Specs <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {OPENCLAW_SPECIALISTS.map((sp) => (
-                <button
-                  key={sp.id}
-                  type="button"
-                  onClick={() => setSelectedSpecialist(sp)}
-                  className="text-left p-4 rounded-xl bg-[#07122a] border border-white/[0.08] hover:border-sky-400/40 transition-colors"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-white">{sp.name}</span>
-                    <span className={`font-mono text-[11px] ${ACCENT_STYLES[sp.accent].label}`}>
-                      {sp.agentId}
-                    </span>
-                  </div>
-                  <p className="text-[11.5px] text-slate-400 mt-1 line-clamp-2">{sp.soul}</p>
-                  <p className="text-[11px] text-sky-300/90 mt-2 font-mono truncate">
-                    Output: {sp.output}
-                  </p>
-                </button>
-              ))}
-            </div>
-          </section>
-        </div>
-      )}
-
-      {/* TAB C: Optional Integration Recommendations (Section 6) */}
+      {/* TAB B: Optional Integration Recommendations (Section 6) */}
       {tab === 'integrations' && (
         <div className="space-y-4">
           <div className="panel-surface rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
@@ -675,7 +470,7 @@ export function ProjectApplicationsView({
         </div>
       )}
 
-      {/* TAB D: 6 OpenClaw Specialist Agents (Section 5 & Appendix A) */}
+      {/* TAB C: 6 OpenClaw Specialist Agents (Section 5 & Appendix A) */}
       {tab === 'agents' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {OPENCLAW_SPECIALISTS.map((sp) => {
@@ -728,7 +523,7 @@ export function ProjectApplicationsView({
         </div>
       )}
 
-      {/* TAB E: Workflow & Acceptance Gates (Section 8) */}
+      {/* TAB D: Workflow & Acceptance Gates (Section 8) */}
       {tab === 'gates' && (
         <div className="panel-surface rounded-2xl p-5 space-y-4">
           <div>
@@ -813,7 +608,7 @@ export function ProjectApplicationsView({
         </div>
       )}
 
-      {/* TAB F: Quality Assurance & Inquiry Desk AC1–AC8 (Section 9) */}
+      {/* TAB E: Quality Assurance & Inquiry Desk AC1–AC8 (Section 9) */}
       {tab === 'quality' && (
         <div className="space-y-4">
           <div className="panel-surface rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -889,7 +684,7 @@ export function ProjectApplicationsView({
         </div>
       )}
 
-      {/* TAB G: Memory & Knowledge Management (Section 7) */}
+      {/* TAB F: Memory & Knowledge Management (Section 7) */}
       {tab === 'memory' && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -969,7 +764,7 @@ export function ProjectApplicationsView({
         </div>
       )}
 
-      {/* TAB H: Final Overview (11.2), Mandatory Directive (12), & Verbatim Appendix A */}
+      {/* TAB G: Final Overview (11.2), Mandatory Directive (12), & Verbatim Appendix A */}
       {tab === 'appendix' && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

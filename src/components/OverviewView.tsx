@@ -389,7 +389,7 @@ export function OverviewView({
           </div>
 
           <div className="flex flex-col items-center text-center shrink-0">
-            <OpenClawCrest className="w-12 h-11" />
+            <OpenClawCrest className="w-[2cm] h-[2cm]" />
             <span className="text-[10.5px] font-medium text-slate-300 leading-tight mt-0.5">
               Fleet Ready
             </span>

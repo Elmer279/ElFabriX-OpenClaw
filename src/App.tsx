@@ -78,8 +78,11 @@ function loadLocalFallback(): PersistedState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PersistedState;
     if (parsed?.settings) {
-      if (parsed.settings.workspaceName === 'OpenClaw') {
-        parsed.settings.workspaceName = 'ElFabriX - OpenClaw';
+      if (
+        parsed.settings.workspaceName === 'OpenClaw' ||
+        parsed.settings.workspaceName === 'ElFabriX - OpenClaw'
+      ) {
+        parsed.settings.workspaceName = 'ElFabriX AI Automation & Development';
       }
       if (parsed.settings.operatorName === 'Alex Mercer') {
         parsed.settings.operatorName = 'ElFabriX';
@@ -630,7 +633,7 @@ export default function App() {
       const res = await fetch('/api/reset', { method: 'POST' });
       if (res.ok) {
         await hydrateFromApi();
-        showToast('Restored default ElFabriX - OpenClaw data');
+        showToast('Restored default ElFabriX AI Automation & Development data');
         return;
       }
     } catch {
@@ -645,7 +648,7 @@ export default function App() {
     setRoutes(INITIAL_ROUTES);
     setTools(INITIAL_TOOLS);
     setNotifications(INITIAL_NOTIFICATIONS);
-    showToast('Restored default ElFabriX - OpenClaw data');
+    showToast('Restored default ElFabriX AI Automation & Development data');
   };
 
   const inspectedAgent = agents.find((a) => a.id === inspectedAgentId) ?? null;

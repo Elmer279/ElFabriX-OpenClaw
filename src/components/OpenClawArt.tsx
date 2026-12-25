@@ -1,54 +1,31 @@
 import React from 'react';
 
-export function OpenClawEmblem({ className = 'w-11 h-11' }: { className?: string }) {
+export const ELFABRIX_LOGO_SRC =
+  '/assets/aistudio/Gemini_Generated_Image_8261ec4ae705a944__1__efb06e92.png';
+
+export function OpenClawEmblem({ className = 'w-[2cm] h-[2cm]' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
-      <defs>
-        <linearGradient id="oc-ring" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#38bdf8" />
-          <stop offset="50%" stopColor="#2563eb" />
-          <stop offset="100%" stopColor="#2dd4bf" />
-        </linearGradient>
-        <linearGradient id="oc-claw-a" x1="18" y1="14" x2="36" y2="48" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#f0f9ff" />
-          <stop offset="100%" stopColor="#38bdf8" />
-        </linearGradient>
-        <linearGradient id="oc-claw-b" x1="32" y1="12" x2="48" y2="48" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#99f6e4" />
-          <stop offset="100%" stopColor="#0ea5e9" />
-        </linearGradient>
-      </defs>
-      <circle cx="32" cy="32" r="29" fill="#071633" stroke="url(#oc-ring)" strokeWidth="2.5" />
-      <circle cx="32" cy="32" r="23" stroke="rgba(125,211,252,0.22)" strokeWidth="1" strokeDasharray="3 3" />
-      {/* Three precision claw arcs converging at core node */}
-      <path d="M20 42C18 31 22 21 30 15C27 24 27 32 30 41L20 42Z" fill="url(#oc-claw-a)" />
-      <path d="M32 45C31 32 33 20 39 13C38 23 39 33 43 42L32 45Z" fill="url(#oc-claw-b)" opacity="0.95" />
-      <path d="M44 41C47 33 47 25 44 19C49 26 51 35 48 43L44 41Z" fill="#a78bfa" opacity="0.9" />
-      <circle cx="32" cy="46" r="4" fill="#f8fafc" />
-    </svg>
+    <div className={`logo-float-wrap shrink-0 ${className}`}>
+      <img
+        src={ELFABRIX_LOGO_SRC}
+        alt="ElFabriX AI Automation & Development logo"
+        referrerPolicy="no-referrer"
+        className="logo-wing-img w-full h-full object-contain select-none"
+      />
+    </div>
   );
 }
 
-export function OpenClawCrest({ className = 'w-12 h-12' }: { className?: string }) {
+export function OpenClawCrest({ className = 'w-[2cm] h-[2cm]' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 64 56" fill="none" className={className} aria-hidden="true">
-      <defs>
-        <linearGradient id="crest-center" x1="32" y1="6" x2="32" y2="46" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#5eead4" />
-          <stop offset="100%" stopColor="#0284c7" />
-        </linearGradient>
-        <linearGradient id="crest-side" x1="12" y1="18" x2="52" y2="48" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.9" />
-          <stop offset="100%" stopColor="#1e3a8a" stopOpacity="0.85" />
-        </linearGradient>
-      </defs>
-      <circle cx="32" cy="28" r="22" fill="rgba(45, 212, 191, 0.08)" />
-      <path d="M32 8C26 19 25 32 32 44C39 32 38 19 32 8Z" fill="url(#crest-center)" />
-      <path d="M16 21C16 32 22 41 30 45C27 34 23 26 16 21Z" fill="url(#crest-side)" />
-      <path d="M48 21C48 32 42 41 34 45C37 34 41 26 48 21Z" fill="url(#crest-side)" />
-      <path d="M8 32C12 40 19 45 27 46C22 39 15 34 8 32Z" fill="#0ea5e9" fillOpacity="0.65" />
-      <path d="M56 32C52 40 45 45 37 46C42 39 49 34 56 32Z" fill="#0ea5e9" fillOpacity="0.65" />
-    </svg>
+    <div className={`logo-float-wrap shrink-0 ${className}`}>
+      <img
+        src={ELFABRIX_LOGO_SRC}
+        alt="ElFabriX crest"
+        referrerPolicy="no-referrer"
+        className="logo-wing-img w-full h-full object-contain select-none"
+      />
+    </div>
   );
 }
 

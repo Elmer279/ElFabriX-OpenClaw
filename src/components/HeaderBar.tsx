@@ -92,7 +92,7 @@ export function HeaderBar({
     matchedAgents.length > 0 || matchedTasks.length > 0 || matchedWorkflows.length > 0;
 
   return (
-    <header className="sticky top-0 z-40 h-[76px] w-full overflow-visible border-b border-sky-400/20 bg-[#07142e]">
+    <header className="sticky top-0 z-40 h-[90px] w-full overflow-visible border-b border-sky-400/20 bg-[#07142e]">
       <div className="relative h-full w-full flex items-center justify-between gap-4 px-4 lg:px-6 overflow-hidden">
         <TopBannerBackdrop />
 
@@ -112,9 +112,9 @@ export function HeaderBar({
             onClick={() => onNavigate('dashboard')}
             className="flex items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-lg"
           >
-            <OpenClawEmblem className="w-11 h-11 shrink-0" />
+            <OpenClawEmblem className="w-[2cm] h-[2cm] shrink-0" />
             <div className="leading-tight">
-              <div className="text-lg font-bold tracking-tight text-white whitespace-nowrap">
+              <div className="text-base sm:text-[17px] font-bold tracking-tight text-white whitespace-nowrap">
                 {workspaceName}
               </div>
             </div>
@@ -122,7 +122,7 @@ export function HeaderBar({
         </div>
 
         {/* Center motto */}
-        <div className="relative z-10 hidden xl:flex flex-col items-center text-center pointer-events-none select-none">
+        <div className="relative z-10 hidden 2xl:flex flex-col items-center text-center pointer-events-none select-none">
           <span className="text-[15px] font-semibold tracking-tight text-white drop-shadow-sm whitespace-nowrap">
             Orchestrating Specialized Agents
           </span>
@@ -201,7 +201,7 @@ export function HeaderBar({
       {searchFocused && normalized.length > 0 && (
         <div
           onMouseDown={(e) => e.stopPropagation()}
-          className="absolute right-4 lg:right-[190px] top-[70px] z-50 w-[320px] rounded-xl bg-[#0c1a3a] border border-sky-400/25 shadow-2xl p-2 space-y-2"
+          className="absolute right-4 lg:right-[190px] top-[84px] z-50 w-[320px] rounded-xl bg-[#0c1a3a] border border-sky-400/25 shadow-2xl p-2 space-y-2"
         >
           {!hasResults ? (
             <p className="px-3 py-4 text-xs text-slate-400 text-center">
@@ -290,7 +290,7 @@ export function HeaderBar({
       {notifOpen && (
         <div
           onMouseDown={(e) => e.stopPropagation()}
-          className="absolute right-4 lg:right-24 top-[70px] z-50 w-[330px] rounded-xl bg-[#0c1a3a] border border-sky-400/25 shadow-2xl overflow-hidden"
+          className="absolute right-4 lg:right-24 top-[84px] z-50 w-[330px] rounded-xl bg-[#0c1a3a] border border-sky-400/25 shadow-2xl overflow-hidden"
         >
           <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.08]">
             <h2 className="text-xs font-semibold text-white">Alerts & Notices</h2>
@@ -334,7 +334,7 @@ export function HeaderBar({
       {profileOpen && (
         <div
           onMouseDown={(e) => e.stopPropagation()}
-          className="absolute right-4 lg:right-6 top-[70px] z-50 w-[220px] rounded-xl bg-[#0c1a3a] border border-sky-400/25 shadow-2xl p-1.5"
+          className="absolute right-4 lg:right-6 top-[84px] z-50 w-[220px] rounded-xl bg-[#0c1a3a] border border-sky-400/25 shadow-2xl p-1.5"
         >
           <div className="px-3 py-2 border-b border-white/[0.07] mb-1">
             <p className="text-xs font-semibold text-white">{operatorName}</p>

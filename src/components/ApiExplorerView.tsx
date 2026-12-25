@@ -168,7 +168,7 @@ const ENDPOINTS: EndpointSpec[] = [
     group: 'Logs & Settings',
     method: 'GET',
     path: '/api/settings',
-    description: 'Read current ElFabriX - OpenClaw workspace configuration.',
+    description: 'Read current ElFabriX AI Automation & Development workspace configuration.',
   },
 ];
 
@@ -268,7 +268,7 @@ export function ApiExplorerView({
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white">API</h1>
           <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            Live REST endpoints for integrating external tools and orchestrators with ElFabriX - OpenClaw.
+            Live REST endpoints for integrating external tools and orchestrators with ElFabriX AI Automation &amp; Development.
           </p>
         </div>
         <div className="flex items-center gap-2">

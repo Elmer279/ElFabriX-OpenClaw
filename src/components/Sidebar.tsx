@@ -19,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type { NavSection } from '../types';
-import { OpenClawCrest } from './OpenClawArt';
+import { ELFABRIX_LOGO_SRC } from './OpenClawArt';
 
 interface SidebarProps {
   activeSection: NavSection;
@@ -235,10 +235,19 @@ export function Sidebar({
       </div>
 
       {/* Bottom Brand Crest */}
-      <div className="px-4 py-5 border-t border-white/[0.07] flex flex-col items-center text-center">
-        <OpenClawCrest className="w-12 h-11 mb-1" />
-        <p className="text-base font-bold tracking-tight text-white">OpenClaw</p>
-        <p className="text-[11px] text-slate-400 tracking-wide">
+      <div className="px-4 py-4 border-t border-white/[0.07] flex flex-col items-center text-center">
+        <div className="logo-float-wrap w-[2cm] h-[2cm] mb-1">
+          <img
+            src={ELFABRIX_LOGO_SRC}
+            alt="ElFabriX AI Automation & Development logo"
+            referrerPolicy="no-referrer"
+            className="logo-wing-img w-full h-full object-contain select-none"
+          />
+        </div>
+        <p className="text-xs font-bold tracking-tight text-white">
+          ElFabriX AI Automation &amp; Development
+        </p>
+        <p className="text-[10.5px] text-slate-400 tracking-wide mt-0.5">
           Coordinate · Reason · Execute
         </p>
       </div>
@@ -248,7 +257,7 @@ export function Sidebar({
   return (
     <>
       {/* Desktop persistent sidebar */}
-      <div className="hidden lg:block shrink-0 h-[calc(100vh-76px)] sticky top-[76px]">
+      <div className="hidden lg:block shrink-0 h-[calc(100vh-90px)] sticky top-[90px]">
         {content}
       </div>
 

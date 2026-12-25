@@ -68,8 +68,15 @@ function loadState(): ServerState {
     if (fs.existsSync(DATA_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf-8')) as Partial<ServerState>;
       const fallback = createInitialState();
+      const loadedSettings = { ...fallback.settings, ...parsed.settings };
+      if (
+        loadedSettings.workspaceName === 'OpenClaw' ||
+        loadedSettings.workspaceName === 'ElFabriX - OpenClaw'
+      ) {
+        loadedSettings.workspaceName = 'ElFabriX AI Automation & Development';
+      }
       return {
-        settings: { ...fallback.settings, ...parsed.settings },
+        settings: loadedSettings,
         agents: Array.isArray(parsed.agents) ? parsed.agents : fallback.agents,
         applications: Array.isArray(parsed.applications)
           ? parsed.applications
@@ -165,7 +172,7 @@ async function startServer() {
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       status: 'ok',
-      service: 'ElFabriX - OpenClaw API',
+      service: 'ElFabriX AI Automation & Development API',
       timestamp: new Date().toISOString(),
       counts: {
         agents: state.agents.length,
@@ -413,7 +420,7 @@ async function startServer() {
       summary:
         typeof body.summary === 'string' && body.summary.trim()
           ? body.summary.trim()
-          : 'Queued via ElFabriX - OpenClaw API.',
+          : 'Queued via ElFabriX AI Automation & Development API.',
     };
     state.tasks = [created, ...state.tasks];
     logActivity('Task queued', `${created.title} → ${created.agentName}`, 'schedule');
@@ -770,7 +777,7 @@ async function startServer() {
 
   const PORT = Number(process.env.PORT ?? 3000);
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`ElFabriX - OpenClaw server running at http://localhost:${PORT}`);
+    console.log(`ElFabriX AI Automation & Development server running at http://localhost:${PORT}`);
   });
 }
 
