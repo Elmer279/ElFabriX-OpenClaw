@@ -195,6 +195,8 @@
   .logo-wing-img,
   .mesh-flow-dash,
   .mesh-flow-dash-reverse,
+  .mesh-hub-dash,
+  .mesh-hub-dash-reverse,
   .mesh-flow-denied,
   .mesh-hub-ring,
   .mesh-hub-orbit,
@@ -289,14 +291,42 @@
   background-size: 24px 24px, 100% 100%;
 }
 
+@keyframes mesh-dash-flow-wide {
+  from {
+    stroke-dashoffset: 64;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes mesh-dash-flow-wide-reverse {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 64;
+  }
+}
+
 .mesh-flow-dash {
-  stroke-dasharray: 6 12;
-  animation: mesh-dash-flow var(--mesh-speed, 1.4s) linear infinite;
+  stroke-dasharray: 10 8;
+  animation: mesh-dash-flow var(--mesh-speed, 1.8s) linear infinite;
 }
 
 .mesh-flow-dash-reverse {
-  stroke-dasharray: 4 14;
-  animation: mesh-dash-flow-reverse var(--mesh-return-speed, 2.2s) linear infinite;
+  stroke-dasharray: 6 12;
+  animation: mesh-dash-flow-reverse var(--mesh-return-speed, 2.8s) linear infinite;
+}
+
+.mesh-hub-dash {
+  stroke-dasharray: 18 14;
+  animation: mesh-dash-flow-wide var(--mesh-hub-speed, 4.4s) linear infinite;
+}
+
+.mesh-hub-dash-reverse {
+  stroke-dasharray: 8 24;
+  animation: mesh-dash-flow-wide-reverse var(--mesh-hub-return-speed, 6.2s) linear infinite;
 }
 
 .mesh-flow-denied {

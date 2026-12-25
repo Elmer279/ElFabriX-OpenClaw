@@ -86,11 +86,11 @@ interface FloorEdge {
 type FlowSpeed = 'calm' | 'live' | 'burst';
 type CameraMode = 'wide' | 'tilt' | 'focus';
 
-// Deliberately slow, calm, graceful flow animations
-const SPEED_CONFIG: Record<FlowSpeed, { label: string; dash: string; returnDash: string; packetScale: number }> = {
-  calm: { label: 'Calm', dash: '8.5s', returnDash: '11.5s', packetScale: 1.65 },
-  live: { label: 'Live', dash: '5.2s', returnDash: '7.6s', packetScale: 1 },
-  burst: { label: 'Fast', dash: '2.8s', returnDash: '4.2s', packetScale: 0.58 },
+// Deliberately smooth, continuous, graceful flow animations
+const SPEED_CONFIG: Record<FlowSpeed, { label: string; dash: string; returnDash: string; hubDash: string; hubReturnDash: string; packetScale: number }> = {
+  calm: { label: 'Calm', dash: '6.8s', returnDash: '9.4s', hubDash: '11.0s', hubReturnDash: '15.0s', packetScale: 1.55 },
+  live: { label: 'Live', dash: '4.2s', returnDash: '6.0s', hubDash: '6.8s', hubReturnDash: '9.6s', packetScale: 1 },
+  burst: { label: 'Fast', dash: '2.2s', returnDash: '3.2s', hubDash: '3.6s', hubReturnDash: '5.2s', packetScale: 0.56 },
 };
 
 const REQUESTER_SPEC: ExtraSpecDetails = {
@@ -314,70 +314,97 @@ const OFFICE_STATIONS: OfficeStation[] = [
   },
 ];
 
-// Isometric floor conduits strictly along the clear wooden floor aisles (never crossing desks or heads)
+// Continuous floor hub ellipse hugging the oak-floor perimeter of the Office Director's desk island
+const DIRECTOR_HUB = {
+  cx: 516,
+  cy: 268,
+  rx: 92,
+  ry: 48,
+  path: 'M 424 268 A 92 48 0 1 0 608 268 A 92 48 0 1 0 424 268',
+  returnPath: 'M 608 268 A 92 48 0 1 0 424 268 A 92 48 0 1 0 608 268',
+};
+
+// Exact anchor coordinates on the floor plane & hub ellipse perimeter (zero detached gaps)
+const HUB_JUNCTIONS: { id: string; x: number; y: number; color: string }[] = [
+  { id: 'j-req', x: 394, y: 300, color: '#0ea5e9' },
+  { id: 'j-main', x: 582, y: 196, color: '#0284c7' },
+  { id: 'j-hub-main', x: 573, y: 230, color: '#0284c7' },
+  { id: 'j-hub-res', x: 476, y: 225, color: '#0891b2' },
+  { id: 'j-res', x: 482, y: 198, color: '#0891b2' },
+  { id: 'j-hub-arch', x: 428, y: 283, color: '#7c3aed' },
+  { id: 'j-arch', x: 344, y: 318, color: '#7c3aed' },
+  { id: 'j-hub-build', x: 479, y: 312, color: '#059669' },
+  { id: 'j-build', x: 462, y: 392, color: '#059669' },
+  { id: 'j-hub-qa', x: 559, y: 310, color: '#d97706' },
+  { id: 'j-qa', x: 656, y: 392, color: '#d97706' },
+  { id: 'j-hub-pub', x: 604, y: 281, color: '#e11d48' },
+  { id: 'j-pub', x: 698, y: 298, color: '#e11d48' },
+];
+
+// Isometric floor conduits strictly along clear wooden floor aisles, seamlessly anchored to DIRECTOR_HUB perimeter
 const FLOOR_EDGES: FloorEdge[] = [
   {
     id: 'requester-main',
     from: 'requester',
     to: 'main-agent',
     color: '#0ea5e9',
-    path: 'M 398 296 L 434 268 L 434 228 L 534 202 L 574 196',
-    returnPath: 'M 576 202 L 536 208 L 440 233 L 440 272 L 403 301',
-    baseDurationSec: 6.1,
+    path: 'M 394 300 C 424 282, 424 236, 444 214 C 462 194, 526 196, 582 196',
+    returnPath: 'M 582 196 C 526 196, 462 194, 444 214 C 424 236, 424 282, 394 300',
+    baseDurationSec: 5.8,
   },
   {
     id: 'main-director',
     from: 'main-agent',
     to: 'office-director',
     color: '#0284c7',
-    path: 'M 588 200 L 572 220 L 604 238 L 560 264',
-    returnPath: 'M 564 268 L 610 240 L 578 221 L 594 202',
-    baseDurationSec: 5.8,
+    path: 'M 582 196 C 594 206, 588 219, 573 230',
+    returnPath: 'M 573 230 C 588 219, 594 206, 582 196',
+    baseDurationSec: 3.4,
   },
   {
     id: 'director-researcher',
     from: 'office-director',
     to: 'office-researcher',
     color: '#0891b2',
-    path: 'M 520 228 L 478 212 L 448 202',
-    returnPath: 'M 452 207 L 482 217 L 524 233',
-    baseDurationSec: 5.4,
+    path: 'M 476 225 C 465 215, 468 202, 482 198',
+    returnPath: 'M 482 198 C 468 202, 465 215, 476 225',
+    baseDurationSec: 3.6,
   },
   {
     id: 'director-architect',
     from: 'office-director',
     to: 'office-architect',
     color: '#7c3aed',
-    path: 'M 442 296 L 392 318 L 348 332',
-    returnPath: 'M 352 337 L 398 323 L 446 301',
-    baseDurationSec: 6.2,
+    path: 'M 428 283 C 394 294, 368 308, 344 318',
+    returnPath: 'M 344 318 C 368 308, 394 294, 428 283',
+    baseDurationSec: 4.8,
   },
   {
     id: 'director-builder',
     from: 'office-director',
     to: 'office-builder',
     color: '#059669',
-    path: 'M 504 316 L 478 336 L 496 352 L 468 372',
-    returnPath: 'M 474 375 L 502 355 L 485 338 L 510 319',
-    baseDurationSec: 5.9,
+    path: 'M 479 312 C 476 338, 474 366, 462 392',
+    returnPath: 'M 462 392 C 474 366, 476 338, 479 312',
+    baseDurationSec: 4.6,
   },
   {
     id: 'director-assessor',
     from: 'office-director',
     to: 'office-assessor',
     color: '#d97706',
-    path: 'M 578 312 L 620 336 L 604 352 L 642 374',
-    returnPath: 'M 638 378 L 598 355 L 614 338 L 574 315',
-    baseDurationSec: 6.4,
+    path: 'M 559 310 C 588 336, 620 364, 656 392',
+    returnPath: 'M 656 392 C 620 364, 588 336, 559 310',
+    baseDurationSec: 5.2,
   },
   {
     id: 'director-publisher',
     from: 'office-director',
     to: 'office-publisher',
     color: '#e11d48',
-    path: 'M 594 282 L 648 294 L 686 304',
-    returnPath: 'M 684 309 L 646 299 L 592 287',
-    baseDurationSec: 5.7,
+    path: 'M 604 281 C 636 286, 668 292, 698 298',
+    returnPath: 'M 698 298 C 668 292, 636 286, 604 281',
+    baseDurationSec: 4.4,
   },
 ];
 
@@ -689,6 +716,8 @@ export function RoutingMeshTab({
             {
               '--mesh-speed': speedCfg.dash,
               '--mesh-return-speed': speedCfg.returnDash,
+              '--mesh-hub-speed': speedCfg.hubDash,
+              '--mesh-hub-return-speed': speedCfg.hubReturnDash,
             } as React.CSSProperties
           }
         >
@@ -727,7 +756,57 @@ export function RoutingMeshTab({
                 </filter>
               </defs>
 
-              {/* 1. Slow Animated Floor Conduits Strictly Along the Oak Wooden Floor */}
+              {/* 1A. Continuous Floor Hub Bus Ring Surrounding the Office Director's Desk Island */}
+              <g>
+                <ellipse
+                  cx={DIRECTOR_HUB.cx}
+                  cy={DIRECTOR_HUB.cy}
+                  rx={DIRECTOR_HUB.rx}
+                  ry={DIRECTOR_HUB.ry}
+                  fill="none"
+                  stroke="rgba(15, 23, 42, 0.28)"
+                  strokeWidth="6.5"
+                />
+                <ellipse
+                  cx={DIRECTOR_HUB.cx}
+                  cy={DIRECTOR_HUB.cy}
+                  rx={DIRECTOR_HUB.rx}
+                  ry={DIRECTOR_HUB.ry}
+                  fill="none"
+                  stroke="#0284c7"
+                  strokeOpacity="0.34"
+                  strokeWidth="2.8"
+                />
+                <ellipse
+                  cx={DIRECTOR_HUB.cx}
+                  cy={DIRECTOR_HUB.cy}
+                  rx={DIRECTOR_HUB.rx}
+                  ry={DIRECTOR_HUB.ry}
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeOpacity="0.92"
+                  strokeWidth="2.6"
+                  strokeLinecap="round"
+                  filter="url(#floor-line-glow)"
+                  className={`mesh-hub-dash ${animPausedClass}`}
+                />
+                {showReturnPaths && (
+                  <ellipse
+                    cx={DIRECTOR_HUB.cx}
+                    cy={DIRECTOR_HUB.cy}
+                    rx={DIRECTOR_HUB.rx - 5}
+                    ry={DIRECTOR_HUB.ry - 3.5}
+                    fill="none"
+                    stroke="#7dd3fc"
+                    strokeOpacity="0.52"
+                    strokeWidth="1.2"
+                    strokeLinecap="round"
+                    className={`mesh-hub-dash-reverse ${animPausedClass}`}
+                  />
+                )}
+              </g>
+
+              {/* 1B. Continuous Animated Floor Conduits Anchored Cleanly to the Hub Ring */}
               {FLOOR_EDGES.map((edge) => {
                 const highlighted = isEdgeHighlighted(edge);
                 return (
@@ -736,7 +815,17 @@ export function RoutingMeshTab({
                       d={edge.path}
                       fill="none"
                       stroke="rgba(15, 23, 42, 0.28)"
-                      strokeWidth={highlighted ? 5 : 3}
+                      strokeWidth={highlighted ? 5.5 : 3.5}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    {/* Continuous translucent rail guaranteeing zero visual breaks */}
+                    <path
+                      d={edge.path}
+                      fill="none"
+                      stroke={edge.color}
+                      strokeOpacity={highlighted ? 0.34 : 0.16}
+                      strokeWidth={highlighted ? 2.8 : 1.6}
                       strokeLinecap="round"
                       strokeLinejoin="round"
                     />
@@ -744,10 +833,11 @@ export function RoutingMeshTab({
                       d={edge.path}
                       fill="none"
                       stroke={edge.color}
-                      strokeOpacity={highlighted ? 0.88 : 0.34}
-                      strokeWidth={highlighted ? 2.6 : 1.5}
+                      strokeOpacity={highlighted ? 0.94 : 0.48}
+                      strokeWidth={highlighted ? 2.6 : 1.6}
                       strokeLinecap="round"
                       strokeLinejoin="round"
+                      filter={highlighted ? 'url(#floor-line-glow)' : undefined}
                       className={`mesh-flow-dash ${animPausedClass}`}
                     />
                     {showReturnPaths && (
@@ -755,8 +845,8 @@ export function RoutingMeshTab({
                         d={edge.returnPath}
                         fill="none"
                         stroke={edge.color}
-                        strokeOpacity={highlighted ? 0.5 : 0.16}
-                        strokeWidth={highlighted ? 1.4 : 0.9}
+                        strokeOpacity={highlighted ? 0.56 : 0.22}
+                        strokeWidth={highlighted ? 1.4 : 0.95}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                         className={`mesh-flow-dash-reverse ${animPausedClass}`}
@@ -765,6 +855,14 @@ export function RoutingMeshTab({
                   </g>
                 );
               })}
+
+              {/* 1C. Floor Anchor Junction Dots (seals every line cleanly into the hub & agents) */}
+              {HUB_JUNCTIONS.map((j) => (
+                <g key={j.id}>
+                  <circle cx={j.x} cy={j.y} r="4.2" fill="#0f172a" stroke={j.color} strokeWidth="1.6" />
+                  <circle cx={j.x} cy={j.y} r="1.7" fill="#ffffff" />
+                </g>
+              ))}
 
               {showDeniedP2P &&
                 DENIED_P2P_PATHS.map((seg) => (
@@ -806,43 +904,71 @@ export function RoutingMeshTab({
                 );
               })}
 
-              {/* 2. Slow, smooth travelling light dots gliding across the wood floor */}
-              {isPlaying &&
-                FLOOR_EDGES.map((edge, idx) => {
-                  const highlighted = isEdgeHighlighted(edge);
-                  const dur = `${(edge.baseDurationSec * speedCfg.packetScale).toFixed(2)}s`;
-                  const retDur = `${(edge.baseDurationSec * 1.32 * speedCfg.packetScale).toFixed(2)}s`;
-                  return (
-                    <g key={`pkt-${edge.id}`} opacity={highlighted ? 0.95 : 0.34}>
-                      <circle r={highlighted ? 4.8 : 3.2} fill={edge.color} filter="url(#floor-line-glow)">
-                        <animateMotion
-                          dur={dur}
-                          repeatCount="indefinite"
-                          begin={`${(idx * 0.9).toFixed(2)}s`}
-                          path={edge.path}
-                        />
-                      </circle>
-                      <circle r={highlighted ? 2.1 : 1.4} fill="#ffffff">
-                        <animateMotion
-                          dur={dur}
-                          repeatCount="indefinite"
-                          begin={`${(idx * 0.9).toFixed(2)}s`}
-                          path={edge.path}
-                        />
-                      </circle>
-                      {showReturnPaths && (
-                        <circle r={highlighted ? 2.6 : 1.6} fill="#ffffff" stroke={edge.color} strokeWidth="1.1">
+              {/* 2. Smooth Continuous Travelling Light Pulses Gliding Around the Hub & Conduits */}
+              {isPlaying && (
+                <g>
+                  {/* Twin orbiting light pulses circling the Office Director's floor hub ring */}
+                  {[0, 0.5].map((offset, idx) => {
+                    const orbitDur = `${(9.2 * speedCfg.packetScale).toFixed(2)}s`;
+                    return (
+                      <g key={`hub-orb-${idx}`}>
+                        <circle r="4.6" fill="#38bdf8" filter="url(#floor-line-glow)">
                           <animateMotion
-                            dur={retDur}
+                            dur={orbitDur}
                             repeatCount="indefinite"
-                            begin={`${(idx * 1.1 + 2.2).toFixed(2)}s`}
-                            path={edge.returnPath}
+                            begin={`${(offset * 9.2 * speedCfg.packetScale).toFixed(2)}s`}
+                            path={DIRECTOR_HUB.path}
                           />
                         </circle>
-                      )}
-                    </g>
-                  );
-                })}
+                        <circle r="2.0" fill="#ffffff">
+                          <animateMotion
+                            dur={orbitDur}
+                            repeatCount="indefinite"
+                            begin={`${(offset * 9.2 * speedCfg.packetScale).toFixed(2)}s`}
+                            path={DIRECTOR_HUB.path}
+                          />
+                        </circle>
+                      </g>
+                    );
+                  })}
+
+                  {FLOOR_EDGES.map((edge, idx) => {
+                    const highlighted = isEdgeHighlighted(edge);
+                    const dur = `${(edge.baseDurationSec * speedCfg.packetScale).toFixed(2)}s`;
+                    const retDur = `${(edge.baseDurationSec * 1.28 * speedCfg.packetScale).toFixed(2)}s`;
+                    return (
+                      <g key={`pkt-${edge.id}`} opacity={highlighted ? 0.98 : 0.42}>
+                        <circle r={highlighted ? 4.8 : 3.2} fill={edge.color} filter="url(#floor-line-glow)">
+                          <animateMotion
+                            dur={dur}
+                            repeatCount="indefinite"
+                            begin={`${(idx * 0.72).toFixed(2)}s`}
+                            path={edge.path}
+                          />
+                        </circle>
+                        <circle r={highlighted ? 2.1 : 1.4} fill="#ffffff">
+                          <animateMotion
+                            dur={dur}
+                            repeatCount="indefinite"
+                            begin={`${(idx * 0.72).toFixed(2)}s`}
+                            path={edge.path}
+                          />
+                        </circle>
+                        {showReturnPaths && (
+                          <circle r={highlighted ? 2.7 : 1.7} fill="#ffffff" stroke={edge.color} strokeWidth="1.1">
+                            <animateMotion
+                              dur={retDur}
+                              repeatCount="indefinite"
+                              begin={`${(idx * 0.95 + 1.8).toFixed(2)}s`}
+                              path={edge.returnPath}
+                            />
+                          </circle>
+                        )}
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
 
               {/* 3. TASK-SPECIFIC LIVE MICRO-ANIMATIONS ON EACH ACTOR'S PROP/SCREEN/WHITEBOARD */}
 

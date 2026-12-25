@@ -58,18 +58,19 @@ interface WorkflowEdge {
 }
 
 const WORKFLOW_EDGES: WorkflowEdge[] = [
-  { id: 's1-s2', fromStage: 1, toStage: 2, path: 'M 164 120 L 231 120', color: '#38bdf8' },
-  { id: 's2-s3', fromStage: 2, toStage: 3, path: 'M 359 120 L 426 120', color: '#22d3ee' },
-  { id: 's3-s4', fromStage: 3, toStage: 4, path: 'M 554 120 L 621 120', color: '#a78bfa' },
-  { id: 's4-s5', fromStage: 4, toStage: 5, path: 'M 749 120 L 816 120', color: '#34d399' },
+  // Endpoints tucked cleanly behind node cards (zero detached pixel gaps)
+  { id: 's1-s2', fromStage: 1, toStage: 2, path: 'M 100 120 L 295 120', color: '#38bdf8' },
+  { id: 's2-s3', fromStage: 2, toStage: 3, path: 'M 295 120 L 490 120', color: '#22d3ee' },
+  { id: 's3-s4', fromStage: 3, toStage: 4, path: 'M 490 120 L 685 120', color: '#a78bfa' },
+  { id: 's4-s5', fromStage: 4, toStage: 5, path: 'M 685 120 L 880 120', color: '#34d399' },
   // Serpentine connector down from Stage 5 to Stage 6
-  { id: 's5-s6', fromStage: 5, toStage: 6, path: 'M 880 202 C 880 242, 880 246, 880 286', color: '#fbbf24' },
+  { id: 's5-s6', fromStage: 5, toStage: 6, path: 'M 880 120 L 880 368', color: '#fbbf24' },
   // Row 2 right-to-left
-  { id: 's6-s7', fromStage: 6, toStage: 7, path: 'M 816 368 L 706 368', color: '#fb7185' },
-  { id: 's7-s8', fromStage: 7, toStage: 8, path: 'M 578 368 L 468 368', color: '#f59e0b' },
-  { id: 's8-s9', fromStage: 8, toStage: 9, path: 'M 340 368 L 230 368', color: '#10b981' },
-  // Supervisory arc from Office Director (Stage 2) down to QA/Approval/Final
-  { id: 'hub-return', fromStage: 9, toStage: 2, path: 'M 166 286 C 166 232, 295 256, 295 202', color: '#38bdf8' },
+  { id: 's6-s7', fromStage: 6, toStage: 7, path: 'M 880 368 L 642 368', color: '#fb7185' },
+  { id: 's7-s8', fromStage: 7, toStage: 8, path: 'M 642 368 L 404 368', color: '#f59e0b' },
+  { id: 's8-s9', fromStage: 8, toStage: 9, path: 'M 404 368 L 166 368', color: '#10b981' },
+  // Continuous supervisory feedback arc curving cleanly into Stage 2 (Office Director) center
+  { id: 'hub-return', fromStage: 9, toStage: 2, path: 'M 166 368 C 166 232, 295 256, 295 120', color: '#38bdf8' },
 ];
 
 const STATUS_BADGE: Record<WorkflowGate['status'], { text: string; stroke: string }> = {
@@ -225,7 +226,7 @@ export function OutputWorkflowMesh({
               stages 6 → 9 · qa verdict, handover, human gate &amp; verified output
             </text>
 
-            {/* Base rails */}
+            {/* Continuous base rails */}
             {WORKFLOW_EDGES.map((edge) => {
               const isFeedback = edge.id === 'hub-return';
               const active =
@@ -237,13 +238,14 @@ export function OutputWorkflowMesh({
                   d={edge.path}
                   fill="none"
                   stroke={edge.color}
-                  strokeOpacity={isFeedback ? 0.18 : active ? 0.48 : 0.25}
-                  strokeWidth={isFeedback ? 1.5 : active ? 3.2 : 2}
+                  strokeOpacity={isFeedback ? 0.28 : active ? 0.56 : 0.32}
+                  strokeWidth={isFeedback ? 2.2 : active ? 3.8 : 2.6}
+                  strokeLinecap="round"
                 />
               );
             })}
 
-            {/* Animated flowing dashes */}
+            {/* Continuous animated flowing dashes */}
             {WORKFLOW_EDGES.map((edge) => {
               const isFeedback = edge.id === 'hub-return';
               const active =
@@ -255,9 +257,10 @@ export function OutputWorkflowMesh({
                   d={edge.path}
                   fill="none"
                   stroke={edge.color}
-                  strokeWidth={isFeedback ? 1.2 : active ? 2.4 : 1.5}
-                  strokeOpacity={isFeedback ? 0.42 : active ? 0.96 : 0.5}
+                  strokeWidth={isFeedback ? 2.0 : active ? 2.8 : 2.0}
+                  strokeOpacity={isFeedback ? 0.72 : active ? 0.98 : 0.68}
                   strokeLinecap="round"
+                  filter={active || isFeedback ? 'url(#wf-glow)' : undefined}
                   className={`${isFeedback ? 'mesh-flow-dash-reverse' : 'mesh-flow-dash'} ${
                     !isPlaying ? 'mesh-flow-paused' : ''
                   }`}
