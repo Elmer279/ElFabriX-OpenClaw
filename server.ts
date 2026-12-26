@@ -846,10 +846,10 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
 
   // Dedicated Project Scout Agent: searches & scrapes the web for unique or hybrid Multi-Agent projects
   app.post('/api/multi-agent/scout-projects', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY2;
     if (!apiKey) {
       res.status(503).json({
-        error: 'Gemini API key is not configured on the server. Please check Settings > Secrets to attach a key.',
+        error: 'GEMINI_API_KEY2 is not configured on the server. Please add GEMINI_API_KEY2 in Settings > Secrets.',
       });
       return;
     }
@@ -1820,6 +1820,29 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
     state = createInitialState();
     persistState();
     res.json({ ok: true, state });
+  });
+
+  // Dedicated Instructions PDF endpoint (works reliably inside sandboxed preview iframes)
+  app.get('/api/instructions-pdf', (req: Request, res: Response) => {
+    const filename = 'Multi_Agent_Project_Application_Complete_Instructions.pdf';
+    const candidates = [
+      path.resolve(__dirname, 'public', filename),
+      path.resolve(__dirname, 'dist', filename),
+    ];
+    const pdfPath = candidates.find((p) => fs.existsSync(p));
+    if (!pdfPath) {
+      res.status(404).json({ error: 'Instructions PDF file not found on the server.' });
+      return;
+    }
+    const isDownload = req.query.download === '1';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader(
+      'Content-Disposition',
+      `${isDownload ? 'attachment' : 'inline'}; filename="${filename}"`
+    );
+    fs.createReadStream(pdfPath).pipe(res);
   });
 
   // Serve frontend

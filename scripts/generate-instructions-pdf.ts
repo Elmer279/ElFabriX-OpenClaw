@@ -549,14 +549,14 @@ addPage();
 // --- SECTION 1 ---
 sectionHeader('1', 'Overview, Architecture & Navigation Entry', 'Page purpose, layout shell, props interface, core objectives, and 8-step agentic loop');
 para(
-  'The "Multi-Agent Project Application" page is the centerpiece workspace inside the ElFabriX AI Automation & Development (OpenClaw) dashboard. It combines an end-to-end agentic project development system -- from immutable user input capture and AI-powered integration advising, through isometric multi-agent routing, live 9-stage gate tracking, AC1-AC8 quality assurance, workspace deliverable generation, long-term memory and verbatim specialist declarations, multi-format deployment/packaging, and a CRUD portfolio of multi-agent project applications.'
+  'The "Multi-Agent Project Application" page is the centerpiece workspace inside the ElFabriX AI Automation & Development (OpenClaw) dashboard. It combines an end-to-end agentic project development system -- from immutable user input capture, Structure & Content Style Compliance blueprint generation, and AI-powered integration advising, through isometric multi-agent routing (7 specialists), live 10-stage gate tracking with Metrics of Completion, AC1-AC8 quality assurance, 7 workspace deliverable artifacts, 7 long-term memory layers and verbatim specialist declarations, multi-format deployment/packaging (including OpenClaw runtime ZIP files), and a CRUD portfolio with a dedicated Project Scout Agent (project-scout).'
 );
 
 subHeading('1.1 Navigation & Mounting');
 bullets([
   'Sidebar entry in src/components/Sidebar.tsx: id = "applications", label = "Multi-Agent Project Application", icon = FolderKanban (lucide-react), count badge = applicationCount.',
   'Mounted in src/App.tsx when activeSection === "applications", wrapped inside <main className="flex-1 min-w-0 p-4 sm:p-5 lg:p-6 overflow-x-hidden"> and <div className="max-w-[1440px] mx-auto">.',
-  'Top Hero Banner uses <HeroBannerBackdrop /> SVG component inside a rounded-2xl container (border border-sky-400/28 shadow-xl p-6). Displays H1 title "Multi-Agent Project Application", subtitle "Fully Agentic AI Project Development System -- Main Agent | AI-enhanced user input | Optional integrations | Seven OpenClaw specialist agents | Inquiry Desk reference implementation.", and right-aligned action button "New Application" (switches tab to "projects" and opens the creation modal).',
+  'Top Hero Banner uses <HeroBannerBackdrop /> SVG component inside a rounded-2xl container (border border-sky-400/28 shadow-xl p-6). Displays H1 title "Multi-Agent Project Application", subtitle "Fully Agentic AI Project Development System -- Main Agent | AI-enhanced user input | Optional integrations | Seven OpenClaw specialist agents | Inquiry Desk reference implementation.", right-aligned buttons "Download Complete Instructions PDF" (/Multi_Agent_Project_Application_Complete_Instructions.pdf) and "New Application" (switches tab to "projects" and opens the creation modal).',
   'Primary Section 10 Tab Bar (A-H) sits inside a horizontally scrollable .panel-surface rounded-2xl p-1.5 container using flex items-center gap-1 min-w-max. Active tab uses .nav-active-pill text-white font-semibold.',
 ]);
 
@@ -564,17 +564,28 @@ subHeading('1.2 Workspace Tabs (A-H)');
 table(
   ['Tab ID', 'Label', 'Primary Component(s)', 'Core Responsibility'],
   [
-    ['input', 'A. User Input', 'SpecInputEnhancer + InputIntegrationAdvisor', 'Immutable raw input capture, standardized AI-enhanced draft, diff viewer, version history, Q1-Q7 integration advisor (baseline + Gemini AI).'],
-    ['routing', 'B. Routing Mesh', 'RoutingMeshTab', 'Interactive isometric 3D office diorama, animated floor conduits, 8 actor hover specs, 8 live micro-animations, dispatch simulator, live /api/routes matrix.'],
-    ['gates', 'C. Live Staging', 'LiveStagingTab', 'Animated 9-stage pipeline rail, live pulse telemetry, motion pause/resume, sequential gate verification, Gate #8 human approval lock.'],
-    ['quality', 'D. QA & AC1-AC8', 'Inline in ProjectApplicationsView', 'Inquiry Desk AC1-AC8 acceptance criteria matrix with clickable verdict cycling (Pending -> Pass -> Blocked).'],
-    ['output', 'E. Output', 'OutputTab + OutputWorkflowMesh + SpecInputEnhancer', '2-row serpentine 9-stage workflow mesh, embedded S1 Intake & Enhance sync section, 4 KPI cards, 6 workspace artifacts viewer & .md/.json export.'],
-    ['spec', 'F. Output Specification', 'Inline in ProjectApplicationsView', 'Sub-tabs: Memory (6 persistent layers + add verified record form) and Final & Appendix A (Section 12 directives, Section 11.2 PDF download, searchable verbatim 6-agent specs).'],
-    ['deployer', 'G. Deployer', 'DeployerTab + packageExport.ts', 'Export address validator, output placement inputs, 7 export formats + Auto-ZIP + 10-file ZIP bundle, environment selector, safeguards, pre-flight checklist, commands, .env.example, history.'],
-    ['projects', 'H. Projects (N)', 'Inline in ProjectApplicationsView', 'Portfolio CRUD grid with search, status filters, CSV export, progress bars, Launch Run, Pause/Activate, Delete, and New Application modal.'],
+    ['input', 'A. User Input', 'SpecInputEnhancer + InputIntegrationAdvisor', 'Immutable raw input capture, standardized AI-enhanced draft, diff viewer, version history, Generate Tailored App (blueprint API), Reset to Reference, Q1-Q7 integration advisor.'],
+    ['routing', 'B. Routing Mesh', 'RoutingMeshTab', 'Interactive isometric 3D office diorama with seated Deployer, animated floor conduits, 9 actor hover specs, micro-animations, dispatch simulator, live /api/routes matrix.'],
+    ['gates', 'C. Live Staging', 'LiveStagingTab', 'Animated 10-stage pipeline rail, Metrics of Completion ring & breakdown bars, live pulse telemetry, motion pause/resume, sequential gate verification, Gate #8 readiness lock.'],
+    ['quality', 'D. QA & AC1-AC8', 'Inline in ProjectApplicationsView', 'Project-adapted or Inquiry Desk AC1-AC8 acceptance criteria matrix with clickable verdict cycling (Pending -> Pass -> Blocked).'],
+    ['output', 'E. Output', 'OutputTab + OutputWorkflowMesh + SpecInputEnhancer', '2-row serpentine 10-stage workflow mesh, synced S1 Intake & Enhance section, 4 KPI cards, 7 workspace artifacts viewer (incl. 07_deploy_manifest.json) & .md/.json export.'],
+    ['spec', 'F. Output Specification', 'Inline in ProjectApplicationsView', 'Sub-tabs: Memory (7 persistent layers + add verified record form) and Final & Appendix A (Section 12 directives, Section 11.2 PDF download, searchable verbatim 7-agent specs).'],
+    ['deployer', 'G. Deployer', 'DeployerTab + packageExport.ts', 'Export address validator, output placement inputs, 7 export formats + Auto-ZIP + OpenClaw runtime ZIP bundle, environment selector, Gate #8 lock, commands, .env.example, history.'],
+    ['projects', 'H. Projects (N)', 'ProjectScoutAgent + Inline CRUD Grid', 'Separate Project Scout Agent (web search & URL scraping via GEMINI_API_KEY2 for unique & hybrid projects), explicit Description block on all cards, search/filter, CSV export, New Application modal.'],
   ],
   [11, 20, 27, 42]
 );
+
+subHeading('1.2b Dashboard Page Placement Blueprint (Slot-by-Slot Layout Instructions)', true);
+para('Follow this exact top-to-bottom dashboard placement layout when recreating or embedding the "Multi-Agent Project Application" page inside an admin shell:');
+bullets([
+  'Slot 1 -- App Shell Wrapper: Fixed/collapsible left Sidebar (w-64 on lg+, drawer on mobile) + fluid right <main className="flex-1 min-w-0 p-4 sm:p-5 lg:p-6 overflow-x-hidden"> with centered <div className="max-w-[1440px] mx-auto space-y-5">.',
+  'Slot 2 -- Top Hero Banner (full width, rounded-2xl): Background <HeroBannerBackdrop /> SVG scrim; left column holds H1 + 1-line subtitle; right column holds "Download Instructions PDF" secondary link + "New Application" primary CTA button.',
+  'Slot 3 -- Sticky/Scrollable Workspace Tab Bar (full width, .panel-surface rounded-2xl p-1.5): Single horizontal row of Tabs A through H (overflow-x-auto + min-w-max so labels never wrap on small screens).',
+  'Slot 4 -- Active Tab Panel Content (full width): Only the active tab renders below the tab bar, keeping vertical scroll focused. Tabs A, B, C, E, and G use modular components; Tabs D and F render inline; Tab H stacks ProjectScoutAgent directly above the filter bar and 2-column portfolio card grid (grid-cols-1 lg:grid-cols-2).',
+  'Slot 5 -- Persistent Shared Drawers & Modals (portal/fixed overlay at root of ProjectApplicationsView): Right-docked Specialist Specification slide-over drawer (max-w-lg, triggered from Routing Mesh or Appendix A) and centered New Application Modal (max-w-xl, triggered from Hero CTA).',
+  'Slot 6 -- Responsive Breakpoints: Use single-column stack on mobile (<768px), 2-column cards on md/lg (768px-1279px), and asymmetric split panes (xl:col-span-5 / xl:col-span-7 in OutputTab, lg:col-span-4 / lg:col-span-8 in Metrics of Completion) on wide desktops (>=1280px).',
+]);
 
 subHeading('1.3 ProjectApplicationsView Props Interface');
 codeBlock(
@@ -753,11 +764,12 @@ table(
   ['Storage Key', 'Owner File', 'Stored Payload'],
   [
     ['elfabrix-openclaw-state-v2', 'App.tsx', 'Offline snapshot of settings, agents, applications, tasks, workflows, activity, routes, tools, notifications.'],
-    ['elfabrix-openclaw-spec-workspace-v1', 'ProjectApplicationsView.tsx', '{ integrations, gates, acs, memory, acceptedInput } -- shared across Tabs A, C, D, E, F, G.'],
+    ['elfabrix-openclaw-spec-workspace-v1', 'ProjectApplicationsView.tsx', '{ integrations, gates, acs, memory, acceptedInput, blueprint } -- shared across Tabs A-G with safe merge upgrade helpers.'],
     ['elfabrix-openclaw-input-versions-v1', 'SpecInputEnhancer.tsx', 'InputVersion[] -- { id, label, timestamp, accepted, original, enhanced }. Also read by OutputTab & DeployerTab for latestOriginalInput.'],
     ['elfabrix-input-integration-advisor-v1', 'InputIntegrationAdvisor.tsx', '{ source: "baseline" | "gemini", generatedAt, items: SuggestedIntegrationItem[] }.'],
     ['elfabrix-deployer-history-v1', 'DeployerTab.tsx', 'DeploymentRecord[] -- { id, timestamp, target, version, deployAddress, outputPath, status, summary, releaseNote }.'],
     ['elfabrix-deployer-destination-v1', 'DeployerTab.tsx', '{ deployAddress, destination: OutputDestination }.'],
+    ['elfabrix-openclaw-project-scout-v1', 'ProjectScoutAgent.tsx', '{ searchedAt, query, mode, searchSummary, webSources, projects[] } -- persisted web discovery results for H. Projects.'],
   ],
   [34, 24, 42],
   { monoCols: [0] }
@@ -828,9 +840,11 @@ table(
   ['Method & Path', 'Request / Query Params', 'Behavior & Response'],
   [
     ['GET /api/state', 'None', 'Hydrates full workspace state (settings, agents, applications, tasks, workflows, activity, routes, tools, notifications, evaluations, scheduledRuns).'],
-    ['POST /api/input/suggest-integrations', '{ userInput (1-8000 chars), enhancedInput? }', 'Server-side @google/genai Interactions API call (model: gemini-helium, store: false, strict JSON schema). Returns 6-7 tailored SuggestedIntegrationItem items. Retries once on 429/5xx after 900ms. Returns 503 if GEMINI_API_KEY missing.'],
+    ['POST /api/input/suggest-integrations', '{ userInput (1-8000 chars), enhancedInput? }', 'Server-side @google/genai Interactions API call (gemini-helium, GEMINI_API_KEY, strict JSON schema). Returns 6-7 SuggestedIntegrationItem items. Retries once on 429/5xx.'],
+    ['POST /api/multi-agent/generate-blueprint', '{ rawInput (10-12000 chars), enabledIntegrations? }', 'Generates original, reference-compliant GeneratedProjectBlueprint (AC1-AC8, all 7 artifacts, envTemplate, rollbackCommand, 7 specialist assignments) using GEMINI_API_KEY.'],
+    ['POST /api/multi-agent/scout-projects', '{ query?, mode, count, targetUrls?, existingNames? }', 'Project Scout Agent endpoint using GEMINI_API_KEY2. Two-stage Gemini call: (1) google_search + url_context live web search/scrape with safe URL validation & citations; (2) structured JSON synthesis of unique and/or hybrid projects with descriptions.'],
     ['GET /api/applications', '?status=&q=', 'Returns { count, data: ProjectApplication[] } filtered by status and search term (name, code, owner).'],
-    ['POST /api/applications', '{ name, owner, status, summary, assignedAgentIds, workflowId, budgetUsd, dueDate }', 'Creates ProjectApplication with auto code EFX-APP-XX, budget min 200, totalTasks 12, completionPct 0, apiEndpoint linked to workflow. Returns 201.'],
+    ['POST /api/applications', '{ name, owner, status, summary, assignedAgentIds, workflowId, budgetUsd, dueDate, suggestedBy?, suggestionKind?, combinedFrom?, sourceUrls? }', 'Creates ProjectApplication (auto code EFX-APP-XX, budget min 200, totalTasks 12, completionPct 0) and safely persists optional Project Scout provenance & validated citation URLs.'],
     ['PATCH /api/applications/:id', '{ status?, completionPct? }', 'Updates status (Active/Staging/Planning/Paused) and/or completionPct (0-100). Logs activity on status change.'],
     ['POST /api/applications/:id/launch', 'None', 'Increments tasksCompleted (max totalTasks), recomputes completionPct, adds $18 to spentUsd, sets lastRun = "Just now", logs activity.'],
     ['DELETE /api/applications/:id', 'None', 'Removes project application and logs alert activity. Returns { deleted: true, id }.'],
@@ -1005,17 +1019,17 @@ table(
 );
 
 // --- SECTION 7 ---
-sectionHeader('7', 'Tab C -- Live Staging (LiveStagingTab)', 'Animated 9-stage delivery rail, live pulse telemetry, sequential gating & Gate #8 lock');
+sectionHeader('7', 'Tab C -- Live Staging (LiveStagingTab)', 'Animated 10-stage delivery rail, Metrics of Completion %, live telemetry, sequential gating & Gate #8 lock');
 bullets([
-  'Header displays completedCount / 9 (progressPct%), live/paused indicator dot, synced clock updated every 1,800ms (pulseTick increments), and Pause Motion / Resume Motion button.',
+  'Header displays completedCount / 10 (progressPct%), live/paused indicator dot, synced clock updated every 1,800ms (pulseTick increments), and Pause Motion / Resume Motion button.',
   'Active Stage calculation prioritizes: first Awaiting Approval -> first In Progress -> first Pending -> final stage.',
-  'Animated Horizontal SVG Conduit Rail (viewBox 0 0 1000 24, grid-cols-9 nodes, min-w-[740px] scrollable): base dormant line, gradient completed rail (#34d399 -> #38bdf8 -> #f59e0b), slow dashed stream, fast highlighted dash stream, and traveling white <animate> pulse circle (4.8s repeat).',
-  'Stage Nodes: Clicking focuses/highlights that stage row below. Completed shows emerald CheckCircle2; Awaiting Approval shows amber Lock + pulsing .staging-gate-beacon; In Progress shows sky glow; Pending shows slate circle.',
+  'Animated Horizontal SVG Conduit Rail (viewBox 0 0 1000 24, grid-cols-10 nodes, min-w-[740px] scrollable): base dormant line, gradient completed rail (#34d399 -> #38bdf8 -> #f59e0b), slow dashed stream, fast highlighted dash stream, and traveling white <animate> pulse circle (4.8s repeat).',
+  'Metrics of Completion Panel (directly below the rail): Features a circular SVG Overall Completion % ring (completed gates + passed AC1-AC8 divided by total checkpoints), readiness badge (Complete / Blocked / Ready for Release / In Progress / Pending), 4 horizontal breakdown progress bars (Workflow Stages 1-10, Pre-Release Build 1-7, Acceptance Criteria AC1-AC8, Release & Deploy 8-10), and a Remaining to 100% summary strip.',
   '4-Column Telemetry Strip: passed gates, in progress, awaiting approval, Pulse #N | active/paused.',
-  'Stage-by-Stage Gate Verification List: Button "Mark Complete" (or "Approve Release" if requiresHumanApproval) is disabled until previous stage (stage - 1) is Completed. Calling advanceGate(stage) marks stage Completed and transitions stage + 1 (if Pending) to Awaiting Approval (if requiresHumanApproval) or In Progress, flashing emerald background for 2,400ms.',
+  'Stage-by-Stage Gate Verification List: Button "Mark Complete" (or "Approve Release" if requiresHumanApproval) is disabled until previous stage (stage - 1) is Completed. Gate #8 Approve Release ALSO requires Stages 1-7 completed AND all AC1-AC8 set to Pass (zero Blocked).',
 ]);
 
-subHeading('7.1 All 9 Workflow Gates (INITIAL_WORKFLOW_GATES)', true);
+subHeading('7.1 All 10 Workflow Gates (INITIAL_WORKFLOW_GATES)', true);
 table(
   ['#', 'Stage Title', 'Owner', 'Initial Status', 'Inputs Required', 'Expected Output', 'Summary'],
   INITIAL_WORKFLOW_GATES.map((g) => [
@@ -1056,26 +1070,26 @@ table(
 );
 
 // --- SECTION 9 ---
-sectionHeader('9', 'Tab E -- Output & Deliverables (OutputTab & OutputWorkflowMesh)', '2-row serpentine 9-node mesh, embedded S1 sync, live artifact preview & consolidated exports');
+sectionHeader('9', 'Tab E -- Output & Deliverables (OutputTab & OutputWorkflowMesh)', '2-row serpentine 10-node mesh, synced S1 intake, 7 workspace artifacts & consolidated exports');
 
-subHeading('9.1 OutputWorkflowMesh (9-Stage Serpentine SVG, viewBox 980 x 486)');
+subHeading('9.1 OutputWorkflowMesh (10-Stage Serpentine SVG, viewBox 980 x 486)');
 bullets([
   'Row 1 (left -> right, y=120): S1 Main Agent (x=100), S2 Office Director (x=295), S3 Researcher (x=490), S4 Architect (x=685), S5 Developer (x=880).',
   'Serpentine drop: S5 (880,120) -> S6 (880,368).',
-  'Row 2 (right -> left, y=368): S6 Assessor (x=880), S7 Release Officer (x=642), S8 Human Gate #8 (x=404), S9 Main Agent Final Output (x=166).',
-  'Supervisory feedback arc: hub-return curves M 166 368 C 166 232, 295 256, 295 120 back into Stage 2 (Office Director).',
+  'Row 2 (right -> left, y=368): S6 Assessor (x=880), S7 Release Officer (x=685), S8 Human Gate #8 (x=490), S9 Deployer (x=295), S10 Main Agent Final Output (x=100).',
+  'Supervisory feedback arc: hub-return loops back into Stage 2 (Office Director).',
   'Node Cards (124x160 rx=13): Specialist nodes clip 3D Pixar portraits with idle breathing/wave animation; Main Agent nodes show ELFABRIX_LOGO_SRC emblem; Human Gate node shows amber GATE #8 badge circle.',
-  'Toolbar: Play/Pause and Trace Workflow (steps stages 1..9 every 820ms, selecting each corresponding artifact or scrolling to S1 Intake & Enhance).',
-  'Right Spotlight Panel (xl:col-span-3): Shows Stage X of 9, role, portrait/emblem/icon, status badge, output filename, gate summary, and buttons "Open Intake & Enhance" (on S1) + "Manage Live Staging".',
+  'Toolbar: Play/Pause and Trace Workflow (steps stages 1..10 every 820ms, selecting each corresponding artifact or scrolling to S1 Intake & Enhance).',
+  'Right Spotlight Panel (xl:col-span-3): Shows Stage X of 10, role, portrait/emblem/icon, status badge, output filename, gate summary, and deep-link buttons.',
 ]);
 
-subHeading('9.2 OutputTab Features & 6 Workspace Deliverables');
+subHeading('9.2 OutputTab Features & 7 Workspace Deliverables');
 bullets([
   'Top Actions: Copy Bundle (clipboard Markdown), Export .md (openclaw-output.md), Export .json (openclaw-output.json with runtime metadata, gate8Approved, metrics, acceptedInput, artifacts).',
-  'Embedded S1 Intake & Enhance Section (#output-intake-enhance): Reuses SpecInputEnhancer synced directly to shared acceptedInput and integrations state.',
-  '4 KPI Summary Cards: Verified Outputs (X/6), Completed Gates (X/9), Inquiry Desk AC1-AC8 (X/8), Release Gate #8 (Approved / Awaiting Approval).',
-  'Category Filter Pills: All, Plan, Research, Architecture, Build, QA Verdict, Handover.',
-  'Split Pane (xl:col-span-5 list / xl:col-span-7 preview): Select any deliverable to inspect generated Markdown preview, copy content, download individual .md file, or jump to Live Staging / QA & AC1-AC8.',
+  'Embedded S1 Intake & Enhance Section (#output-intake-enhance): Reuses SpecInputEnhancer synced directly to shared acceptedInput, integrations, activeBlueprint, onBlueprintGenerated, and onResetBlueprint.',
+  '4 KPI Summary Cards: Verified Outputs (X/7), Completed Gates (X/10), Project / Inquiry Desk AC1-AC8 (X/8), Release Gate #8 (Approved / Awaiting Approval).',
+  'Category Filter Pills: All, Plan, Research, Architecture, Build, QA Verdict, Handover, Deploy.',
+  'Split Pane (xl:col-span-5 list / xl:col-span-7 preview): Select any deliverable to inspect generated Markdown/JSON preview (dynamically reflects active tailored blueprint when generated), copy content, or download using the artifact filename & extension (so 07_deploy_manifest.json downloads as .json).',
 ]);
 table(
   ['ID / File Path', 'Title', 'Owner / Stage', 'Category', 'Status Logic & Generated Content'],
@@ -1215,11 +1229,14 @@ bullets([
 ]);
 
 // --- SECTION 12 ---
-sectionHeader('12', 'Tab H -- Projects Portfolio (CRUD & New Application Modal)', 'Searchable multi-agent project portfolio, CSV export, launch actions, modal & seeded projects');
+sectionHeader('12', 'Tab H -- Projects Portfolio & Project Scout Agent', 'Separate web-scraping discovery agent (GEMINI_API_KEY2), explicit Description blocks, CRUD grid & modal');
 bullets([
-  'Filter Bar: Search input (matches name, code, owner), status filter segmented buttons (All, Active, Staging, Planning, Paused), CSV export button ("openclaw-project-applications.csv" with columns Code, Name, Owner, Status, Workflow, CompletionPct).',
-  'Project Card Grid (grid-cols-1 lg:grid-cols-2): Each card shows monospace code (EFX-APP-XX), owner, colored status label, title, summary, "Launch Run" emerald button (disabled when Paused), Delivery Progress bar (completionPct%, tasksCompleted/totalTasks), assigned agent names, clickable workflow link (navigates to Workflows module), target dueDate, spentUsd / budgetUsd, lastRun, Pause/Activate toggle, and Trash delete button.',
-  'New Application Modal: Triggered from Hero Banner "New Application" button. Fields: Application Name (required), Owner (default "OpenClaw"), Status (Planning/Staging/Active), Budget USD (min 200, step 50, default 1200), Due Date (default "30 Jan 2027"), Workflow selector, multi-select Agent toggle chips (pre-selects first 3 agents), Summary textarea. Calls onCreate -> POST /api/applications.',
+  'Separate Project Scout Agent (src/components/ProjectScoutAgent.tsx, id: "project-scout"): Mounted directly above the portfolio filter bar. Calls POST /api/multi-agent/scout-projects (uses server-side GEMINI_API_KEY2) to run live Google Search grounding + optional URL Context scraping.',
+  'Project Scout Controls: Search Topic / Domain input, optional Target URLs to Scrape (validated http/https only), Suggestion Count selector (2/3/4), Discovery Mode toggle (Mixed Unique+Hybrid / Unique Only / Hybrid Combinations), Auto-add to Project List checkbox (ON by default), Clear Results, and Search, Scrape & Suggest CTA.',
+  'Project Scout Output & Persistence: Displays scraped web source links, Unique vs Hybrid Combo badges, Combined From patterns, explicit Description block on every suggested project, estimated budget, workflow name, and Added / Add to List button. Saved in localStorage key elfabrix-openclaw-project-scout-v1.',
+  'Filter Bar: Search input (matches name, code, owner), status filter segmented buttons (All, Active, Staging, Planning, Paused), CSV export button ("openclaw-project-applications.csv" with columns Code, Name, Type, Description, Owner, Status, Workflow, CompletionPct).',
+  'Project Card Grid (grid-cols-1 lg:grid-cols-2): Each card shows monospace code (EFX-APP-XX), owner, colored status label, optional Unique/Hybrid Combo badge, title, explicit "Description" block (app.summary + Combines list + clickable source URLs), "Launch Run" emerald button, Delivery Progress bar, assigned agent names, clickable workflow link, target dueDate, spentUsd / budgetUsd, lastRun, Pause/Activate toggle, and Trash delete button.',
+  'New Application Modal: Triggered from Hero Banner "New Application" button. Fields: Application Name (required), Owner, Status, Budget USD (min 200), Due Date, Workflow selector, multi-select Agent chips, Summary textarea. Calls onCreate -> POST /api/applications.',
 ]);
 
 subHeading('12.1 All 4 Seeded Project Applications (INITIAL_APPLICATIONS)', true);
@@ -1262,7 +1279,7 @@ bullets([
 
 callout(
   'Important Security & Governance Guardrails',
-  'Never commit API keys or bot tokens in client code or Git; keep GEMINI_API_KEY and TELEGRAM_BOT_TOKEN server-side only. Never allow direct specialist peer-to-peer spawning (only office-director may spawn/message the other 5). Never weaken or delete AC tests to force a pass. Always require explicit human approval at Gate #8 before Production release or live Telegram dispatch.',
+  'Never commit API keys or bot tokens in client code or Git; keep GEMINI_API_KEY, GEMINI_API_KEY2 (Project Scout Agent), and TELEGRAM_BOT_TOKEN server-side only via Settings > Secrets. Never allow direct specialist peer-to-peer spawning (only office-director may spawn/message the other 6 specialists). Never weaken or delete AC tests to force a pass. Always require explicit human approval at Gate #8 (with Stages 1-7 completed and all AC1-AC8 Pass) before Production release or live Telegram dispatch.',
   'rose'
 );
 

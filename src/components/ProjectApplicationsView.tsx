@@ -44,6 +44,10 @@ import type {
 import { downloadCsv } from '../utils/export';
 import { HeroBannerBackdrop } from './OpenClawArt';
 import { DeployerTab } from './DeployerTab';
+import {
+  InstructionsPdfModal,
+  triggerInstructionsPdfDownload,
+} from './InstructionsPdfModal';
 import { LiveStagingTab } from './LiveStagingTab';
 import { OutputTab } from './OutputTab';
 import { ProjectScoutAgent } from './ProjectScoutAgent';
@@ -188,6 +192,8 @@ export function ProjectApplicationsView({
 
   // Drawers & Modals
   const [selectedSpecialist, setSelectedSpecialist] = useState<OpenClawSpecialist | null>(null);
+  const [pdfModalOpen, setPdfModalOpen] = useState(false);
+  const [pdfDownloading, setPdfDownloading] = useState(false);
   const [appendixSearch, setAppendixSearch] = useState('');
   const [newMemoryLayerId, setNewMemoryLayerId] = useState(INITIAL_MEMORY_LAYERS[0].id);
   const [newMemoryTitle, setNewMemoryTitle] = useState('');
@@ -442,14 +448,32 @@ export function ProjectApplicationsView({
         </div>
 
         <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0">
-          <a
-            href="/Multi_Agent_Project_Application_Complete_Instructions.pdf"
-            download="Multi_Agent_Project_Application_Complete_Instructions.pdf"
-            className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0e1f44] border border-sky-400/35 text-sky-100 hover:bg-[#132d63] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+          <button
+            type="button"
+            onClick={() => setPdfModalOpen(true)}
+            className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#0e1f44] border border-sky-400/35 text-sky-100 hover:bg-[#132d63] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            Open Instructions
+          </button>
+          <button
+            type="button"
+            disabled={pdfDownloading}
+            onClick={async () => {
+              setPdfDownloading(true);
+              try {
+                await triggerInstructionsPdfDownload();
+              } catch {
+                setPdfModalOpen(true);
+              } finally {
+                setPdfDownloading(false);
+              }
+            }}
+            className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#0e1f44] border border-white/20 text-slate-100 hover:bg-[#132d63] disabled:opacity-55 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
-            Page Instructions PDF
-          </a>
+            {pdfDownloading ? 'Downloading…' : 'Download PDF'}
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -1316,6 +1340,8 @@ export function ProjectApplicationsView({
           </div>
         </div>
       )}
+
+      <InstructionsPdfModal open={pdfModalOpen} onClose={() => setPdfModalOpen(false)} />
     </div>
   );
 }
