@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy, Play, Terminal } from 'lucide-react';
+import { Check, Copy, Play, Search, Terminal } from 'lucide-react';
 
 type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
@@ -13,6 +13,7 @@ interface EndpointSpec {
 }
 
 const ENDPOINTS: EndpointSpec[] = [
+  // System
   {
     id: 'health',
     group: 'System',
@@ -25,8 +26,16 @@ const ENDPOINTS: EndpointSpec[] = [
     group: 'System',
     method: 'GET',
     path: '/api/overview',
-    description: 'Retrieve aggregated dashboard KPIs, spend, and workspace summary.',
+    description: 'Retrieve aggregated dashboard KPIs and workspace summary.',
   },
+  {
+    id: 'state',
+    group: 'System',
+    method: 'GET',
+    path: '/api/state',
+    description: 'Read synchronized fleet state including agents, applications, tasks, workflows, routes, and tools.',
+  },
+  // Agents
   {
     id: 'agents-list',
     group: 'Agents',
@@ -39,13 +48,13 @@ const ENDPOINTS: EndpointSpec[] = [
     group: 'Agents',
     method: 'POST',
     path: '/api/agents',
-    description: 'Deploy a new autonomous agent into the OpenClaw registry.',
+    description: 'Deploy a new autonomous agent into the registry.',
     sampleBody: JSON.stringify(
       {
         name: 'Nova',
         role: 'Research',
         provider: 'Google',
-        model: 'Gemini 2.5 Pro',
+        model: 'gemini-helium',
         concurrency: 6,
         owner: 'ElFabriX',
       },
@@ -69,6 +78,7 @@ const ENDPOINTS: EndpointSpec[] = [
     description: 'Trigger a diagnostic verification run on the target agent.',
     sampleBody: JSON.stringify({}, null, 2),
   },
+  // Tasks
   {
     id: 'tasks-list',
     group: 'Tasks',
@@ -81,39 +91,56 @@ const ENDPOINTS: EndpointSpec[] = [
     group: 'Tasks',
     method: 'POST',
     path: '/api/tasks',
-    description: 'Queue a new task delegated to an assigned agent.',
+    description: 'Queue a new task delegated to an assigned agent and workflow.',
     sampleBody: JSON.stringify(
       {
-        title: 'Summarize API response telemetry',
-        agentName: 'Vesper',
-        workflowName: 'Executive Brief Chain',
-        priority: 'Normal',
+        title: 'Run Store Review & Privacy audit',
+        agentName: 'Cinder',
+        workflowName: 'Mobile App Build & Store Release',
+        priority: 'High',
       },
       null,
       2
     ),
   },
   {
+    id: 'tasks-patch',
+    group: 'Tasks',
+    method: 'PATCH',
+    path: '/api/tasks/tsk-4823',
+    description: 'Update task status (Queued, Running, Retrying, Completed, Failed).',
+    sampleBody: JSON.stringify({ status: 'Running' }, null, 2),
+  },
+  {
+    id: 'tasks-delete',
+    group: 'Tasks',
+    method: 'DELETE',
+    path: '/api/tasks/tsk-4813',
+    description: 'Remove a task from the live queue.',
+  },
+  // Applications
+  {
     id: 'apps-list',
     group: 'Applications',
     method: 'GET',
     path: '/api/applications',
-    description: 'List all Multi-Agent Project Applications and their delivery progress.',
+    description: 'List Multi-Agent, Single-Agent, and Mobile App Project Applications.',
   },
   {
     id: 'apps-create',
     group: 'Applications',
     method: 'POST',
     path: '/api/applications',
-    description: 'Create a new Multi-Agent Project Application staffed by OpenClaw agents.',
+    description: 'Create a new project application across single, multi, or mobile studios.',
     sampleBody: JSON.stringify(
       {
-        name: 'SupportDesk Copilot',
-        owner: 'ElFabriX',
+        name: 'FieldPulse Mobile',
+        owner: 'Mobile Team',
         status: 'Planning',
-        budgetUsd: 1200,
-        workflowId: 'wf-incident',
-        assignedAgentIds: ['ag-atlas', 'ag-lumen'],
+        applicationType: 'mobile',
+        budgetUsd: 1500,
+        workflowId: 'wf-mobile-release',
+        assignedAgentIds: ['ag-atlas', 'ag-kestrel'],
       },
       null,
       2
@@ -127,21 +154,157 @@ const ENDPOINTS: EndpointSpec[] = [
     description: 'Trigger an execution run for a project application.',
     sampleBody: JSON.stringify({}, null, 2),
   },
+  // Discovery Scouts
+  {
+    id: 'scout-single',
+    group: 'Discovery Scouts',
+    method: 'POST',
+    path: '/api/single-agent/scout-agents',
+    description: 'Live web discovery scout that synthesizes unique or hybrid single-agent projects for H. Application.',
+    sampleBody: JSON.stringify(
+      {
+        focus: 'autonomous QA and release automation',
+        mode: 'mixed',
+        maxResults: 3,
+      },
+      null,
+      2
+    ),
+  },
+  {
+    id: 'scout-multi',
+    group: 'Discovery Scouts',
+    method: 'POST',
+    path: '/api/multi-agent/scout-projects',
+    description: 'Live web discovery scout for multi-agent project ideas.',
+    sampleBody: JSON.stringify(
+      {
+        focus: 'multi-agent engineering workflows',
+        maxResults: 3,
+      },
+      null,
+      2
+    ),
+  },
+  {
+    id: 'suggest-integrations',
+    group: 'Discovery Scouts',
+    method: 'POST',
+    path: '/api/input/suggest-integrations',
+    description: 'Recommend compatible integrations from a project brief.',
+    sampleBody: JSON.stringify(
+      {
+        brief: 'Build a support triage agent synced with Slack and GitHub.',
+      },
+      null,
+      2
+    ),
+  },
+  // Single & Multi-Agent Studios
+  {
+    id: 'single-enhance',
+    group: 'Studios',
+    method: 'POST',
+    path: '/api/single-agent/enhance-brief',
+    description: 'Enhance a single-agent brief with goals, guardrails, and AC checks.',
+    sampleBody: JSON.stringify(
+      {
+        rawInput: 'Build an autonomous PR reviewer agent with strict secret checks.',
+      },
+      null,
+      2
+    ),
+  },
+  {
+    id: 'multi-blueprint',
+    group: 'Studios',
+    method: 'POST',
+    path: '/api/multi-agent/generate-blueprint',
+    description: 'Generate a synchronized multi-agent architecture blueprint.',
+    sampleBody: JSON.stringify(
+      {
+        rawInput: 'Coordinate research, coding, QA, and release agents for SaaS delivery.',
+      },
+      null,
+      2
+    ),
+  },
+  // App Project Studio (Mobile)
+  {
+    id: 'mobile-enhance',
+    group: 'App Project Studio',
+    method: 'POST',
+    path: '/api/mobile/enhance-brief',
+    description: 'Analyze and enhance Android & Apple mobile briefs into policy checks, SDK mappings, and AC1–AC8 assertions.',
+    sampleBody: JSON.stringify(
+      {
+        rawInput: 'Build a cross-platform mobile app with offline SQLite, passkeys, and push alerts.',
+        config: {
+          appName: 'FieldPulse Mobile',
+          bundleId: 'com.elfabrix.fieldpulse',
+          platformTarget: 'Android & Apple (Cross-Platform)',
+          techStack: 'React Native (Expo)',
+        },
+      },
+      null,
+      2
+    ),
+  },
+  {
+    id: 'mobile-review-agent',
+    group: 'App Project Studio',
+    method: 'POST',
+    path: '/api/mobile/review-agent',
+    description: 'Run the Store Review & Compliance Agent in privacy, aso, or risk triage mode.',
+    sampleBody: JSON.stringify(
+      {
+        mode: 'privacy',
+        appDomain: 'app.elfabrix.io',
+        config: {
+          appName: 'FieldPulse Mobile',
+          bundleId: 'com.elfabrix.fieldpulse',
+        },
+        enabledIntegrations: [],
+        gates: [],
+        acs: [],
+      },
+      null,
+      2
+    ),
+  },
+  {
+    id: 'mobile-deploy-agent',
+    group: 'App Project Studio',
+    method: 'POST',
+    path: '/api/mobile/deploy-agent/message',
+    description: 'Send commands or release questions to the Store Deploy Messaging Agent.',
+    sampleBody: JSON.stringify(
+      {
+        message: 'What must pass before Gate #6 production release?',
+        history: [],
+        context: { appName: 'FieldPulse Mobile', bundleId: 'com.elfabrix.fieldpulse' },
+      },
+      null,
+      2
+    ),
+  },
+  // Workflows
   {
     id: 'workflows-list',
     group: 'Workflows',
     method: 'GET',
     path: '/api/workflows',
-    description: 'Inspect configured multi-agent pipelines and step states.',
+    description: 'Inspect configured fleet, discovery scout, mobile release, and sync pipelines.',
   },
   {
     id: 'workflows-run',
     group: 'Workflows',
     method: 'POST',
-    path: '/api/workflows/wf-pr-review/run',
-    description: 'Execute a multi-agent workflow pipeline immediately.',
+    path: '/api/workflows/wf-mobile-release/run',
+    description: 'Execute a synchronized workflow pipeline immediately.',
     sampleBody: JSON.stringify({}, null, 2),
   },
+  // Routing & Tools
   {
     id: 'routes-list',
     group: 'Routing & Tools',
@@ -150,18 +313,59 @@ const ENDPOINTS: EndpointSpec[] = [
     description: 'Fetch workload-to-model routing policies and fallback settings.',
   },
   {
+    id: 'routes-patch',
+    group: 'Routing & Tools',
+    method: 'PATCH',
+    path: '/api/routes/rt-1',
+    description: 'Update primary model or auto-fallback policy for a workload route.',
+    sampleBody: JSON.stringify({ autoFallback: true }, null, 2),
+  },
+  {
     id: 'tools-list',
     group: 'Routing & Tools',
     method: 'GET',
     path: '/api/tools',
-    description: 'Fetch role-scoped MCP tool permissions across the fleet.',
+    description: 'Fetch role-scoped MCP, scout, mobile CI, compliance, and Workspace tool permissions.',
   },
+  {
+    id: 'tools-patch',
+    group: 'Routing & Tools',
+    method: 'PATCH',
+    path: '/api/tools/tl-store-review',
+    description: 'Toggle a role permission on a connector.',
+    sampleBody: JSON.stringify({ role: 'Security', enabled: true }, null, 2),
+  },
+  // Provider Discovery
+  {
+    id: 'discovery-status',
+    group: 'Provider Discovery',
+    method: 'GET',
+    path: '/api/provider-discovery/status',
+    description: 'Read current free/local LLM provider discovery status.',
+  },
+  {
+    id: 'discovery-refresh',
+    group: 'Provider Discovery',
+    method: 'POST',
+    path: '/api/provider-discovery/refresh',
+    description: 'Trigger a fresh scan of configured LLM provider endpoints.',
+    sampleBody: JSON.stringify({}, null, 2),
+  },
+  // Logs & Settings
   {
     id: 'activity-list',
     group: 'Logs & Settings',
     method: 'GET',
     path: '/api/activity',
     description: 'Retrieve chronological audit trail events.',
+  },
+  {
+    id: 'notifications-read-all',
+    group: 'Logs & Settings',
+    method: 'PATCH',
+    path: '/api/notifications/read-all',
+    description: 'Mark all workspace notifications as read.',
+    sampleBody: JSON.stringify({}, null, 2),
   },
   {
     id: 'settings-get',
@@ -188,10 +392,35 @@ export function ApiExplorerView({
   const [selectedId, setSelectedId] = useState<string>(ENDPOINTS[0].id);
   const [customPath, setCustomPath] = useState<string>(ENDPOINTS[0].path);
   const [bodyDraft, setBodyDraft] = useState<string>('');
+  const [search, setSearch] = useState('');
+  const [groupFilter, setGroupFilter] = useState('All');
   const [loading, setLoading] = useState(false);
   const [responseText, setResponseText] = useState<string>('');
   const [statusInfo, setStatusInfo] = useState<{ code: number; ms: number } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const allGroups = useMemo(() => {
+    const set = new Set<string>(['All']);
+    ENDPOINTS.forEach((ep) => set.add(ep.group));
+    return Array.from(set);
+  }, []);
+
+  const filteredEndpoints = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return ENDPOINTS.filter((ep) => {
+      if (groupFilter !== 'All' && ep.group !== groupFilter) return false;
+      if (
+        q &&
+        !ep.path.toLowerCase().includes(q) &&
+        !ep.description.toLowerCase().includes(q) &&
+        !ep.group.toLowerCase().includes(q) &&
+        !ep.method.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [search, groupFilter]);
 
   const selected = useMemo(
     () => ENDPOINTS.find((e) => e.id === selectedId) ?? ENDPOINTS[0],
@@ -254,21 +483,26 @@ export function ApiExplorerView({
 
   const groups = useMemo(() => {
     const map = new Map<string, EndpointSpec[]>();
-    ENDPOINTS.forEach((ep) => {
+    filteredEndpoints.forEach((ep) => {
       const list = map.get(ep.group) ?? [];
       list.push(ep);
       map.set(ep.group, list);
     });
     return Array.from(map.entries());
-  }, []);
+  }, [filteredEndpoints]);
 
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">API</h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight text-white">API</h1>
+            <span className="px-2 py-0.5 rounded-md bg-sky-500/18 border border-sky-400/35 text-[11px] font-mono text-sky-200 tabular-nums">
+              {ENDPOINTS.length} Live Endpoints
+            </span>
+          </div>
           <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            Live REST endpoints for integrating external tools and orchestrators with ElFabriX AI Automation &amp; Development.
+            Synchronized REST catalog covering Fleet, Workflows, Tasks, Discovery Scouts, Mobile Studio, Review Agent, Routing, and Tools.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -286,9 +520,39 @@ export function ApiExplorerView({
         </div>
       </div>
 
+      {/* Filter Bar */}
+      <div className="panel-surface rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-sm">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search endpoints, methods, or groups..."
+            className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {allGroups.map((g) => (
+            <button
+              key={g}
+              type="button"
+              onClick={() => setGroupFilter(g)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap ${
+                groupFilter === g
+                  ? 'bg-sky-500/25 border-sky-400/45 text-white'
+                  : 'bg-[#07122a] border-white/10 text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              {g}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         {/* Left Endpoint Catalog */}
-        <div className="xl:col-span-5 panel-surface rounded-2xl p-4 space-y-4">
+        <div className="xl:col-span-5 panel-surface rounded-2xl p-4 space-y-4 max-h-[680px] overflow-y-auto">
           {groups.map(([group, items]) => (
             <div key={group}>
               <p className="px-2 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -320,6 +584,11 @@ export function ApiExplorerView({
               </div>
             </div>
           ))}
+          {groups.length === 0 && (
+            <p className="text-center text-xs text-slate-400 py-8">
+              No endpoints match your search filter.
+            </p>
+          )}
         </div>
 
         {/* Right Interactive Tester */}

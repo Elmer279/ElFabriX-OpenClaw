@@ -1,28 +1,19 @@
 import React, { useState } from 'react';
 import {
   Activity,
-  Bot,
-  Radar,
-  ChevronRight,
   Cloud,
-  Coins,
   ExternalLink,
   FolderKanban,
-  Gauge,
-  GitBranch,
   HelpCircle,
   Home,
   Layers,
-  ListTodo,
   Route,
-  ScrollText,
   Settings,
   Smartphone,
-  Terminal,
-  Wrench,
   X,
 } from 'lucide-react';
 import type { NavSection } from '../types';
+import { PLATFORM_ARCHITECTURE_LAYERS } from '../data/architectureData';
 import { ELFABRIX_LOGO_SRC } from './OpenClawArt';
 
 interface SidebarProps {
@@ -49,15 +40,12 @@ export function Sidebar({
   onSelect,
   mobileOpen,
   onCloseMobile,
-  activeAgentCount,
   applicationCount,
-  queuedTaskCount,
   onQuickLink,
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
-  const navItems: NavItemDef[] = [
-    { id: 'agents', label: 'Agent Registry', icon: Bot, count: activeAgentCount },
+  const studioNavItems: NavItemDef[] = [
     {
       id: 'applications',
       label: 'Multi-Agent Project Application',
@@ -76,32 +64,13 @@ export function Sidebar({
       icon: Smartphone,
       count: applicationCount,
     },
-    {
-      id: 'workflows',
-      label: 'Workflows',
-      icon: GitBranch,
-      subItems: [
-        { label: 'Active Pipelines', section: 'workflows' },
-        { label: 'Evaluations', section: 'evaluations' },
-      ],
-    },
-    {
-      id: 'tasks',
-      label: 'Task Queue',
-      icon: ListTodo,
-      count: queuedTaskCount > 0 ? queuedTaskCount : undefined,
-      subItems: [
-        { label: 'Live Runs', section: 'tasks' },
-        { label: 'Audit Logs', section: 'logs' },
-      ],
-    },
-    { id: 'routing', label: 'Model Routing', icon: Route },
-    { id: 'evaluations', label: 'Evaluations', icon: Gauge },
-    { id: 'spend', label: 'Token Spend', icon: Coins },
-    { id: 'tools', label: 'Memory & Tools', icon: Wrench },
-    { id: 'api', label: 'API', icon: Terminal },
-    { id: 'logs', label: 'Reports & Logs', icon: ScrollText },
-    { id: 'provider-discovery', label: 'Provider Discovery', icon: Radar },
+  ];
+
+  const portfolioNavItems: NavItemDef[] = [];
+
+  const architectureNavItems = PLATFORM_ARCHITECTURE_LAYERS;
+
+  const systemNavItems: NavItemDef[] = [
     { id: 'workspace', label: 'Google Workspace', icon: Cloud },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
@@ -146,13 +115,13 @@ export function Sidebar({
           <span>Dashboard</span>
         </button>
 
-        {/* Agent Modules Group */}
+        {/* AGENT-OS and APP DEVELOPMENT Group */}
         <div>
-          <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            Agent Modules
+          <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-400">
+            AGENT-OS and APP DEVELOPMENT
           </p>
-          <nav className="space-y-1" aria-label="Agent Modules">
-            {navItems.map((item) => {
+          <nav className="space-y-1" aria-label="AGENT-OS and APP DEVELOPMENT">
+            {studioNavItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeSection === item.id;
               const hasSub = Boolean(item.subItems?.length);
@@ -188,11 +157,13 @@ export function Sidebar({
                         </span>
                       )}
                       {hasSub && (
-                        <ChevronRight
-                          className={`w-3.5 h-3.5 text-slate-500 transition-transform duration-150 ${
+                        <span
+                          className={`text-[10px] text-slate-500 transition-transform duration-150 ${
                             isOpen ? 'rotate-90 text-sky-300' : ''
                           }`}
-                        />
+                        >
+                          ›
+                        </span>
                       )}
                     </span>
                   </button>
@@ -216,6 +187,116 @@ export function Sidebar({
                     </div>
                   )}
                 </div>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* PORTFOLIO Group */}
+        <div className="pt-2 border-t border-white/[0.07]">
+          <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-400">
+            PORTFOLIO
+          </p>
+          <nav className="space-y-1 min-h-[8px]" aria-label="PORTFOLIO">
+            {portfolioNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelect(item.id)}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                    isActive
+                      ? 'bg-sky-500/18 text-white border border-sky-400/30'
+                      : 'text-slate-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
+                  }`}
+                  title={item.label}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon
+                      className={`w-[17px] h-[17px] shrink-0 ${
+                        isActive ? 'text-sky-300' : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* PLATFORM ARCHITECTURE Group */}
+        <div className="pt-2 border-t border-white/[0.07]">
+          <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-400">
+            PLATFORM ARCHITECTURE
+          </p>
+          <nav className="space-y-1" aria-label="PLATFORM ARCHITECTURE">
+            {architectureNavItems.map((item) => {
+              const isActive = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelect(item.id)}
+                  className={`w-full text-left px-2.5 py-2 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                    isActive
+                      ? 'bg-sky-500/18 text-white border border-sky-400/30'
+                      : 'text-slate-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
+                  }`}
+                  title={`${item.number} ${item.title} — ${item.subtitle}`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`inline-flex items-center justify-center min-w-[22px] px-1 py-0.5 rounded-full text-[10px] font-mono font-semibold shrink-0 ${
+                        isActive
+                          ? 'bg-sky-500/30 text-sky-200 border border-sky-400/40'
+                          : 'bg-white/[0.06] text-slate-300 border border-white/[0.08]'
+                      }`}
+                    >
+                      {item.number}
+                    </span>
+                    <span className="text-[12.5px] font-semibold truncate">
+                      {item.title}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 pl-[30px] text-[10px] leading-snug text-slate-400 truncate">
+                    {item.subtitle}
+                  </p>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* System Settings Group */}
+        <div className="pt-2 border-t border-white/[0.07]">
+          <nav className="space-y-1" aria-label="System Settings">
+            {systemNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelect(item.id)}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                    isActive
+                      ? 'bg-sky-500/18 text-white border border-sky-400/30'
+                      : 'text-slate-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
+                  }`}
+                  title={item.label}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon
+                      className={`w-[17px] h-[17px] shrink-0 ${
+                        isActive ? 'text-sky-300' : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                </button>
               );
             })}
           </nav>

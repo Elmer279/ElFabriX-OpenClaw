@@ -21,7 +21,11 @@ import {
   Trash2,
   Workflow,
 } from 'lucide-react';
-import type { MobileAppConfig, MobileAppGate } from '../data/mobileAppSpecData';
+import type {
+  MobileAppConfig,
+  MobileAppGate,
+  MobileAppIntegration,
+} from '../data/mobileAppSpecData';
 
 export interface DeployAgentMessage {
   id: string;
@@ -51,17 +55,47 @@ interface DeployAgentActions {
 
 interface MobileAppDeployerTabProps {
   config: MobileAppConfig;
+  integrations: MobileAppIntegration[];
   gates: MobileAppGate[];
+  passedAcs: number;
+  totalAcs: number;
+  appDomain: string;
+  onAppDomainChange: (domain: string) => void;
   messages: DeployAgentMessage[];
   onUpdateMessages: (next: DeployAgentMessage[]) => void;
   onUpdateConfig: (patch: Partial<MobileAppConfig>) => void;
-  onApproveGate6: () => void;
-  onNavigateTab: (tab: 'output' | 'quality' | 'gates') => void;
+  onApproveGate6: (options?: { override?: boolean }) => void;
+  onNavigateTab: (tab: 'output' | 'quality' | 'gates' | 'spec') => void;
 }
 
 type StoreTarget = 'google-play' | 'apple-testflight' | 'eas-both' | 'simulator';
 type TriggerMode = 'push' | 'tag' | 'schedule' | 'manual';
 type ConfigTab = 'github' | 'eas' | 'fastlane';
+
+const DEPLOY_SETTINGS_KEY = 'elfabrix-mobile-deploy-settings-v1';
+
+interface SavedDeploySettings {
+  target?: StoreTarget;
+  env?: 'internal' | 'production';
+  destination?: string;
+  autoDeployEnabled?: boolean;
+  branch?: string;
+  triggerMode?: TriggerMode;
+  autoBumpVersion?: boolean;
+  rolloutPct?: number;
+  configTab?: ConfigTab;
+}
+
+function loadDeploySettings(): SavedDeploySettings {
+  try {
+    const raw = localStorage.getItem(DEPLOY_SETTINGS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as SavedDeploySettings) : {};
+  } catch {
+    return {};
+  }
+}
 
 const STORE_TARGETS: {
   id: StoreTarget;
@@ -116,26 +150,59 @@ function downloadFile(fileName: string, content: string) {
 
 export function MobileAppDeployerTab({
   config,
+  integrations,
   gates,
+  passedAcs,
+  totalAcs,
+  appDomain,
+  onAppDomainChange,
   messages,
   onUpdateMessages,
   onUpdateConfig,
   onApproveGate6,
   onNavigateTab,
 }: MobileAppDeployerTabProps) {
-  const [target, setTarget] = useState<StoreTarget>('eas-both');
-  const [env, setEnv] = useState<'internal' | 'production'>('internal');
-  const [destination, setDestination] = useState(STORE_TARGETS[2].defaultDest);
+  const saved = useMemo(() => loadDeploySettings(), []);
+  const initialTarget: StoreTarget =
+    saved.target && STORE_TARGETS.some((t) => t.id === saved.target)
+      ? saved.target
+      : 'eas-both';
+  const initialTargetMeta =
+    STORE_TARGETS.find((t) => t.id === initialTarget) ?? STORE_TARGETS[2];
+
+  const [target, setTarget] = useState<StoreTarget>(initialTarget);
+  const [env, setEnv] = useState<'internal' | 'production'>(
+    saved.env === 'production' ? 'production' : 'internal'
+  );
+  const [destination, setDestination] = useState(
+    saved.destination || initialTargetMeta.defaultDest
+  );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Auto-deployment & domain configuration
-  const [autoDeployEnabled, setAutoDeployEnabled] = useState(true);
-  const [branch, setBranch] = useState('main');
-  const [triggerMode, setTriggerMode] = useState<TriggerMode>('push');
-  const [autoBumpVersion, setAutoBumpVersion] = useState(true);
-  const [rolloutPct, setRolloutPct] = useState(10);
-  const [appDomain, setAppDomain] = useState('app.elfabrix.io');
-  const [configTab, setConfigTab] = useState<ConfigTab>('github');
+  const [autoDeployEnabled, setAutoDeployEnabled] = useState(
+    typeof saved.autoDeployEnabled === 'boolean' ? saved.autoDeployEnabled : true
+  );
+  const [branch, setBranch] = useState(saved.branch || 'main');
+  const [triggerMode, setTriggerMode] = useState<TriggerMode>(
+    saved.triggerMode && ['push', 'tag', 'schedule', 'manual'].includes(saved.triggerMode)
+      ? saved.triggerMode
+      : 'push'
+  );
+  const [autoBumpVersion, setAutoBumpVersion] = useState(
+    typeof saved.autoBumpVersion === 'boolean' ? saved.autoBumpVersion : true
+  );
+  const [rolloutPct, setRolloutPct] = useState(
+    typeof saved.rolloutPct === 'number' && [10, 25, 50, 100].includes(saved.rolloutPct)
+      ? saved.rolloutPct
+      : 10
+  );
+  const [configTab, setConfigTab] = useState<ConfigTab>(
+    saved.configTab && ['github', 'eas', 'fastlane'].includes(saved.configTab)
+      ? saved.configTab
+      : 'github'
+  );
+  const [earlyOverride, setEarlyOverride] = useState(false);
 
   // Auto-deploy simulation state
   const [deployRunning, setDeployRunning] = useState(false);
@@ -153,7 +220,57 @@ export function MobileAppDeployerTab({
 
   const gate6 = gates.find((g) => g.stage === 6);
   const gate6Approved = gate6?.status === 'Completed';
+  const priorGatesIncomplete = gates.filter((g) => g.stage < 6 && g.status !== 'Completed');
+  const acsIncomplete = passedAcs < totalAcs;
+  const hasUnmetPrereqs = priorGatesIncomplete.length > 0 || acsIncomplete;
+
+  const enabledIntegrationIds = useMemo(
+    () => new Set(integrations.filter((i) => i.enabled).map((i) => i.id)),
+    [integrations]
+  );
+  const hasSecScan = enabledIntegrationIds.has('ma-sec-scan');
+  const hasDeviceCloud = enabledIntegrationIds.has('ma-device-cloud');
+  const hasOtaFlags = enabledIntegrationIds.has('ma-ota-flags');
+  const hasRevenueCat = enabledIntegrationIds.has('ma-revenuecat');
+  const hasE2e = enabledIntegrationIds.has('ma-e2e');
+  const hasPrivacyManifest = enabledIntegrationIds.has('ma-privacy-manifest');
+  const hasDeeplinks = enabledIntegrationIds.has('ma-deeplinks');
+  const hasCrash = enabledIntegrationIds.has('ma-crash');
+
+  const releaseIntegrationBadges = useMemo(
+    () => [
+      { id: 'ma-sec-scan', label: 'Security Scan', active: hasSecScan },
+      { id: 'ma-device-cloud', label: 'Device Cloud', active: hasDeviceCloud },
+      { id: 'ma-ota-flags', label: 'OTA & Flags', active: hasOtaFlags },
+      { id: 'ma-revenuecat', label: 'Subscriptions', active: hasRevenueCat },
+      { id: 'ma-e2e', label: 'Maestro E2E', active: hasE2e },
+      { id: 'ma-privacy-manifest', label: 'Privacy Manifest', active: hasPrivacyManifest },
+      { id: 'ma-deeplinks', label: 'App/Universal Links', active: hasDeeplinks },
+      { id: 'ma-crash', label: 'Crash Telemetry', active: hasCrash },
+    ],
+    [hasSecScan, hasDeviceCloud, hasOtaFlags, hasRevenueCat, hasE2e, hasPrivacyManifest, hasDeeplinks, hasCrash]
+  );
+
   const cleanDomain = appDomain.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '') || 'app.example.com';
+
+  useEffect(() => {
+    try {
+      const next: SavedDeploySettings = {
+        target,
+        env,
+        destination,
+        autoDeployEnabled,
+        branch,
+        triggerMode,
+        autoBumpVersion,
+        rolloutPct,
+        configTab,
+      };
+      localStorage.setItem(DEPLOY_SETTINGS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [target, env, destination, autoDeployEnabled, branch, triggerMode, autoBumpVersion, rolloutPct, configTab]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -266,7 +383,7 @@ export function MobileAppDeployerTab({
       applied.push(`Rollout → ${actions.rolloutPct}%`);
     }
     if (actions.appDomain) {
-      setAppDomain(actions.appDomain);
+      onAppDomainChange(actions.appDomain);
       applied.push(`Domain → ${actions.appDomain}`);
     }
     if (actions.configTab) {
@@ -492,14 +609,38 @@ export function MobileAppDeployerTab({
   );
 
   // Dynamically generated CI/CD Auto-Deployment configs
+  const safeBranch = branch.replace(/["\\]/g, '').trim() || 'main';
+  const safeScheme = config.appName.replace(/[^A-Za-z0-9]/g, '') || 'MobileApp';
+  const profileName = env === 'production' ? 'production' : 'preview';
+
   const triggerYaml =
     triggerMode === 'push'
-      ? `  push:\n    branches: ["${branch}"]`
+      ? `  push:\n    branches: ["${safeBranch}"]`
       : triggerMode === 'tag'
       ? `  push:\n    tags: ["v*.*.*"]`
       : triggerMode === 'schedule'
       ? `  schedule:\n    - cron: "0 6 * * *"`
       : `  workflow_dispatch:`;
+
+  const secScanStep = hasSecScan
+    ? `\n      - name: Security & Dependency Scan (OSV-Scanner)\n        uses: google/osv-scanner-action/osv-scanner-action@v1\n        with:\n          scan-args: |- \n            --recursive .`
+    : '';
+
+  const maestroStep = hasE2e
+    ? `\n      - name: Maestro Smoke E2E Tests (Strict)\n        run: npx maestro test .maestro/smoke_flow.yaml`
+    : '';
+
+  const deviceCloudStep = hasDeviceCloud
+    ? `\n      - name: Real-Device Matrix (Device Cloud)\n        run: echo "Upload build artifact to Firebase Test Lab / Maestro Cloud using CI secrets"\n        env:\n          DEVICE_CLOUD_PROJECT_ID: \${{ secrets.DEVICE_CLOUD_PROJECT_ID }}`
+    : '';
+
+  const otaStep = hasOtaFlags
+    ? `\n      - name: Publish OTA Bundle (Optional JS/Asset Hotfix)\n        if: github.ref == 'refs/heads/${safeBranch}'\n        run: eas update --branch ${profileName} --non-interactive --message "CI release \${{ github.sha }}"`
+    : '';
+
+  const revenueCatEnvBlock = hasRevenueCat
+    ? `\n    env:\n      REVENUECAT_WEBHOOK_SECRET: \${{ secrets.REVENUECAT_WEBHOOK_SECRET }}`
+    : '';
 
   const githubWorkflowYml = `name: Mobile Auto-Deploy (${config.appName})
 
@@ -516,12 +657,11 @@ jobs:
         with:
           node-version: 20
       - run: npm ci
-      - run: npm run lint
-      - run: npx maestro test .maestro/smoke_flows/ || true
+      - run: npm run lint${secScanStep}${maestroStep}
 
   deploy_android_and_ios:
     needs: verify
-    runs-on: ubuntu-latest${env === 'production' ? '\n    environment: production-gate-6 # Requires human approval' : ''}
+    runs-on: ubuntu-latest${env === 'production' ? '\n    environment: production-gate-6 # Requires human approval' : ''}${revenueCatEnvBlock}
     steps:
       - uses: actions/checkout@v4
       - uses: expo/expo-github-action@v8
@@ -529,9 +669,9 @@ jobs:
           eas-version: latest
           token: \${{ secrets.EXPO_TOKEN }}
       - name: Build & Submit Android (${config.bundleId})
-        run: eas build --platform android --profile ${env === 'production' ? 'production' : 'preview'} --auto-submit --non-interactive
+        run: eas build --platform android --profile ${profileName} --auto-submit --non-interactive
       - name: Build & Submit Apple iOS (${config.bundleId})
-        run: eas build --platform ios --profile ${env === 'production' ? 'production' : 'preview'} --auto-submit --non-interactive
+        run: eas build --platform ios --profile ${profileName} --auto-submit --non-interactive${deviceCloudStep}${otaStep}
 `;
 
   const easJson = JSON.stringify(
@@ -541,14 +681,20 @@ jobs:
         appVersionSource: autoBumpVersion ? 'remote' : 'local',
       },
       build: {
-        development: { developmentClient: true, distribution: 'internal' },
+        development: {
+          developmentClient: true,
+          distribution: 'internal',
+          ...(hasOtaFlags ? { channel: 'development' } : {}),
+        },
         preview: {
           distribution: 'internal',
           autoIncrement: autoBumpVersion,
+          ...(hasOtaFlags ? { channel: 'preview' } : {}),
           android: { buildType: 'app-bundle' },
         },
         production: {
           autoIncrement: autoBumpVersion,
+          ...(hasOtaFlags ? { channel: 'production' } : {}),
           android: { buildType: 'app-bundle' },
           ios: { resourceClass: 'm-medium' },
         },
@@ -571,13 +717,20 @@ jobs:
     2
   );
 
-  const fastfileContent = `# fastlane/Fastfile — Auto-deploy for ${config.appName} (${config.bundleId})
+  const revenueCatNote = hasRevenueCat
+    ? `\n# Requires REVENUECAT_PUBLIC_API_KEY & REVENUECAT_WEBHOOK_SECRET in CI secrets`
+    : '';
+  const deviceCloudFastlaneNote = hasDeviceCloud
+    ? `\n  # Optional: dispatch signed build to Firebase Test Lab / Maestro Cloud`
+    : '';
+
+  const fastfileContent = `# fastlane/Fastfile — Auto-deploy for ${config.appName} (${config.bundleId})${revenueCatNote}
 default_platform(:android)
 
 platform :android do
   desc "Build & upload signed AAB to Google Play"
   lane :deploy do
-    gradle(task: "clean bundleRelease")
+    gradle(task: "clean bundleRelease")${deviceCloudFastlaneNote}
     upload_to_play_store(
       package_name: "${config.bundleId}",
       track: "${env === 'production' ? 'production' : 'internal'}",
@@ -590,7 +743,7 @@ end
 platform :ios do
   desc "Build & upload signed IPA to TestFlight / App Store"
   lane :deploy do
-    build_app(scheme: "${config.appName.replace(/\s+/g, '')}")
+    build_app(scheme: "${safeScheme}")
     upload_to_testflight(
       app_identifier: "${config.bundleId}",
       skip_waiting_for_build_processing: true
@@ -987,6 +1140,37 @@ end
           })}
         </div>
 
+        {/* Active Release Integrations Strip */}
+        <div className="rounded-xl bg-[#07122a] border border-white/[0.08] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="text-slate-400 font-medium mr-1">Active Release Integrations:</span>
+            {releaseIntegrationBadges.map((item) => (
+              <span
+                key={item.id}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-medium ${
+                  item.active
+                    ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                    : 'bg-white/[0.03] border-white/10 text-slate-500'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    item.active ? 'bg-emerald-400' : 'bg-slate-600'
+                  }`}
+                />
+                {item.label}
+              </span>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('spec')}
+            className="text-[11px] font-semibold text-sky-300 hover:text-sky-200 whitespace-nowrap"
+          >
+            Manage SDKs →
+          </button>
+        </div>
+
         {/* Live Pipeline Log */}
         <div className="rounded-xl bg-[#060f23] border border-white/[0.08] p-3 flex flex-col gap-1.5 font-mono text-[11px] max-h-36 overflow-y-auto">
           {deployLog.map((line, i) => (
@@ -1058,7 +1242,7 @@ end
             <input
               type="text"
               value={appDomain}
-              onChange={(e) => setAppDomain(e.target.value)}
+              onChange={(e) => onAppDomainChange(e.target.value)}
               aria-label="App production domain"
               placeholder="app.yourdomain.com"
               className="px-2.5 py-1 rounded-lg bg-[#07122a] border border-white/15 text-[11px] font-mono text-sky-200 focus:outline-none focus:border-sky-400 sm:w-48"
@@ -1163,7 +1347,7 @@ end
       {/* Gate #6 Lock + Direct CLI Commands */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <section className="panel-surface rounded-2xl p-5 flex flex-col justify-between gap-4">
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <div className="flex items-center gap-2">
               {gate6Approved ? (
                 <ShieldCheck className="w-5 h-5 text-emerald-300" />
@@ -1174,24 +1358,61 @@ end
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
               {gate6Approved
-                ? 'Approved — Production Play Store and Apple App Store auto-submit commands are unlocked.'
+                ? `Approved — Production Play Store and Apple App Store auto-submit commands are unlocked.${
+                    gate6?.approvedBy || gate6?.approvedAt
+                      ? ` (${gate6.approvedBy ?? 'Reviewer'}${gate6.approvedAt ? ` · ${gate6.approvedAt}` : ''})`
+                      : ''
+                  }`
                 : 'Required before auto-deploying to Google Play Production or Apple App Store Review.'}
             </p>
+            {!gate6Approved && hasUnmetPrereqs && (
+              <div className="rounded-xl bg-amber-500/12 border border-amber-400/35 p-3 space-y-2 text-[11px] text-amber-100">
+                <p className="font-semibold">
+                  Prerequisites incomplete:
+                  {priorGatesIncomplete.length > 0
+                    ? ` Gates ${priorGatesIncomplete.map((g) => `#${g.stage}`).join(', ')} pending`
+                    : ''}
+                  {priorGatesIncomplete.length > 0 && acsIncomplete ? ' · ' : ''}
+                  {acsIncomplete ? `Device QA ${passedAcs}/${totalAcs} passed` : ''}
+                </p>
+                <label className="flex items-start gap-2 cursor-pointer text-amber-200/90">
+                  <input
+                    type="checkbox"
+                    checked={earlyOverride}
+                    onChange={(e) => setEarlyOverride(e.target.checked)}
+                    className="mt-0.5 rounded border-amber-400/50 bg-[#07122a] accent-amber-500"
+                  />
+                  <span>Acknowledge incomplete prerequisites and authorize early Gate #6 override</span>
+                </label>
+              </div>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {!gate6Approved ? (
               <button
                 type="button"
-                onClick={onApproveGate6}
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 hover:brightness-110 inline-flex items-center gap-1.5"
+                disabled={hasUnmetPrereqs && !earlyOverride}
+                onClick={() => {
+                  onApproveGate6({ override: hasUnmetPrereqs && earlyOverride });
+                  setEarlyOverride(false);
+                }}
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
               >
-                <ShieldCheck className="w-3.5 h-3.5" /> Approve Gate #6
+                <ShieldCheck className="w-3.5 h-3.5" />
+                {hasUnmetPrereqs ? 'Override & Approve Gate #6' : 'Approve Gate #6'}
               </button>
             ) : (
               <span className="px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-xs font-semibold text-emerald-200 inline-flex items-center gap-1.5">
                 <CheckCircle2 className="w-3.5 h-3.5" /> Approved
               </span>
             )}
+            <button
+              type="button"
+              onClick={() => onNavigateTab('gates')}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10"
+            >
+              Staging Gates
+            </button>
             <button
               type="button"
               onClick={() => onNavigateTab('quality')}

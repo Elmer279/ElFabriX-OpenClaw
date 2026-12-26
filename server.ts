@@ -92,20 +92,31 @@ function loadState(): ServerState {
       loadedSettings.providerDiscoveryAutoRefresh ??= true;
       loadedSettings.providerDiscoveryIntervalMinutes ??= 60;
       loadedSettings.providerDiscoveryApprovalRequired ??= true;
+      const mergeById = <T extends { id: string }>(savedList: T[] | undefined, seedList: T[]): T[] => {
+        if (!Array.isArray(savedList) || savedList.length === 0) return seedList;
+        const existingIds = new Set(savedList.map((item) => item.id));
+        const missing = seedList.filter((item) => !existingIds.has(item.id));
+        return [...missing, ...savedList];
+      };
+      const loadedNotifications = Array.isArray(parsed.notifications)
+        ? parsed.notifications.map((n) =>
+            (n as { section?: string }).section === 'spend'
+              ? { ...n, section: 'app-application' as const }
+              : n
+          )
+        : fallback.notifications;
       return {
         settings: loadedSettings,
-        agents: Array.isArray(parsed.agents) ? parsed.agents : fallback.agents,
+        agents: mergeById(parsed.agents, fallback.agents),
         applications: Array.isArray(parsed.applications)
           ? parsed.applications
           : fallback.applications,
-        tasks: Array.isArray(parsed.tasks) ? parsed.tasks : fallback.tasks,
-        workflows: Array.isArray(parsed.workflows) ? parsed.workflows : fallback.workflows,
+        tasks: mergeById(parsed.tasks, fallback.tasks),
+        workflows: mergeById(parsed.workflows, fallback.workflows),
         activity: Array.isArray(parsed.activity) ? parsed.activity : fallback.activity,
         routes: Array.isArray(parsed.routes) ? parsed.routes : fallback.routes,
-        tools: Array.isArray(parsed.tools) ? parsed.tools : fallback.tools,
-        notifications: Array.isArray(parsed.notifications)
-          ? parsed.notifications
-          : fallback.notifications,
+        tools: mergeById(parsed.tools, fallback.tools),
+        notifications: loadedNotifications,
       };
     }
   } catch (err) {
@@ -508,6 +519,387 @@ Rules:
       const msg = err?.message || 'Failed to enhance single-agent brief.';
       const status = Number(err?.status ?? 502);
       res.status(status >= 400 && status < 600 ? status : 502).json({ error: msg });
+    }
+  });
+
+  // AI-Powered Brief Enhancer for App Project Application (Tab A: App Brief)
+  app.post('/api/mobile/enhance-brief', async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY2;
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server. Using local heuristics instead.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      rawInput?: unknown;
+      config?: {
+        appName?: unknown;
+        bundleId?: unknown;
+        platformTarget?: unknown;
+        techStack?: unknown;
+        minAndroidApi?: unknown;
+        minIosVersion?: unknown;
+        releaseTrack?: unknown;
+      };
+      enabledSkills?: unknown;
+    };
+
+    const rawInput = typeof body.rawInput === 'string' ? body.rawInput.trim() : '';
+    if (!rawInput || rawInput.length > 16000) {
+      res.status(400).json({ error: 'Provide an app brief between 1 and 16,000 characters.' });
+      return;
+    }
+
+    const cfg = body.config ?? {};
+    const appName = typeof cfg.appName === 'string' ? cfg.appName.slice(0, 80) : 'Mobile App';
+    const bundleId = typeof cfg.bundleId === 'string' ? cfg.bundleId.slice(0, 80) : 'com.example.app';
+    const platformTarget = typeof cfg.platformTarget === 'string' ? cfg.platformTarget.slice(0, 60) : 'Android & Apple (Cross-Platform)';
+    const techStack = typeof cfg.techStack === 'string' ? cfg.techStack.slice(0, 50) : 'React Native (Expo)';
+    const minAndroidApi = typeof cfg.minAndroidApi === 'number' ? cfg.minAndroidApi : 26;
+    const minIosVersion = typeof cfg.minIosVersion === 'string' ? cfg.minIosVersion.slice(0, 12) : '16.0';
+    const releaseTrack = typeof cfg.releaseTrack === 'string' ? cfg.releaseTrack.slice(0, 40) : 'Internal / TestFlight';
+
+    const schema = {
+      type: 'object',
+      properties: {
+        score: {
+          type: 'object',
+          properties: {
+            uxClarity: { type: 'integer' },
+            storeCompliance: { type: 'integer' },
+            testability: { type: 'integer' },
+            buildability: { type: 'integer' },
+            overall: { type: 'integer' },
+          },
+          required: ['uxClarity', 'storeCompliance', 'testability', 'buildability', 'overall'],
+        },
+        screensAndGoals: { type: 'array', items: { type: 'string' } },
+        storePolicies: { type: 'array', items: { type: 'string' } },
+        platformGaps: { type: 'array', items: { type: 'string' } },
+        mappedNativeApis: { type: 'array', items: { type: 'string' } },
+        synthesizedAcs: { type: 'array', items: { type: 'string' } },
+        critiqueNotes: { type: 'array', items: { type: 'string' } },
+        enhancedBrief: { type: 'string' },
+      },
+      required: [
+        'score',
+        'screensAndGoals',
+        'storePolicies',
+        'platformGaps',
+        'mappedNativeApis',
+        'synthesizedAcs',
+        'critiqueNotes',
+        'enhancedBrief',
+      ],
+    };
+
+    const ai = getGeminiClient(apiKey);
+    const retryOnTransient = async <T,>(fn: () => Promise<T>): Promise<T> => {
+      try {
+        return await fn();
+      } catch (firstErr: any) {
+        const status = Number(firstErr?.status ?? firstErr?.code ?? 0);
+        if (status === 429 || (status >= 500 && status < 600)) {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          return await fn();
+        }
+        throw firstErr;
+      }
+    };
+
+    try {
+      const interaction = await retryOnTransient(() =>
+        ai.interactions.create({
+          model: 'gemini-helium',
+          system_instruction:
+            'You are a Principal Android & Apple Mobile Architect. Analyze the raw mobile app brief and produce structured UX flows, Play Store / App Store policy rules (including PrivacyInfo.xcprivacy, account deletion, Sign in with Apple parity), platform gaps, native SDK mappings (passkeys, attestation, SQLite, FCM/APNs, RevenueCat, OTA flags, widgets, i18n, Edge AI, MobSF/OSV scan), AC1–AC8 device QA assertions, critique notes, integer readiness scores (0–100), and a polished enhancedBrief.',
+          input: [
+            `App Name: ${appName}`,
+            `Bundle ID: ${bundleId}`,
+            `Platform Target: ${platformTarget}`,
+            `Tech Stack: ${techStack}`,
+            `Min OS Baseline: Android API ${minAndroidApi}+ / Apple iOS ${minIosVersion}+`,
+            `Release Track: ${releaseTrack}`,
+            `Enabled Skills: ${Array.isArray(body.enabledSkills) ? body.enabledSkills.join(', ') : 'all 6'}`,
+            '',
+            'RAW APP BRIEF:',
+            rawInput,
+          ].join('\n'),
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema,
+          },
+        })
+      );
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'Gemini returned an empty response for mobile brief analysis.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson) as {
+        score?: { uxClarity?: number; storeCompliance?: number; testability?: number; buildability?: number; overall?: number };
+        screensAndGoals?: string[];
+        storePolicies?: string[];
+        platformGaps?: string[];
+        mappedNativeApis?: string[];
+        synthesizedAcs?: string[];
+        critiqueNotes?: string[];
+        enhancedBrief?: string;
+      };
+
+      const clamp = (n: unknown, fallback = 75) =>
+        typeof n === 'number' && Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : fallback;
+
+      const uxClarity = clamp(parsed.score?.uxClarity);
+      const storeCompliance = clamp(parsed.score?.storeCompliance);
+      const testability = clamp(parsed.score?.testability);
+      const buildability = clamp(parsed.score?.buildability);
+      const overall = clamp(
+        parsed.score?.overall,
+        Math.round((uxClarity + storeCompliance + testability + buildability) / 4)
+      );
+
+      const toArr = (v: unknown) =>
+        Array.isArray(v)
+          ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 10)
+          : [];
+
+      const screensAndGoals = toArr(parsed.screensAndGoals);
+      const storePolicies = toArr(parsed.storePolicies);
+      const platformGaps = toArr(parsed.platformGaps);
+      const mappedNativeApis = toArr(parsed.mappedNativeApis);
+      const synthesizedAcs = toArr(parsed.synthesizedAcs);
+      const critiqueNotes = toArr(parsed.critiqueNotes);
+
+      res.json({
+        source: 'gemini',
+        score: { uxClarity, storeCompliance, testability, buildability, overall },
+        screensAndGoals,
+        storePolicies,
+        platformGaps,
+        mappedNativeApis,
+        synthesizedAcs,
+        critiqueNotes,
+        enhancedBrief:
+          typeof parsed.enhancedBrief === 'string' && parsed.enhancedBrief.trim()
+            ? parsed.enhancedBrief.trim()
+            : '',
+        ranAt: new Date().toLocaleTimeString('en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to enhance mobile app brief.';
+      const status = Number(err?.status ?? 502);
+      res.status(status >= 400 && status < 600 ? status : 502).json({ error: msg });
+    }
+  });
+
+  // AI-Powered Store Review, Privacy & ASO Agent for App Project Application (Tab I: Review Agent)
+  app.post('/api/mobile/review-agent', async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY2;
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server. Using local compliance audit instead.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      mode?: unknown;
+      question?: unknown;
+      appDomain?: unknown;
+      acceptedInput?: unknown;
+      config?: Record<string, unknown>;
+      enabledIntegrations?: unknown;
+      gates?: unknown;
+      acs?: unknown;
+    };
+
+    const allowedModes = ['privacy', 'aso', 'risk'] as const;
+    const mode = typeof body.mode === 'string' && (allowedModes as readonly string[]).includes(body.mode)
+      ? (body.mode as (typeof allowedModes)[number])
+      : null;
+    if (!mode) {
+      res.status(400).json({ error: 'Invalid mode. Use "privacy", "aso", or "risk".' });
+      return;
+    }
+
+    const question = typeof body.question === 'string' ? body.question.trim().slice(0, 1200) : '';
+    const appDomain = typeof body.appDomain === 'string' ? body.appDomain.trim().slice(0, 120) : 'app.example.com';
+    const acceptedInput = typeof body.acceptedInput === 'string' ? body.acceptedInput.trim().slice(0, 4000) : '';
+
+    const cfg = body.config ?? {};
+    const appName = typeof cfg.appName === 'string' ? cfg.appName.slice(0, 80) : 'Mobile App';
+    const bundleId = typeof cfg.bundleId === 'string' ? cfg.bundleId.slice(0, 80) : 'com.example.app';
+    const platformTarget = typeof cfg.platformTarget === 'string' ? cfg.platformTarget.slice(0, 60) : 'Android & Apple (Cross-Platform)';
+    const techStack = typeof cfg.techStack === 'string' ? cfg.techStack.slice(0, 50) : 'React Native (Expo)';
+    const minAndroidApi = typeof cfg.minAndroidApi === 'number' ? cfg.minAndroidApi : 26;
+    const minIosVersion = typeof cfg.minIosVersion === 'string' ? cfg.minIosVersion.slice(0, 12) : '16.0';
+    const releaseTrack = typeof cfg.releaseTrack === 'string' ? cfg.releaseTrack.slice(0, 40) : 'Internal / TestFlight';
+
+    const integrationsList = Array.isArray(body.enabledIntegrations)
+      ? body.enabledIntegrations.slice(0, 40).map((ig: any) => ({
+          name: typeof ig?.name === 'string' ? ig.name.slice(0, 80) : 'SDK',
+          category: typeof ig?.category === 'string' ? ig.category.slice(0, 50) : '',
+          dataSafety: typeof ig?.dataSafety === 'string' ? ig.dataSafety.slice(0, 160) : '',
+          privacyLabel: typeof ig?.privacyLabel === 'string' ? ig.privacyLabel.slice(0, 160) : '',
+          envKeys: Array.isArray(ig?.envKeys) ? ig.envKeys.slice(0, 6).filter((k: unknown): k is string => typeof k === 'string') : [],
+        }))
+      : [];
+
+    const gatesList = Array.isArray(body.gates)
+      ? body.gates.slice(0, 10).map((g: any) => `Gate #${Number(g?.stage ?? 0)} ${String(g?.title ?? '').slice(0, 60)}: ${String(g?.status ?? '').slice(0, 30)}`)
+      : [];
+
+    const acsList = Array.isArray(body.acs)
+      ? body.acs.slice(0, 12).map((a: any) => `${String(a?.id ?? '').slice(0, 10)} (${String(a?.category ?? '').slice(0, 40)}): ${String(a?.verdict ?? '').slice(0, 20)}`)
+      : [];
+
+    const schema = {
+      type: 'object',
+      properties: {
+        headline: { type: 'string' },
+        summary: { type: 'string' },
+        readinessScore: { type: 'integer' },
+        checklist: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              label: { type: 'string' },
+              detail: { type: 'string' },
+            },
+            required: ['id', 'label', 'detail'],
+          },
+        },
+        playStoreDraft: { type: 'string' },
+        appleStoreDraft: { type: 'string' },
+        risks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              severity: { type: 'string', enum: ['High', 'Medium', 'Low'] },
+              title: { type: 'string' },
+              mitigation: { type: 'string' },
+            },
+            required: ['severity', 'title', 'mitigation'],
+          },
+        },
+        nextSteps: {
+          type: 'array',
+          items: { type: 'string' },
+        },
+      },
+      required: ['headline', 'summary', 'readinessScore', 'checklist', 'playStoreDraft', 'appleStoreDraft', 'risks', 'nextSteps'],
+    };
+
+    const modeInstruction =
+      mode === 'privacy'
+        ? 'Focus on Google Play Data Safety answers, Apple App Store Privacy Nutrition Labels, PrivacyInfo.xcprivacy required-reason APIs, Guideline 5.1.1(v) account deletion, Sign in with Apple parity, and permission justification strings.'
+        : mode === 'aso'
+        ? 'Focus on App Store Optimization (ASO): store title, subtitle, short description, compelling bulleted long description, keyword bank, and concise What\'s New release notes for both Google Play and Apple App Store.'
+        : 'Focus on pre-submission QA & rejection risk triage: incomplete staging gates, failed/pending AC1–AC8 checks, missing signing/env configuration, attestation/deep-link pitfalls, and concrete mitigations.';
+
+    const ai = new GoogleGenAI({ apiKey });
+    const runWithRetry = async <T,>(fn: () => Promise<T>): Promise<T> => {
+      try {
+        return await fn();
+      } catch (firstErr: any) {
+        const status = Number(firstErr?.status ?? firstErr?.code ?? 0);
+        if (status === 429 || (status >= 500 && status < 600)) {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          return await fn();
+        }
+        throw firstErr;
+      }
+    };
+
+    try {
+      const interaction = await runWithRetry(() =>
+        ai.interactions.create({
+          model: 'gemini-helium',
+          system_instruction: `You are a Senior Mobile App Store Review, Privacy Compliance, and ASO Agent specializing in Google Play Console and Apple App Store Connect submissions. ${modeInstruction} Ground every recommendation strictly in the provided app config, enabled SDKs, gates, and QA matrix.`,
+          input: [
+            `Mode: ${mode}`,
+            `App Name: ${appName}`,
+            `Bundle ID: ${bundleId}`,
+            `Production Domain: ${appDomain}`,
+            `Platform Target: ${platformTarget}`,
+            `Tech Stack: ${techStack}`,
+            `Min OS: Android API ${minAndroidApi}+ / iOS ${minIosVersion}+`,
+            `Release Track: ${releaseTrack}`,
+            question ? `User Focus: ${question}` : '',
+            '',
+            'Enabled Native SDKs:',
+            ...integrationsList.map(
+              (ig) =>
+                `- ${ig.name} (${ig.category})${ig.dataSafety ? ` | Play Data Safety: ${ig.dataSafety}` : ''}${ig.privacyLabel ? ` | Apple Privacy: ${ig.privacyLabel}` : ''}${ig.envKeys.length ? ` | Env: ${ig.envKeys.join(', ')}` : ''}`
+            ),
+            '',
+            'Staging Gates:',
+            ...gatesList,
+            '',
+            'Device QA (AC1–AC8):',
+            ...acsList,
+            acceptedInput ? `\nAccepted App Brief:\n${acceptedInput}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema,
+          },
+        })
+      );
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'Empty response from Store Review Agent.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson);
+      const score = Number.isFinite(Number(parsed.readinessScore))
+        ? Math.max(0, Math.min(100, Math.round(Number(parsed.readinessScore))))
+        : 72;
+
+      res.json({
+        source: 'gemini',
+        mode,
+        headline: typeof parsed.headline === 'string' ? parsed.headline : `${appName} Store Review Report`,
+        summary: typeof parsed.summary === 'string' ? parsed.summary : '',
+        readinessScore: score,
+        checklist: Array.isArray(parsed.checklist) ? parsed.checklist.slice(0, 10) : [],
+        playStoreDraft: typeof parsed.playStoreDraft === 'string' ? parsed.playStoreDraft : '',
+        appleStoreDraft: typeof parsed.appleStoreDraft === 'string' ? parsed.appleStoreDraft : '',
+        risks: Array.isArray(parsed.risks) ? parsed.risks.slice(0, 8) : [],
+        nextSteps: Array.isArray(parsed.nextSteps)
+          ? parsed.nextSteps.filter((s: unknown): s is string => typeof s === 'string').slice(0, 6)
+          : [],
+        ranAt: new Date().toLocaleTimeString('en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+      });
+    } catch (err: any) {
+      const status = Number(err?.status ?? 502);
+      res.status(status >= 400 && status < 600 ? status : 502).json({
+        error: 'Unable to run the Store Review Agent right now. Please try again.',
+      });
     }
   });
 

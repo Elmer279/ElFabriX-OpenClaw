@@ -1,14 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import {
   Calendar,
+  Check,
   CheckCircle2,
+  Copy,
   Database,
   Download,
   FolderKanban,
   GitBranch,
+  KeyRound,
   Pause,
   Play,
   Plus,
+  RotateCcw,
   Search,
   ShieldCheck,
   Smartphone,
@@ -20,12 +24,14 @@ import {
   DEFAULT_MOBILE_SKILL_IDS,
   MOBILE_APP_ACS,
   MOBILE_APP_CORE_OBJECTIVES,
+  MOBILE_APP_DEFAULT_RAW_INPUT,
   MOBILE_APP_DIRECTIVES,
   MOBILE_APP_GATES,
   MOBILE_APP_INTEGRATIONS,
   MOBILE_APP_MEMORY_LAYERS,
   MOBILE_APP_MODULES,
-  MOBILE_APP_PROFILE,
+  buildDynamicMobileProfile,
+  mergeMobileIntegrations,
   type MobileAppAC,
   type MobileAppConfig,
   type MobileAppGate,
@@ -48,6 +54,7 @@ import { MobileAppInputTab } from './MobileAppInputTab';
 import { MobileAppLoopTab } from './MobileAppLoopTab';
 import { MobileAppOutputTab } from './MobileAppOutputTab';
 import { MobileAppStagingTab } from './MobileAppStagingTab';
+import { MobileStoreReviewAgent } from './MobileStoreReviewAgent';
 
 interface AppProjectApplicationViewProps {
   applications: ProjectApplication[];
@@ -65,6 +72,7 @@ interface AppProjectApplicationViewProps {
     workflowId: string;
     budgetUsd: number;
     dueDate: string;
+    applicationType?: 'single' | 'multi' | 'mobile';
   }) => void;
   onToggleStatus: (id: string) => void;
   onLaunch: (id: string) => void;
@@ -80,7 +88,8 @@ type WorkspaceTab =
   | 'output'
   | 'spec'
   | 'deployer'
-  | 'projects';
+  | 'projects'
+  | 'review-agent';
 
 const APP_STATUS_STYLE: Record<ApplicationStatus, string> = {
   Active: 'text-emerald-300',
@@ -100,7 +109,9 @@ const STORAGE_KEY = 'elfabrix-mobile-app-workspace-v1';
 
 interface CachedMobileState {
   config?: MobileAppConfig;
+  rawInput?: string;
   acceptedInput?: string;
+  appDomain?: string;
   deployMessages?: DeployAgentMessage[];
   integrations?: MobileAppIntegration[];
   gates?: MobileAppGate[];
@@ -143,12 +154,14 @@ export function AppProjectApplicationView({
       ? cached.config.enabledSkills
       : DEFAULT_MOBILE_SKILL_IDS,
   }));
+  const [rawInput, setRawInput] = useState(cached?.rawInput ?? MOBILE_APP_DEFAULT_RAW_INPUT);
   const [acceptedInput, setAcceptedInput] = useState(cached?.acceptedInput ?? '');
+  const [appDomain, setAppDomain] = useState(cached?.appDomain ?? 'app.elfabrix.io');
   const [deployMessages, setDeployMessages] = useState<DeployAgentMessage[]>(
     Array.isArray(cached?.deployMessages) ? cached.deployMessages : []
   );
-  const [integrations, setIntegrations] = useState<MobileAppIntegration[]>(
-    cached?.integrations ?? MOBILE_APP_INTEGRATIONS
+  const [integrations, setIntegrations] = useState<MobileAppIntegration[]>(() =>
+    mergeMobileIntegrations(cached?.integrations)
   );
   const [gates, setGates] = useState<MobileAppGate[]>(cached?.gates ?? MOBILE_APP_GATES);
   const [acs, setAcs] = useState<MobileAppAC[]>(cached?.acs ?? MOBILE_APP_ACS);
@@ -162,8 +175,24 @@ export function AppProjectApplicationView({
   const [newMemoryTitle, setNewMemoryTitle] = useState('');
   const [newMemoryDetail, setNewMemoryDetail] = useState('');
 
+  // Native SDKs sub-tab state
+  const [sdkSearch, setSdkSearch] = useState('');
+  const [sdkCategory, setSdkCategory] = useState('All');
+  const [sdkEnabledOnly, setSdkEnabledOnly] = useState(false);
+  const [envCopied, setEnvCopied] = useState(false);
+  const [showAddSdk, setShowAddSdk] = useState(false);
+  const [customSdkName, setCustomSdkName] = useState('');
+  const [customSdkCategory, setCustomSdkCategory] = useState('Custom SDK');
+  const [customSdkDesc, setCustomSdkDesc] = useState('');
+  const [customSdkModule, setCustomSdkModule] = useState('app.design_system');
+  const [customSdkEnvKeys, setCustomSdkEnvKeys] = useState('');
+
+  // Reset confirmation
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | ApplicationStatus>('All');
+  const [scopeFilter, setScopeFilter] = useState<'all' | 'mobile' | 'other'>('all');
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState('');
   const [owner, setOwner] = useState('Mobile Team');
@@ -178,7 +207,9 @@ export function AppProjectApplicationView({
     try {
       const next: CachedMobileState = {
         config,
+        rawInput,
         acceptedInput,
+        appDomain,
         deployMessages,
         integrations,
         gates,
@@ -225,6 +256,8 @@ export function AppProjectApplicationView({
       configuration: 'Synced from A. App Brief advisor.',
       availability: 'Optional',
       enabled: true,
+      envKeys: item.envKeys,
+      storeDisclosure: item.storeDisclosure,
     };
     const next = [...integrations, added];
     setIntegrations(next);
@@ -237,9 +270,77 @@ export function AppProjectApplicationView({
     persistWorkspace({ integrations: next });
   };
 
-  const advanceGate = (stage: number) => {
+  const handleEnableEssentials = () => {
+    const next = integrations.map((ig) =>
+      ig.priority === 'Essential' ? { ...ig, enabled: true } : ig
+    );
+    setIntegrations(next);
+    persistWorkspace({ integrations: next });
+  };
+
+  const handleDisableOptional = () => {
+    const next = integrations.map((ig) =>
+      ig.priority === 'Optional' ? { ...ig, enabled: false } : ig
+    );
+    setIntegrations(next);
+    persistWorkspace({ integrations: next });
+  };
+
+  const handleAddCustomSdk = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customSdkName.trim() || !customSdkDesc.trim()) return;
+    const parsedEnv = customSdkEnvKeys
+      .split(',')
+      .map((s) => s.trim().toUpperCase().replace(/[^A-Z0-9_]/g, ''))
+      .filter(Boolean);
+    const created: MobileAppIntegration = {
+      id: `ma-custom-${Date.now()}`,
+      name: customSdkName.trim(),
+      category: customSdkCategory.trim() || 'Custom SDK',
+      description: customSdkDesc.trim(),
+      purpose: 'Custom mobile integration added in App Spec.',
+      recommendedUse: 'Project-specific Android/iOS capability.',
+      targetModules: [customSdkModule],
+      technicalRequirements: parsedEnv.length > 0 ? `Set ${parsedEnv.join(', ')} in CI secrets.` : 'No env keys specified.',
+      compatibility: 'Unverified',
+      pricing: 'Free',
+      priority: 'Optional',
+      securityNotes: 'Verify store privacy disclosures and keep private credentials server-side.',
+      configuration: 'Custom SDK entry.',
+      availability: 'Needs Setup',
+      enabled: true,
+      envKeys: parsedEnv.length > 0 ? parsedEnv : undefined,
+    };
+    const next = [created, ...integrations];
+    setIntegrations(next);
+    persistWorkspace({ integrations: next });
+    setCustomSdkName('');
+    setCustomSdkDesc('');
+    setCustomSdkEnvKeys('');
+    setShowAddSdk(false);
+  };
+
+  const handleRemoveCustomSdk = (id: string) => {
+    const next = integrations.filter((ig) => ig.id !== id);
+    setIntegrations(next);
+    persistWorkspace({ integrations: next });
+  };
+
+  const advanceGate = (stage: number, options?: { override?: boolean }) => {
+    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
     const next: MobileAppGate[] = gates.map((g) => {
-      if (g.stage === stage) return { ...g, status: 'Completed' };
+      if (g.stage === stage) {
+        return {
+          ...g,
+          status: 'Completed',
+          ...(g.requiresHumanApproval || stage === 6
+            ? {
+                approvedBy: 'Human Reviewer',
+                approvedAt: options?.override ? `${stamp} (Early Override)` : stamp,
+              }
+            : {}),
+        };
+      }
       if (g.stage === stage + 1 && g.status === 'Pending') {
         return {
           ...g,
@@ -250,6 +351,33 @@ export function AppProjectApplicationView({
     });
     setGates(next);
     persistWorkspace({ gates: next });
+  };
+
+  const resetGates = () => {
+    setGates(MOBILE_APP_GATES);
+    persistWorkspace({ gates: MOBILE_APP_GATES });
+  };
+
+  const handleResetWorkspace = () => {
+    setConfig({
+      ...DEFAULT_MOBILE_APP_CONFIG,
+      enabledSkills: DEFAULT_MOBILE_SKILL_IDS,
+    });
+    setRawInput(MOBILE_APP_DEFAULT_RAW_INPUT);
+    setAcceptedInput('');
+    setAppDomain('app.elfabrix.io');
+    setDeployMessages([]);
+    setIntegrations(MOBILE_APP_INTEGRATIONS);
+    setGates(MOBILE_APP_GATES);
+    setAcs(MOBILE_APP_ACS);
+    setMemoryLayers(MOBILE_APP_MEMORY_LAYERS);
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem('elfabrix-mobile-deploy-settings-v1');
+    } catch {
+      // ignore storage errors
+    }
+    setResetConfirmOpen(false);
   };
 
   const cycleAcVerdict = (id: string) => {
@@ -287,10 +415,55 @@ export function AppProjectApplicationView({
     setNewMemoryDetail('');
   };
 
-  const enabledIntegrationIds = useMemo(
-    () => integrations.filter((i) => i.enabled).map((i) => i.id),
+  const enabledIntegrations = useMemo(
+    () => integrations.filter((i) => i.enabled),
     [integrations]
   );
+
+  const enabledIntegrationIds = useMemo(
+    () => enabledIntegrations.map((i) => i.id),
+    [enabledIntegrations]
+  );
+
+  const activeEnvKeys = useMemo(() => {
+    const keys = new Set<string>();
+    enabledIntegrations.forEach((ig) => {
+      ig.envKeys?.forEach((k) => keys.add(k));
+    });
+    return Array.from(keys);
+  }, [enabledIntegrations]);
+
+  const activeDisclosureCount = useMemo(
+    () => enabledIntegrations.filter((ig) => ig.storeDisclosure).length,
+    [enabledIntegrations]
+  );
+
+  const sdkCategories = useMemo(() => {
+    const cats = new Set<string>(['All']);
+    integrations.forEach((ig) => cats.add(ig.category));
+    return Array.from(cats);
+  }, [integrations]);
+
+  const filteredIntegrations = useMemo(() => {
+    const q = sdkSearch.trim().toLowerCase();
+    return integrations.filter((ig) => {
+      if (sdkEnabledOnly && !ig.enabled) return false;
+      if (sdkCategory !== 'All' && ig.category !== sdkCategory) return false;
+      if (
+        q &&
+        !ig.name.toLowerCase().includes(q) &&
+        !ig.category.toLowerCase().includes(q) &&
+        !ig.description.toLowerCase().includes(q) &&
+        !ig.targetModules.some((m) => m.toLowerCase().includes(q)) &&
+        !(ig.envKeys?.some((k) => k.toLowerCase().includes(q)) ?? false)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [integrations, sdkSearch, sdkCategory, sdkEnabledOnly]);
+
+  const dynamicProfile = useMemo(() => buildDynamicMobileProfile(config), [config]);
 
   const filteredModules = useMemo(() => {
     const q = moduleSearch.trim().toLowerCase();
@@ -304,21 +477,33 @@ export function AppProjectApplicationView({
     );
   }, [moduleSearch]);
 
+  const mobileAppCount = useMemo(
+    () => applications.filter((a) => a.applicationType === 'mobile').length,
+    [applications]
+  );
+  const activeOrStagingCount = useMemo(
+    () => applications.filter((a) => a.status === 'Active' || a.status === 'Staging').length,
+    [applications]
+  );
+
   const filteredApps = useMemo(() => {
     const q = search.trim().toLowerCase();
     return applications.filter((app) => {
       if (statusFilter !== 'All' && app.status !== statusFilter) return false;
+      if (scopeFilter === 'mobile' && app.applicationType !== 'mobile') return false;
+      if (scopeFilter === 'other' && app.applicationType === 'mobile') return false;
       if (
         q &&
         !app.name.toLowerCase().includes(q) &&
         !app.code.toLowerCase().includes(q) &&
-        !app.owner.toLowerCase().includes(q)
+        !app.owner.toLowerCase().includes(q) &&
+        !app.summary.toLowerCase().includes(q)
       ) {
         return false;
       }
       return true;
     });
-  }, [applications, search, statusFilter]);
+  }, [applications, search, statusFilter, scopeFilter]);
 
   const agentNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -338,6 +523,7 @@ export function AppProjectApplicationView({
     { id: 'spec', label: 'F. App Spec' },
     { id: 'deployer', label: 'G. Store Deploy' },
     { id: 'projects', label: `H. Apps (${applications.length})` },
+    { id: 'review-agent', label: 'I. Review Agent' },
   ];
 
   const handleProjectSubmit = (e: React.FormEvent) => {
@@ -355,6 +541,7 @@ export function AppProjectApplicationView({
       workflowId: workflowId || workflows[0]?.id || '',
       budgetUsd: Math.max(200, budgetUsd),
       dueDate: dueDate.trim() || 'TBD',
+      applicationType: 'mobile',
     });
     setName('');
     setSummary('');
@@ -376,6 +563,14 @@ export function AppProjectApplicationView({
         </div>
 
         <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setResetConfirmOpen(true)}
+            className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44]/85 border border-white/15 text-slate-300 hover:text-white hover:border-rose-400/40 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Reset Workspace
+          </button>
           <button
             type="button"
             onClick={() => setTab('output')}
@@ -421,6 +616,11 @@ export function AppProjectApplicationView({
       {tab === 'input' && (
         <MobileAppInputTab
           config={config}
+          rawInput={rawInput}
+          onRawInputChange={(text) => {
+            setRawInput(text);
+            persistWorkspace({ rawInput: text });
+          }}
           onUpdateConfig={handleUpdateConfig}
           acceptedText={acceptedInput}
           onAccepted={(text) => {
@@ -435,6 +635,7 @@ export function AppProjectApplicationView({
       {tab === 'routing' && (
         <MobileAppLoopTab
           config={config}
+          integrations={integrations}
           routes={routes}
           onUpdateRouteModel={onUpdateRouteModel}
           onToggleFallback={onToggleFallback}
@@ -443,7 +644,13 @@ export function AppProjectApplicationView({
       )}
 
       {tab === 'gates' && (
-        <MobileAppStagingTab gates={gates} onAdvanceGate={advanceGate} />
+        <MobileAppStagingTab
+          gates={gates}
+          passedAcs={passedAcs}
+          totalAcs={acs.length}
+          onAdvanceGate={advanceGate}
+          onResetGates={resetGates}
+        />
       )}
 
       {tab === 'quality' && (
@@ -519,6 +726,7 @@ export function AppProjectApplicationView({
         <MobileAppOutputTab
           config={config}
           acceptedInput={acceptedInput}
+          appDomain={appDomain}
           integrations={integrations}
           gates={gates}
           acs={acs}
@@ -541,7 +749,7 @@ export function AppProjectApplicationView({
               {[
                 { id: 'memory' as const, label: 'Memory' },
                 { id: 'specification' as const, label: 'Full Spec & Modules' },
-                { id: 'integrations' as const, label: `Native SDKs (${enabledIntegrationIds.length})` },
+                { id: 'integrations' as const, label: `Native SDKs (${enabledIntegrationIds.length}/${integrations.length})` },
               ].map((sub) => (
                 <button
                   key={sub.id}
@@ -695,17 +903,17 @@ export function AppProjectApplicationView({
                   </span>
                 </div>
                 <p className="text-xs text-slate-200 leading-relaxed">
-                  <strong className="text-slate-400">Experience Target:</strong> {MOBILE_APP_PROFILE.identity}
+                  <strong className="text-slate-400">Experience Target:</strong> {dynamicProfile.identity}
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-2 text-[11.5px] pt-3 border-t border-white/[0.07]">
-                  <div><strong className="text-slate-400">Platforms:</strong> <span className="text-slate-200">{MOBILE_APP_PROFILE.platforms}</span></div>
-                  <div><strong className="text-slate-400">Permissions:</strong> <span className="text-amber-200">{MOBILE_APP_PROFILE.permissions}</span></div>
-                  <div><strong className="text-slate-400">Storage:</strong> <span className="text-slate-200">{MOBILE_APP_PROFILE.storage}</span></div>
-                  <div><strong className="text-slate-400">Push Notifications:</strong> <span className="text-slate-200">{MOBILE_APP_PROFILE.notifications}</span></div>
-                  <div><strong className="text-slate-400">Accessibility:</strong> <span className="text-slate-200">{MOBILE_APP_PROFILE.accessibility}</span></div>
-                  <div><strong className="text-slate-400">Signing:</strong> <span className="text-slate-200">{MOBILE_APP_PROFILE.signing}</span></div>
-                  <div className="md:col-span-2"><strong className="text-slate-400">Store Assets:</strong> <span className="text-slate-200">{MOBILE_APP_PROFILE.storeAssets}</span></div>
-                  <div className="md:col-span-2"><strong className="text-slate-400">Never:</strong> <span className="text-rose-200">{MOBILE_APP_PROFILE.never}</span></div>
+                  <div><strong className="text-slate-400">Platforms:</strong> <span className="text-slate-200">{dynamicProfile.platforms}</span></div>
+                  <div><strong className="text-slate-400">Permissions:</strong> <span className="text-amber-200">{dynamicProfile.permissions}</span></div>
+                  <div><strong className="text-slate-400">Storage:</strong> <span className="text-slate-200">{dynamicProfile.storage}</span></div>
+                  <div><strong className="text-slate-400">Push Notifications:</strong> <span className="text-slate-200">{dynamicProfile.notifications}</span></div>
+                  <div><strong className="text-slate-400">Accessibility:</strong> <span className="text-slate-200">{dynamicProfile.accessibility}</span></div>
+                  <div><strong className="text-slate-400">Signing:</strong> <span className="text-slate-200">{dynamicProfile.signing}</span></div>
+                  <div className="md:col-span-2"><strong className="text-slate-400">Store Assets:</strong> <span className="text-slate-200">{dynamicProfile.storeAssets}</span></div>
+                  <div className="md:col-span-2"><strong className="text-slate-400">Never:</strong> <span className="text-rose-200">{dynamicProfile.never}</span></div>
                 </div>
               </article>
 
@@ -744,39 +952,291 @@ export function AppProjectApplicationView({
           )}
 
           {specSubTab === 'integrations' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {integrations.map((ig) => (
-                <section key={ig.id} className="panel-surface rounded-2xl p-5 flex flex-col justify-between gap-3">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-mono text-sky-300">{ig.category}</span>
-                      <span className="text-[10.5px] text-slate-400">
-                        {ig.compatibility} · {ig.pricing} · {ig.priority}
-                      </span>
+            <div className="space-y-4">
+              {/* Privacy & Env Readiness Summary Strip */}
+              <section className="panel-surface rounded-2xl p-4 space-y-3">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <KeyRound className="w-4 h-4 text-sky-300" />
+                      <h3 className="text-sm font-semibold text-white">
+                        Privacy &amp; Environment Readiness
+                      </h3>
                     </div>
-                    <h3 className="text-sm font-bold text-white">{ig.name}</h3>
-                    <p className="text-xs text-slate-300">{ig.description}</p>
-                    <p className="text-[11px] text-slate-400">Security: {ig.securityNotes}</p>
-                    <p className="text-[11px] font-mono text-sky-200/80">
-                      Modules: {ig.targetModules.join(', ')}
+                    <p className="text-xs text-slate-400">
+                      <span className="text-emerald-300 font-semibold tabular-nums">
+                        {enabledIntegrationIds.length} / {integrations.length}
+                      </span>{' '}
+                      SDKs active ·{' '}
+                      <span className="text-sky-300 font-semibold tabular-nums">
+                        {activeDisclosureCount}
+                      </span>{' '}
+                      store disclosures mapped ·{' '}
+                      <span className="text-amber-200 font-semibold tabular-nums">
+                        {activeEnvKeys.length}
+                      </span>{' '}
+                      required <span className="font-mono">.env.example</span> keys
                     </p>
                   </div>
-                  <div className="flex items-center justify-between pt-3 border-t border-white/[0.07]">
-                    <span className="text-[11px] text-slate-400">{ig.availability}</span>
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => toggleIntegration(ig.id)}
-                      className={`px-3 py-1 rounded-lg text-xs font-semibold border transition-colors ${
-                        ig.enabled
-                          ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
-                          : 'bg-[#07122a] border-white/15 text-slate-300 hover:text-white'
-                      }`}
+                      onClick={() => {
+                        const snippet = activeEnvKeys.map((k) => `${k}=`).join('\n');
+                        navigator.clipboard?.writeText(snippet).catch(() => undefined);
+                        setEnvCopied(true);
+                        window.setTimeout(() => setEnvCopied(false), 1800);
+                      }}
+                      disabled={activeEnvKeys.length === 0}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 disabled:opacity-40 inline-flex items-center gap-1.5"
                     >
-                      {ig.enabled ? 'Enabled' : 'Disabled'}
+                      {envCopied ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
+                      {envCopied ? 'Copied Keys' : 'Copy Env Keys'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleEnableEssentials}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/25"
+                    >
+                      Enable Essentials
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDisableOptional}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#07122a] border border-white/15 text-slate-300 hover:text-white"
+                    >
+                      Disable Optional
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddSdk((v) => !v)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 inline-flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Custom SDK
                     </button>
                   </div>
-                </section>
-              ))}
+                </div>
+                {activeEnvKeys.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-2 border-t border-white/[0.07]">
+                    {activeEnvKeys.map((key) => (
+                      <span
+                        key={key}
+                        className="px-2 py-0.5 rounded-md bg-[#060f23] border border-white/10 font-mono text-[10.5px] text-amber-200"
+                      >
+                        {key}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Inline Add Custom Integration Form */}
+              {showAddSdk && (
+                <form onSubmit={handleAddCustomSdk} className="panel-surface rounded-2xl p-5 space-y-3 border border-sky-400/30">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-white">Add Custom Mobile Integration</h3>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddSdk(false)}
+                      className="p-1 rounded-md text-slate-400 hover:text-white"
+                      aria-label="Close custom SDK form"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">Integration Name</label>
+                      <input
+                        type="text"
+                        required
+                        value={customSdkName}
+                        onChange={(e) => setCustomSdkName(e.target.value)}
+                        placeholder="e.g. Stripe Terminal Mobile"
+                        className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">Category</label>
+                      <input
+                        type="text"
+                        value={customSdkCategory}
+                        onChange={(e) => setCustomSdkCategory(e.target.value)}
+                        placeholder="e.g. Payments & Hardware"
+                        className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">Target Module</label>
+                      <select
+                        value={customSdkModule}
+                        onChange={(e) => setCustomSdkModule(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                      >
+                        {MOBILE_APP_MODULES.map((m) => (
+                          <option key={m.moduleId} value={m.moduleId}>{m.name} ({m.moduleId})</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">Description</label>
+                      <input
+                        type="text"
+                        required
+                        value={customSdkDesc}
+                        onChange={(e) => setCustomSdkDesc(e.target.value)}
+                        placeholder="What this SDK adds to Android & Apple builds..."
+                        className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">Env Keys (comma-separated, optional)</label>
+                      <input
+                        type="text"
+                        value={customSdkEnvKeys}
+                        onChange={(e) => setCustomSdkEnvKeys(e.target.value)}
+                        placeholder="STRIPE_PUBLISHABLE_KEY, TERMINAL_API_URL"
+                        className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-sky-400"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddSdk(false)}
+                      className="px-3 py-1.5 rounded-lg text-xs text-slate-300 hover:bg-white/10"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white"
+                    >
+                      Save Custom SDK
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Search & Filter Controls */}
+              <div className="panel-surface rounded-2xl p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="relative flex-1 max-w-md">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="search"
+                      value={sdkSearch}
+                      onChange={(e) => setSdkSearch(e.target.value)}
+                      placeholder="Search SDKs, modules, or env keys..."
+                      className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSdkEnabledOnly((v) => !v)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                      sdkEnabledOnly
+                        ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                        : 'bg-[#07122a] border-white/15 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {sdkEnabledOnly ? 'Showing Enabled Only' : 'Show Enabled Only'}
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {sdkCategories.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setSdkCategory(cat)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                        sdkCategory === cat
+                          ? 'bg-sky-500/25 border-sky-400/45 text-white'
+                          : 'bg-[#07122a] border-white/10 text-slate-400 hover:text-slate-100'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* SDK Cards Grid */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {filteredIntegrations.map((ig) => {
+                  const isCustom = ig.id.startsWith('ma-custom-');
+                  return (
+                    <section key={ig.id} className="panel-surface rounded-2xl p-5 flex flex-col justify-between gap-3">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-mono text-sky-300">{ig.category}</span>
+                          <span className="text-[10.5px] text-slate-400">
+                            {ig.compatibility} · {ig.pricing} · {ig.priority}
+                          </span>
+                        </div>
+                        <h3 className="text-sm font-bold text-white">{ig.name}</h3>
+                        <p className="text-xs text-slate-300">{ig.description}</p>
+                        <p className="text-[11px] text-slate-400">Security: {ig.securityNotes}</p>
+                        <p className="text-[11px] font-mono text-sky-200/80">
+                          Modules: {ig.targetModules.join(', ')}
+                        </p>
+                        {ig.envKeys && ig.envKeys.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1 pt-1">
+                            <span className="text-[10.5px] text-slate-400 mr-1">Env:</span>
+                            {ig.envKeys.map((k) => (
+                              <span
+                                key={k}
+                                className="px-1.5 py-0.5 rounded bg-[#060f23] border border-white/10 font-mono text-[10px] text-amber-200"
+                              >
+                                {k}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {ig.storeDisclosure && (
+                          <div className="rounded-lg bg-[#060f23]/80 border border-white/[0.06] px-2.5 py-2 text-[10.5px] text-slate-300 space-y-0.5 mt-1">
+                            <p><strong className="text-emerald-300">Play Data Safety:</strong> {ig.storeDisclosure.dataSafety}</p>
+                            <p><strong className="text-sky-300">Apple Privacy:</strong> {ig.storeDisclosure.privacyLabel}</p>
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between pt-3 border-t border-white/[0.07]">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] text-slate-400">{ig.availability}</span>
+                          {isCustom && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveCustomSdk(ig.id)}
+                              aria-label={`Remove ${ig.name}`}
+                              className="p-1 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-500/15"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => toggleIntegration(ig.id)}
+                          className={`px-3 py-1 rounded-lg text-xs font-semibold border transition-colors ${
+                            ig.enabled
+                              ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                              : 'bg-[#07122a] border-white/15 text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {ig.enabled ? 'Enabled' : 'Disabled'}
+                        </button>
+                      </div>
+                    </section>
+                  );
+                })}
+                {filteredIntegrations.length === 0 && (
+                  <div className="lg:col-span-2 panel-surface rounded-2xl p-8 text-center text-xs text-slate-400">
+                    No SDKs match your current search or filter.
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -785,21 +1245,51 @@ export function AppProjectApplicationView({
       {tab === 'deployer' && (
         <MobileAppDeployerTab
           config={config}
+          integrations={integrations}
           gates={gates}
+          passedAcs={passedAcs}
+          totalAcs={acs.length}
+          appDomain={appDomain}
+          onAppDomainChange={(domain) => {
+            setAppDomain(domain);
+            persistWorkspace({ appDomain: domain });
+          }}
           messages={deployMessages}
           onUpdateMessages={(next) => {
             setDeployMessages(next);
             persistWorkspace({ deployMessages: next });
           }}
           onUpdateConfig={handleUpdateConfig}
-          onApproveGate6={() => advanceGate(6)}
+          onApproveGate6={(options) => advanceGate(6, options)}
           onNavigateTab={(target) => setTab(target)}
         />
       )}
 
       {tab === 'projects' && (
         <div className="space-y-4">
-          <div className="panel-surface rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          {/* 4-Card KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="kpi-blue rounded-2xl p-4">
+              <p className="text-[11px] font-medium text-sky-200/80">Total Apps</p>
+              <p className="text-2xl font-bold text-white mt-1 tabular-nums">{applications.length}</p>
+            </div>
+            <div className="kpi-emerald rounded-2xl p-4">
+              <p className="text-[11px] font-medium text-emerald-200/80">Mobile Apps</p>
+              <p className="text-2xl font-bold text-white mt-1 tabular-nums">{mobileAppCount}</p>
+            </div>
+            <div className="kpi-purple rounded-2xl p-4">
+              <p className="text-[11px] font-medium text-violet-200/80">Active / Staging</p>
+              <p className="text-2xl font-bold text-white mt-1 tabular-nums">{activeOrStagingCount}</p>
+            </div>
+            <div className="kpi-amber rounded-2xl p-4">
+              <p className="text-[11px] font-medium text-amber-200/80">Enabled Native SDKs</p>
+              <p className="text-2xl font-bold text-white mt-1 tabular-nums">
+                {enabledIntegrationIds.length}/{integrations.length}
+              </p>
+            </div>
+          </div>
+
+          <div className="panel-surface rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-sm">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -812,6 +1302,26 @@ export function AppProjectApplicationView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1 p-1 rounded-xl bg-[#07122a] border border-white/10">
+                {([
+                  { id: 'all' as const, label: 'All' },
+                  { id: 'mobile' as const, label: 'Mobile Apps' },
+                  { id: 'other' as const, label: 'Other' },
+                ]).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setScopeFilter(opt.id)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap ${
+                      scopeFilter === opt.id
+                        ? 'bg-emerald-500/20 text-emerald-100 border border-emerald-400/35'
+                        : 'text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
               <div className="flex items-center gap-1 p-1 rounded-xl bg-[#07122a] border border-white/10">
                 {(['All', 'Active', 'Staging', 'Planning', 'Paused'] as const).map((s) => (
                   <button
@@ -836,6 +1346,7 @@ export function AppProjectApplicationView({
                     applications.map((a) => ({
                       Code: a.code,
                       Name: a.name,
+                      Type: a.applicationType ?? 'multi',
                       Owner: a.owner,
                       Status: a.status,
                       Workflow: a.workflowName,
@@ -858,8 +1369,13 @@ export function AppProjectApplicationView({
                 <section key={app.id} className="panel-surface rounded-2xl p-5 flex flex-col gap-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2 text-[11.5px] text-slate-400">
+                      <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-slate-400">
                         <span className="font-mono text-sky-300">{app.code}</span>
+                        {app.applicationType === 'mobile' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-500/18 border border-sky-400/35 text-[10px] font-semibold text-sky-200">
+                            <Smartphone className="w-3 h-3" /> Mobile App
+                          </span>
+                        )}
                         <span>·</span>
                         <span>{app.owner}</span>
                         <span>·</span>
@@ -952,6 +1468,18 @@ export function AppProjectApplicationView({
         </div>
       )}
 
+      {tab === 'review-agent' && (
+        <MobileStoreReviewAgent
+          config={config}
+          appDomain={appDomain}
+          acceptedInput={acceptedInput}
+          integrations={integrations}
+          gates={gates}
+          acs={acs}
+          onNavigateTab={(target) => setTab(target)}
+        />
+      )}
+
       {/* Module Inspector Drawer */}
       {selectedModule && (
         <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/65 backdrop-blur-xs">
@@ -1041,29 +1569,38 @@ export function AppProjectApplicationView({
                 </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                <select
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as ApplicationStatus)}
-                  className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
-                >
-                  <option value="Planning">Planning</option>
-                  <option value="Staging">Staging</option>
-                  <option value="Active">Active</option>
-                </select>
-                <input
-                  type="number"
-                  min={200}
-                  step={50}
-                  value={budgetUsd}
-                  onChange={(e) => setBudgetUsd(Number(e.target.value))}
-                  className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white tabular-nums focus:outline-none focus:border-sky-400"
-                />
-                <input
-                  type="text"
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
-                />
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Status</label>
+                  <select
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value as ApplicationStatus)}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
+                  >
+                    <option value="Planning">Planning</option>
+                    <option value="Staging">Staging</option>
+                    <option value="Active">Active</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Budget (USD)</label>
+                  <input
+                    type="number"
+                    min={200}
+                    step={50}
+                    value={budgetUsd}
+                    onChange={(e) => setBudgetUsd(Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white tabular-nums focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Target Release Date</label>
+                  <input
+                    type="text"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
+                  />
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
@@ -1081,24 +1618,30 @@ export function AppProjectApplicationView({
                   ))}
                 </select>
               </div>
-              <select
-                value={workflowId}
-                onChange={(e) => setWorkflowId(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
-              >
-                {workflows.map((wf) => (
-                  <option key={wf.id} value={wf.id}>
-                    {wf.name} ({wf.category})
-                  </option>
-                ))}
-              </select>
-              <textarea
-                rows={3}
-                value={summary}
-                onChange={(e) => setSummary(e.target.value)}
-                placeholder="Mobile app goal, Android & iOS screens, offline behavior, and store release target..."
-                className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-slate-100 focus:outline-none focus:border-sky-400"
-              />
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Workflow Pipeline</label>
+                <select
+                  value={workflowId}
+                  onChange={(e) => setWorkflowId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
+                >
+                  {workflows.map((wf) => (
+                    <option key={wf.id} value={wf.id}>
+                      {wf.name} ({wf.category})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">App Summary</label>
+                <textarea
+                  rows={3}
+                  value={summary}
+                  onChange={(e) => setSummary(e.target.value)}
+                  placeholder="Mobile app goal, Android & iOS screens, offline behavior, and store release target..."
+                  className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-slate-100 focus:outline-none focus:border-sky-400"
+                />
+              </div>
               <div className="flex justify-end gap-2 pt-2 border-t border-white/[0.08]">
                 <button
                   type="button"
@@ -1115,6 +1658,50 @@ export function AppProjectApplicationView({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Reset Workspace Confirmation Modal */}
+      {resetConfirmOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="w-full max-w-md rounded-2xl bg-[#0b1836] border border-rose-400/35 shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.08]">
+              <h2 className="text-sm font-semibold text-white">Reset App Project Workspace?</h2>
+              <button
+                type="button"
+                onClick={() => setResetConfirmOpen(false)}
+                aria-label="Close reset dialog"
+                className="p-1 rounded text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-xs text-slate-300 leading-relaxed">
+                This restores the default brief, configuration, all 21 SDK defaults, staging gates, AC1–AC8 verdicts, memory records, and deploy settings in this browser. Saved projects in Tab H are not affected.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setResetConfirmOpen(false)}
+                  className="px-4 py-2 rounded-lg text-xs font-medium text-slate-300 hover:bg-white/10"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetWorkspace}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-500"
+                >
+                  Reset Workspace
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

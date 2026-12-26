@@ -1,17 +1,20 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   Lock,
-  Pause,
-  Play,
+  RotateCcw,
   ShieldCheck,
 } from 'lucide-react';
 import type { MobileAppGate } from '../data/mobileAppSpecData';
 
 interface MobileAppStagingTabProps {
   gates: MobileAppGate[];
-  onAdvanceGate: (stage: number) => void;
+  passedAcs: number;
+  totalAcs: number;
+  onAdvanceGate: (stage: number, options?: { override?: boolean }) => void;
+  onResetGates: () => void;
 }
 
 const STATUS_STYLES: Record<MobileAppGate['status'], string> = {
@@ -21,15 +24,29 @@ const STATUS_STYLES: Record<MobileAppGate['status'], string> = {
   Pending: 'border-white/12 bg-[#07122a] text-slate-400',
 };
 
-export function MobileAppStagingTab({ gates, onAdvanceGate }: MobileAppStagingTabProps) {
+export function MobileAppStagingTab({
+  gates,
+  passedAcs,
+  totalAcs,
+  onAdvanceGate,
+  onResetGates,
+}: MobileAppStagingTabProps) {
   const [selectedStage, setSelectedStage] = useState<number>(
     gates.find((g) => g.status === 'In Progress')?.stage ?? gates[0]?.stage ?? 1
   );
-  const [motionLive, setMotionLive] = useState(true);
+  const [overrideChecked, setOverrideChecked] = useState(false);
 
   const selected = gates.find((g) => g.stage === selectedStage) ?? gates[0];
   const completedCount = gates.filter((g) => g.status === 'Completed').length;
   const pct = Math.round((completedCount / gates.length) * 100);
+
+  const prereqIncomplete =
+    selected?.stage === 6 &&
+    (gates.slice(0, 5).some((g) => g.status !== 'Completed') || passedAcs < totalAcs);
+
+  const missingPriorGates = selected
+    ? gates.filter((g) => g.stage < selected.stage && g.status !== 'Completed')
+    : [];
 
   return (
     <div className="space-y-4">
@@ -39,7 +56,7 @@ export function MobileAppStagingTab({ gates, onAdvanceGate }: MobileAppStagingTa
             Android &amp; Apple Store Staging Pipeline (7 Gates)
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Tracks your mobile app from brief and UX flows to signed AAB/IPA candidates, store compliance, and Gate #6 human approval before Play Store or App Store submission.
+            Enforces prerequisite gates and AC1–AC8 device QA before human Gate #6 approval unlocks Play Store or App Store production submission.
           </p>
         </div>
         <div className="flex items-center gap-2.5 shrink-0">
@@ -48,11 +65,14 @@ export function MobileAppStagingTab({ gates, onAdvanceGate }: MobileAppStagingTa
           </span>
           <button
             type="button"
-            onClick={() => setMotionLive((m) => !m)}
+            onClick={() => {
+              setOverrideChecked(false);
+              onResetGates();
+            }}
             className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5"
           >
-            {motionLive ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            {motionLive ? 'Pause Motion' : 'Resume Motion'}
+            <RotateCcw className="w-3.5 h-3.5" />
+            Reset Gates
           </button>
         </div>
       </div>
@@ -60,9 +80,7 @@ export function MobileAppStagingTab({ gates, onAdvanceGate }: MobileAppStagingTa
       <div className="panel-surface rounded-2xl p-5 space-y-4">
         <div className="h-2 rounded-full bg-white/[0.08] overflow-hidden">
           <div
-            className={`h-full rounded-full bg-gradient-to-r from-blue-500 via-sky-400 to-emerald-400 transition-all duration-500 ${
-              motionLive ? 'opacity-100' : 'opacity-80'
-            }`}
+            className="h-full rounded-full bg-gradient-to-r from-blue-500 via-sky-400 to-emerald-400 transition-all duration-500"
             style={{ width: `${pct}%` }}
           />
         </div>
@@ -74,7 +92,10 @@ export function MobileAppStagingTab({ gates, onAdvanceGate }: MobileAppStagingTa
               <button
                 key={gate.stage}
                 type="button"
-                onClick={() => setSelectedStage(gate.stage)}
+                onClick={() => {
+                  setSelectedStage(gate.stage);
+                  setOverrideChecked(false);
+                }}
                 className={`text-left rounded-xl border p-3 transition-all flex flex-col justify-between gap-2 ${
                   STATUS_STYLES[gate.status]
                 } ${isSelected ? 'ring-2 ring-sky-400/70' : ''}`}
@@ -120,12 +141,21 @@ export function MobileAppStagingTab({ gates, onAdvanceGate }: MobileAppStagingTa
               <p className="text-xs text-slate-300 mt-1.5 leading-relaxed max-w-2xl">
                 {selected.summary}
               </p>
+              {selected.approvedAt && (
+                <p className="text-[11px] font-mono text-emerald-300 mt-2">
+                  Signed off by {selected.approvedBy ?? 'Human Reviewer'} · {selected.approvedAt}
+                </p>
+              )}
             </div>
             {selected.status !== 'Completed' ? (
               <button
                 type="button"
-                onClick={() => onAdvanceGate(selected.stage)}
-                className={`px-4 py-2 rounded-lg text-xs font-semibold shrink-0 inline-flex items-center gap-1.5 ${
+                disabled={prereqIncomplete && !overrideChecked}
+                onClick={() => {
+                  onAdvanceGate(selected.stage, { override: prereqIncomplete && overrideChecked });
+                  setOverrideChecked(false);
+                }}
+                className={`px-4 py-2 rounded-lg text-xs font-semibold shrink-0 inline-flex items-center gap-1.5 disabled:opacity-45 ${
                   selected.requiresHumanApproval
                     ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 hover:brightness-110'
                     : 'bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 hover:brightness-110'
@@ -140,6 +170,35 @@ export function MobileAppStagingTab({ gates, onAdvanceGate }: MobileAppStagingTa
               </span>
             )}
           </div>
+
+          {selected.status !== 'Completed' && (prereqIncomplete || missingPriorGates.length > 0) && (
+            <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 p-3.5 text-xs text-amber-100 space-y-2">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold text-amber-200">Prerequisite Checks Incomplete</p>
+                  <p className="text-[11.5px] text-amber-100/90 mt-0.5">
+                    {missingPriorGates.length > 0 &&
+                      `Pending gate(s): ${missingPriorGates.map((g) => `#${g.stage}`).join(', ')}. `}
+                    {selected.stage === 6 &&
+                      passedAcs < totalAcs &&
+                      `Device QA passed ${passedAcs}/${totalAcs} checks (AC1–AC8).`}
+                  </p>
+                </div>
+              </div>
+              {selected.stage === 6 && (
+                <label className="inline-flex items-center gap-2 text-[11.5px] text-amber-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={overrideChecked}
+                    onChange={(e) => setOverrideChecked(e.target.checked)}
+                    className="accent-amber-400 rounded"
+                  />
+                  Acknowledge early override and authorize Gate #6 anyway
+                </label>
+              )}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3 border-t border-white/[0.08] text-xs">
             <div className="rounded-xl bg-[#07122a] border border-white/[0.07] p-4">

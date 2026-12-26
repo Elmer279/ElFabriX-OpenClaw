@@ -11,12 +11,14 @@ import {
   MOBILE_APP_MODULES,
   MOBILE_BUILD_LOOP_STEPS,
   type MobileAppConfig,
+  type MobileAppIntegration,
   type MobileAppModule,
 } from '../data/mobileAppSpecData';
 import type { ModelRoute } from '../types';
 
 interface MobileAppLoopTabProps {
   config: MobileAppConfig;
+  integrations: MobileAppIntegration[];
   routes: ModelRoute[];
   onUpdateRouteModel: (id: string, model: string) => void;
   onToggleFallback: (id: string) => void;
@@ -33,16 +35,17 @@ const ACCENT_COLORS: Record<MobileAppModule['accent'], string> = {
 };
 
 const MODEL_CHOICES = [
-  'gemini-2.5-pro',
-  'gemini-2.5-flash',
+  'gemini-helium',
+  'gemini-4-neon',
+  'gemini-4-carbon',
+  'gemini-3.5-flash-lite',
   'claude-sonnet-4',
   'gpt-4.1',
-  'llama-3.3-70b',
-  'mistral-large-latest',
 ];
 
 export function MobileAppLoopTab({
   config,
+  integrations,
   routes,
   onUpdateRouteModel,
   onToggleFallback,
@@ -53,6 +56,13 @@ export function MobileAppLoopTab({
   const [traceLog, setTraceLog] = useState<string[]>([
     `[${config.bundleId}] Ready to simulate Android API ${config.minAndroidApi}+ & iOS ${config.minIosVersion}+ build cycle.`,
   ]);
+
+  useEffect(() => {
+    if (simRunning) return;
+    setTraceLog([
+      `[${config.bundleId}] Ready to simulate Android API ${config.minAndroidApi}+ & iOS ${config.minIosVersion}+ build cycle (${integrations.filter((i) => i.enabled).length} SDKs active).`,
+    ]);
+  }, [config.bundleId, config.minAndroidApi, config.minIosVersion, integrations, simRunning]);
 
   useEffect(() => {
     if (!simRunning) return;
@@ -76,6 +86,7 @@ export function MobileAppLoopTab({
   }, [simRunning, activeStepIdx, config.bundleId]);
 
   const activeStep = MOBILE_BUILD_LOOP_STEPS[activeStepIdx];
+  const activeModuleIds = new Set<string>(activeStep.moduleIds);
 
   return (
     <div className="space-y-4">
@@ -274,6 +285,7 @@ export function MobileAppLoopTab({
             </p>
             <p>Android: <strong className="text-white">API {config.minAndroidApi}+ (AAB)</strong></p>
             <p>Apple iOS: <strong className="text-white">iOS {config.minIosVersion}+ (IPA)</strong></p>
+            <p>Active SDKs: <strong className="text-sky-300">{integrations.filter((i) => i.enabled).length} / {integrations.length}</strong></p>
             <p className="text-slate-400">Production submission locked at Gate #6.</p>
           </div>
         </aside>
@@ -286,28 +298,40 @@ export function MobileAppLoopTab({
             Core Mobile App Architecture Modules (6)
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
-            Covers UI/accessibility, navigation/deep links, offline/secure storage, API sync, native bridges, and store compliance. Click any module to inspect details.
+            Active module(s) highlight for the selected build step. Each card shows how many enabled SDK integrations bind to it.
           </p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-          {MOBILE_APP_MODULES.map((mod) => (
-            <button
-              key={mod.id}
-              type="button"
-              onClick={() => onInspectModule(mod)}
-              className="text-left rounded-xl bg-[#07122a] border border-white/[0.08] hover:border-sky-400/45 p-4 transition-colors space-y-2"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[11px]" style={{ color: ACCENT_COLORS[mod.accent] }}>
-                  {mod.moduleId}
-                </span>
-                <span className="text-[10.5px] text-slate-400">{mod.role}</span>
-              </div>
-              <h4 className="text-sm font-bold text-white">{mod.name}</h4>
-              <p className="text-[11.5px] text-slate-400 leading-relaxed">{mod.description}</p>
-              <p className="text-[10.5px] text-amber-200/90">Guardrail: {mod.guardrail}</p>
-            </button>
-          ))}
+          {MOBILE_APP_MODULES.map((mod) => {
+            const isActiveMod = activeModuleIds.has(mod.moduleId);
+            const boundActive = integrations.filter(
+              (ig) => ig.enabled && ig.targetModules.includes(mod.moduleId)
+            ).length;
+            return (
+              <button
+                key={mod.id}
+                type="button"
+                onClick={() => onInspectModule(mod)}
+                className={`text-left rounded-xl border p-4 transition-all space-y-2 ${
+                  isActiveMod
+                    ? 'bg-sky-500/10 border-sky-400/55 ring-1 ring-sky-400/35'
+                    : 'bg-[#07122a] border-white/[0.08] hover:border-sky-400/45'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px]" style={{ color: ACCENT_COLORS[mod.accent] }}>
+                    {mod.moduleId}
+                  </span>
+                  <span className="text-[10.5px] font-mono text-emerald-300/90">
+                    {boundActive} SDK{boundActive === 1 ? '' : 's'} on
+                  </span>
+                </div>
+                <h4 className="text-sm font-bold text-white">{mod.name}</h4>
+                <p className="text-[11.5px] text-slate-400 leading-relaxed">{mod.description}</p>
+                <p className="text-[10.5px] text-amber-200/90">Guardrail: {mod.guardrail}</p>
+              </button>
+            );
+          })}
         </div>
       </section>
 

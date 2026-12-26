@@ -19,7 +19,7 @@ const ROLES: AgentRole[] = [
 ];
 
 const PROVIDERS: Partial<Record<ModelProvider, string[]>> = {
-  Google: ['Gemini 2.5 Pro', 'Gemini 2.5 Flash'],
+  Google: ['gemini-helium', 'Gemini 2.5 Pro', 'Gemini 2.5 Flash'],
   Anthropic: ['Claude 3.7 Sonnet', 'Claude 3.5 Haiku'],
   OpenAI: ['GPT-4.1', 'GPT-4.1 Mini'],
   Meta: ['Llama 3.3 70B'],
@@ -35,6 +35,10 @@ const AVAILABLE_TOOLS = [
   'Vector KB',
   'Workflow Bus',
   'Task Queue',
+  'Web Search & URL Scraper',
+  'EAS / Fastlane Store Submit',
+  'Play & App Store Compliance',
+  'Google Workspace API',
 ];
 
 export function DeployAgentModal({
@@ -501,18 +505,27 @@ export function TriggerWorkflowModal({
 
 export function AgentInspectorDrawer({
   agent,
+  workflows = [],
+  tasks = [],
   onClose,
   onToggleStatus,
   onRunTest,
   onDelete,
 }: {
   agent: AgentRecord | null;
+  workflows?: WorkflowPipeline[];
+  tasks?: AgentTask[];
   onClose: () => void;
   onToggleStatus: (id: string) => void;
   onRunTest: (id: string) => void;
   onDelete: (id: string) => void;
 }) {
   if (!agent) return null;
+
+  const linkedWorkflows = workflows.filter((wf) =>
+    wf.steps.some((step) => step.agentId === agent.id)
+  );
+  const linkedTasks = tasks.filter((t) => t.agentId === agent.id);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-xs">
@@ -557,9 +570,9 @@ export function AgentInspectorDrawer({
               </p>
             </div>
             <div className="p-3.5 rounded-xl bg-[#07122a] border border-white/[0.08]">
-              <p className="text-[11px] text-slate-400">Monthly Spend</p>
+              <p className="text-[11px] text-slate-400">Concurrency</p>
               <p className="text-xl font-bold text-white tabular-nums mt-0.5">
-                ${agent.monthlyCostUsd}
+                {agent.concurrency}
               </p>
             </div>
           </div>
@@ -580,14 +593,58 @@ export function AgentInspectorDrawer({
                 <span className="text-slate-100">{agent.memoryScope}</span>
               </div>
               <div className="py-2.5 flex justify-between">
-                <span className="text-slate-400">Max Concurrency</span>
-                <span className="tabular-nums text-slate-100">{agent.concurrency} workers</span>
+                <span className="text-slate-400">Last Active</span>
+                <span className="text-slate-100">{agent.lastActive}</span>
               </div>
               <div className="py-2.5 flex justify-between">
                 <span className="text-slate-400">Temperature</span>
                 <span className="font-mono tabular-nums text-slate-100">{agent.temperature}</span>
               </div>
             </div>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-slate-300">
+              Synced Workflows ({linkedWorkflows.length})
+            </p>
+            {linkedWorkflows.length > 0 ? (
+              <div className="space-y-1.5">
+                {linkedWorkflows.map((wf) => (
+                  <div
+                    key={wf.id}
+                    className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/[0.08] text-xs flex items-center justify-between gap-2"
+                  >
+                    <span className="text-slate-100 truncate">{wf.name}</span>
+                    <span className="text-[11px] text-sky-300 shrink-0">{wf.category}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400">Not assigned to a workflow pipeline yet.</p>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-slate-300">
+              Linked Tasks ({linkedTasks.length})
+            </p>
+            {linkedTasks.length > 0 ? (
+              <div className="space-y-1.5">
+                {linkedTasks.map((t) => (
+                  <div
+                    key={t.id}
+                    className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/[0.08] text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-100 truncate">{t.title}</span>
+                      <span className="text-[11px] text-slate-300 shrink-0">{t.status}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400">No active or queued tasks assigned.</p>
+            )}
           </div>
 
           <div className="space-y-2">

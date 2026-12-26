@@ -23,13 +23,14 @@ import {
   SettingsView,
   ProviderDiscoveryView,
   TaskQueueView,
-  TokenSpendView,
   WorkflowsView,
 } from './components/ModulesViews';
 import { OverviewView } from './components/OverviewView';
 import { AgentProjectApplicationView } from './components/AgentProjectApplicationView';
 import { AppProjectApplicationView } from './components/AppProjectApplicationView';
 import { ProjectApplicationsView } from './components/ProjectApplicationsView';
+import { PlatformArchitectureView } from './components/PlatformArchitectureView';
+import { isArchitectureSection } from './data/architectureData';
 import { Sidebar } from './components/Sidebar';
 import {
   INITIAL_ACTIVITY,
@@ -102,6 +103,13 @@ function loadLocalFallback(): PersistedState | null {
       parsed.settings.providerDiscoveryIntervalMinutes ??= 60;
       parsed.settings.providerDiscoveryApprovalRequired ??= true;
     }
+    if (Array.isArray(parsed?.notifications)) {
+      parsed.notifications = parsed.notifications.map((n) =>
+        (n as { section?: string }).section === 'spend'
+          ? { ...n, section: 'app-application' as NavSection }
+          : n
+      );
+    }
     return parsed;
   } catch {
     return null;
@@ -117,6 +125,7 @@ function nowTimeLabel(): string {
 
 export default function App() {
   const fallback = loadLocalFallback();
+  const [taskWorkflowFilter, setTaskWorkflowFilter] = useState<string>('All');
 
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -754,9 +763,14 @@ export default function App() {
             {activeSection === 'agents' && (
               <AgentRegistryView
                 agents={agents}
+                tasks={tasks}
+                workflows={workflows}
                 onOpenDeploy={() => setDeployOpen(true)}
                 onInspect={(agent) => setInspectedAgentId(agent.id)}
                 onToggleStatus={handleToggleAgentStatus}
+                onRunTest={handleRunAgentTest}
+                onOpenWorkflows={() => setActiveSection('workflows')}
+                onOpenTasks={() => setActiveSection('tasks')}
               />
             )}
 
@@ -811,13 +825,20 @@ export default function App() {
             {activeSection === 'workflows' && (
               <WorkflowsView
                 workflows={workflows}
+                tasks={tasks}
                 onTriggerPipeline={handleTriggerPipeline}
+                onOpenTasksForWorkflow={(workflowName) => {
+                  setTaskWorkflowFilter(workflowName);
+                  setActiveSection('tasks');
+                }}
               />
             )}
 
             {activeSection === 'tasks' && (
               <TaskQueueView
                 tasks={tasks}
+                workflows={workflows}
+                initialWorkflowFilter={taskWorkflowFilter}
                 onOpenNewTask={() => setTaskModalOpen(true)}
                 onUpdateStatus={handleUpdateTaskStatus}
                 onDeleteTask={handleDeleteTask}
@@ -844,20 +865,11 @@ export default function App() {
               <EvaluationsView evals={INITIAL_EVALS} />
             )}
 
-            {activeSection === 'spend' && (
-              <TokenSpendView
-                agents={agents}
-                budgetUsd={settings.monthlyBudgetUsd}
-                onChangeBudget={(monthlyBudgetUsd) => {
-                  void handleSaveSettings({ ...settings, monthlyBudgetUsd });
-                }}
-              />
-            )}
-
             {activeSection === 'tools' && (
               <MemoryToolsView
                 tools={tools}
                 onToggleRoleTool={handleToggleRoleTool}
+                onNavigateSection={(section) => setActiveSection(section)}
               />
             )}
 
@@ -877,6 +889,37 @@ export default function App() {
                 settings={settings}
                 onSave={handleSaveSettings}
                 onResetDefaults={handleResetDefaults}
+              />
+            )}
+
+            {isArchitectureSection(activeSection) && (
+              <PlatformArchitectureView
+                section={activeSection}
+                settings={settings}
+                agents={agents}
+                applications={applications}
+                tasks={tasks}
+                workflows={workflows}
+                routes={routes}
+                tools={tools}
+                activity={activity}
+                evals={INITIAL_EVALS}
+                scheduledRuns={INITIAL_SCHEDULED_RUNS}
+                onNavigate={(section) => setActiveSection(section)}
+                onOpenDeployAgent={() => setDeployOpen(true)}
+                onInspectAgent={(agent) => setInspectedAgentId(agent.id)}
+                onToggleAgentStatus={handleToggleAgentStatus}
+                onRunAgentTest={handleRunAgentTest}
+                onTriggerPipeline={handleTriggerPipeline}
+                onOpenNewTask={() => setTaskModalOpen(true)}
+                onUpdateTaskStatus={handleUpdateTaskStatus}
+                onDeleteTask={handleDeleteTask}
+                onUpdateRouteModel={handleUpdateRouteModel}
+                onToggleFallback={handleToggleFallback}
+                onToggleRoleTool={handleToggleRoleTool}
+                onRefreshApi={hydrateFromApi}
+                onExportSnapshot={handleExportSnapshot}
+                onToast={showToast}
               />
             )}
           </div>
@@ -904,6 +947,8 @@ export default function App() {
       />
       <AgentInspectorDrawer
         agent={inspectedAgent}
+        workflows={workflows}
+        tasks={tasks}
         onClose={() => setInspectedAgentId(null)}
         onToggleStatus={handleToggleAgentStatus}
         onRunTest={handleRunAgentTest}

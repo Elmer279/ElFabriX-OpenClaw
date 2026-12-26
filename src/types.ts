@@ -8,13 +8,22 @@ export type NavSection =
   | 'tasks'
   | 'routing'
   | 'evaluations'
-  | 'spend'
   | 'tools'
   | 'api'
   | 'logs'
   | 'settings'
   | 'provider-discovery'
-  | 'workspace';
+  | 'workspace'
+  | 'arch-agent-core'
+  | 'arch-agent-management'
+  | 'arch-skills-tools'
+  | 'arch-integrations'
+  | 'arch-automation'
+  | 'arch-channels'
+  | 'arch-security'
+  | 'arch-monitoring'
+  | 'arch-storage'
+  | 'arch-development';
 
 export type AgentRole =
   | 'Orchestrator'
@@ -92,7 +101,7 @@ export interface WorkflowStep {
 export interface WorkflowPipeline {
   id: string;
   name: string;
-  category: 'Engineering' | 'Research' | 'Operations' | 'Security';
+  category: 'Engineering' | 'Research' | 'Operations' | 'Security' | 'Discovery' | 'Mobile';
   description: string;
   schedule: string;
   lastRun: string;

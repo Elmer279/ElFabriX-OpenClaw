@@ -13,6 +13,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Search,
   Sliders,
   Smartphone,
   Sparkles,
@@ -60,6 +61,9 @@ const SPELLING_FIXES: Array<[RegExp, string]> = [
   [/\bface\s?id\b/gi, 'Face ID'],
   [/\btouch\s?id\b/gi, 'Touch ID'],
   [/\btestflight\b/gi, 'TestFlight'],
+  [/\bprivacyinfo\.xcprivacy\b/gi, 'PrivacyInfo.xcprivacy'],
+  [/\brevenuecat\b/gi, 'RevenueCat'],
+  [/\bpasskeys\b/gi, 'Passkeys'],
   [/\bac1\b/gi, 'AC1'],
   [/\bac8\b/gi, 'AC8'],
   [/\bqa\b/gi, 'QA'],
@@ -74,6 +78,17 @@ const SKILL_ACCENT: Record<MobileAgenticSkill['accent'], string> = {
   amber: 'text-amber-300 border-amber-400/35 bg-amber-500/12',
   rose: 'text-rose-300 border-rose-400/35 bg-rose-500/12',
 };
+
+const INTEGRATION_CATEGORIES = [
+  'All',
+  'Auth & Security',
+  'Storage & Security',
+  'Sync & Backend',
+  'Engagement & Growth',
+  'Navigation & UX',
+  'Native & AI',
+  'QA & Release',
+] as const;
 
 export function standardizeMobileAppBrief(
   raw: string,
@@ -112,7 +127,7 @@ export function standardizeMobileAppBrief(
   if (analysis) {
     sections.push(
       '',
-      `Agentic Mobile Skills Applied (${activeSkills.length}/${MOBILE_AGENTIC_INPUT_SKILLS.length} · Readiness ${analysis.score.overall}%):`
+      `Agentic Mobile Skills Applied (${activeSkills.length}/${MOBILE_AGENTIC_INPUT_SKILLS.length} · Readiness ${analysis.score.overall}% · ${analysis.source === 'gemini' ? 'Gemini AI' : 'Local Heuristics'}):`
     );
     if (analysis.screensAndGoals.length) {
       sections.push('', 'Decomposed User Flows & Screens:');
@@ -127,7 +142,7 @@ export function standardizeMobileAppBrief(
       analysis.mappedNativeApis.forEach((m) => sections.push(`- ${m}`));
     }
     if (analysis.synthesizedAcs.length) {
-      sections.push('', 'Synthesized Device QA Criteria (AC1–AC6):');
+      sections.push('', 'Synthesized Device QA Criteria (AC1–AC8):');
       analysis.synthesizedAcs.forEach((a) => sections.push(`- ${a}`));
     }
     if (analysis.platformGaps.length) {
@@ -141,13 +156,14 @@ export function standardizeMobileAppBrief(
     'Android & Apple Technical Baseline:',
     `- Package / Bundle ID: ${config.bundleId}`,
     `- Android: API ${config.minAndroidApi}+ · Material 3 · Keystore · FCM · Google Play AAB`,
-    `- Apple iOS: iOS ${config.minIosVersion}+ · HIG · Keychain · APNs · TestFlight / App Store IPA`,
-    '- Security: Hardware-backed token storage, TLS 1.2+ / ATS enforced, zero signing keys in Git.',
+    `- Apple iOS: iOS ${config.minIosVersion}+ · HIG · Keychain · APNs · PrivacyInfo.xcprivacy · TestFlight / App Store IPA`,
+    '- Security: Hardware-backed token storage, TLS 1.2+ / ATS enforced, OSV/MobSF binary scan, zero signing keys in Git.',
     '- Approval gate: Production Play Store & App Store submission locked behind Gate #6 human approval.',
     '',
     'AI Recommendations (Optional Enhancements):',
-    '- [Recommended] Add Maestro automated E2E smoke tests before every TestFlight and Play Internal upload.',
-    '- [Optional] Enable privacy-scrubbed crash telemetry with dSYM and ProGuard symbol uploads.'
+    '- [Recommended] Enable Sign in with Apple + Passkeys if any third-party social login is used.',
+    '- [Recommended] Add Maestro E2E smoke tests (failing CI on error) + Device Cloud screenshots before Gate #6.',
+    '- [Optional] Enable OTA Updates (EAS Update / Shorebird) and RevenueCat for unified subscriptions.'
   );
 
   return sections.join('\n');
@@ -174,6 +190,8 @@ function computeChangedLines(original: string, enhanced: string) {
 
 interface MobileAppInputTabProps {
   config: MobileAppConfig;
+  rawInput: string;
+  onRawInputChange: (text: string) => void;
   onUpdateConfig: (patch: Partial<MobileAppConfig>) => void;
   acceptedText: string;
   onAccepted: (text: string) => void;
@@ -196,6 +214,8 @@ function loadVersions(): MobileInputVersion[] {
 
 export function MobileAppInputTab({
   config,
+  rawInput,
+  onRawInputChange,
   onUpdateConfig,
   acceptedText,
   onAccepted,
@@ -207,17 +227,17 @@ export function MobileAppInputTab({
     [config.enabledSkills]
   );
 
-  const [rawInput, setRawInput] = useState(MOBILE_APP_DEFAULT_RAW_INPUT);
   const [analysis, setAnalysis] = useState<MobileInputAnalysis>(() =>
-    runMobileAgenticInputSkills(MOBILE_APP_DEFAULT_RAW_INPUT, config, activeSkills)
+    runMobileAgenticInputSkills(rawInput, config, activeSkills)
   );
   const [enhancedDraft, setEnhancedDraft] = useState(() => {
     if (acceptedText) return acceptedText;
-    const init = runMobileAgenticInputSkills(MOBILE_APP_DEFAULT_RAW_INPUT, config, activeSkills);
-    return standardizeMobileAppBrief(MOBILE_APP_DEFAULT_RAW_INPUT, config, init);
+    const init = runMobileAgenticInputSkills(rawInput, config, activeSkills);
+    return standardizeMobileAppBrief(rawInput, config, init);
   });
 
   const [pipelineRunning, setPipelineRunning] = useState(false);
+  const [aiEnhancing, setAiEnhancing] = useState(false);
   const [runningSkillIdx, setRunningSkillIdx] = useState(-1);
   const [completedSkillIds, setCompletedSkillIds] = useState<string[]>(activeSkills);
 
@@ -229,11 +249,13 @@ export function MobileAppInputTab({
   const [uploadingFile, setUploadingFile] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [suggestionCategory, setSuggestionCategory] = useState<string>('All');
+  const [suggestionSearch, setSuggestionSearch] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const flashNotice = (msg: string) => {
     setNotice(msg);
-    window.setTimeout(() => setNotice(null), 2800);
+    window.setTimeout(() => setNotice(null), 3400);
   };
 
   const handleBriefFile = async (file: File | null | undefined) => {
@@ -243,7 +265,7 @@ export function MobileAppInputTab({
     try {
       const extracted = await extractBriefFromFile(file);
       setUploadedFile(extracted);
-      setRawInput(extracted.text);
+      onRawInputChange(extracted.text);
       const nextAnalysis = runMobileAgenticInputSkills(extracted.text, config, activeSkills);
       setAnalysis(nextAnalysis);
       setEnhancedDraft(standardizeMobileAppBrief(extracted.text, config, nextAnalysis));
@@ -283,7 +305,7 @@ export function MobileAppInputTab({
       setIsEditing(false);
       setPipelineRunning(false);
       setRunningSkillIdx(-1);
-      flashNotice(`Applied ${orderedIds.length} mobile agentic skills — Readiness ${next.score.overall}%.`);
+      flashNotice(`Applied ${orderedIds.length} mobile skills (Local Heuristics) — Readiness ${next.score.overall}%.`);
       return;
     }
 
@@ -291,9 +313,127 @@ export function MobileAppInputTab({
     const timer = window.setTimeout(() => {
       setCompletedSkillIds((prev) => (prev.includes(currentId) ? prev : [...prev, currentId]));
       setRunningSkillIdx((idx) => idx + 1);
-    }, 340);
+    }, 300);
     return () => window.clearTimeout(timer);
   }, [pipelineRunning, runningSkillIdx, activeSkills, rawInput, config]);
+
+  const handleEnhanceWithAi = async () => {
+    if (!rawInput.trim() || aiEnhancing || pipelineRunning) return;
+    setAiEnhancing(true);
+    try {
+      const response = await fetch('/api/mobile/enhance-brief', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rawInput,
+          config: {
+            appName: config.appName,
+            bundleId: config.bundleId,
+            platformTarget: config.platformTarget,
+            techStack: config.techStack,
+            minAndroidApi: config.minAndroidApi,
+            minIosVersion: config.minIosVersion,
+            releaseTrack: config.releaseTrack,
+          },
+          enabledSkills: activeSkills,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || 'AI service unavailable.');
+      }
+
+      const fallbackLocal = runMobileAgenticInputSkills(rawInput, config, activeSkills);
+      const pick = (arr: unknown, fb: string[]) =>
+        Array.isArray(arr) && arr.length > 0 ? (arr as string[]) : fb;
+
+      const screensAndGoals = pick(data.screensAndGoals, fallbackLocal.screensAndGoals);
+      const storePolicies = pick(data.storePolicies, fallbackLocal.storePolicies);
+      const platformGaps = pick(data.platformGaps, fallbackLocal.platformGaps);
+      const mappedNativeApis = pick(data.mappedNativeApis, fallbackLocal.mappedNativeApis);
+      const synthesizedAcs = pick(data.synthesizedAcs, fallbackLocal.synthesizedAcs);
+      const critiqueNotes = pick(data.critiqueNotes, fallbackLocal.critiqueNotes);
+
+      const findings = [
+        {
+          skillId: 'ux-intent-decomposer',
+          skillName: 'Screen & Flow Decomposer',
+          status: 'applied' as const,
+          summary: `Gemini mapped ${screensAndGoals.length} user flow${screensAndGoals.length === 1 ? '' : 's'}.`,
+          items: screensAndGoals,
+        },
+        {
+          skillId: 'store-policy-extractor',
+          skillName: 'Store Policy & Privacy Extractor',
+          status: 'applied' as const,
+          summary: `Extracted ${storePolicies.length} Play & App Store compliance rules.`,
+          items: storePolicies,
+        },
+        {
+          skillId: 'platform-gap-detector',
+          skillName: 'Android & iOS Gap Detector',
+          status: platformGaps.some((g) => /missing|gap|->/i.test(g)) ? ('warning' as const) : ('applied' as const),
+          summary: `Flagged ${platformGaps.length} platform note${platformGaps.length === 1 ? '' : 's'}.`,
+          items: platformGaps,
+        },
+        {
+          skillId: 'native-api-mapper',
+          skillName: 'Native API & SDK Mapper',
+          status: 'applied' as const,
+          summary: `Mapped ${mappedNativeApis.length} native SDK integration${mappedNativeApis.length === 1 ? '' : 's'}.`,
+          items: mappedNativeApis,
+        },
+        {
+          skillId: 'device-ac-synthesizer',
+          skillName: 'Device QA & AC Synthesizer',
+          status: 'applied' as const,
+          summary: `Generated ${synthesizedAcs.length} cross-device QA assertions.`,
+          items: synthesizedAcs,
+        },
+        {
+          skillId: 'app-critique-refiner',
+          skillName: 'UX & Store Critique Loop',
+          status: (data.score?.overall ?? 80) >= 80 ? ('applied' as const) : ('warning' as const),
+          summary: `Gemini AI readiness score: ${data.score?.overall ?? fallbackLocal.score.overall}%.`,
+          items: critiqueNotes,
+        },
+      ];
+
+      const aiAnalysis: MobileInputAnalysis = {
+        score: data.score ?? fallbackLocal.score,
+        findings,
+        screensAndGoals,
+        storePolicies,
+        platformGaps,
+        mappedNativeApis,
+        synthesizedAcs,
+        critiqueNotes,
+        ranAt: data.ranAt || fallbackLocal.ranAt,
+        source: 'gemini',
+      };
+
+      setAnalysis(aiAnalysis);
+      setCompletedSkillIds(activeSkills);
+      setEnhancedDraft(
+        typeof data.enhancedBrief === 'string' && data.enhancedBrief.trim()
+          ? data.enhancedBrief.trim()
+          : standardizeMobileAppBrief(rawInput, config, aiAnalysis)
+      );
+      setIsEditing(false);
+      flashNotice(`Enhanced with Gemini AI — Overall App Score ${aiAnalysis.score.overall}%.`);
+    } catch (err: any) {
+      const local = runMobileAgenticInputSkills(rawInput, config, activeSkills);
+      setAnalysis(local);
+      setCompletedSkillIds(activeSkills);
+      setEnhancedDraft(standardizeMobileAppBrief(rawInput, config, local));
+      setIsEditing(false);
+      flashNotice(
+        `${err?.message || 'AI unavailable'} — ran Local Heuristics instead (${local.score.overall}%).`
+      );
+    } finally {
+      setAiEnhancing(false);
+    }
+  };
 
   const toggleSkill = (id: string) => {
     const exists = activeSkills.includes(id);
@@ -321,13 +461,25 @@ export function MobileAppInputTab({
 
   const matchedSuggestions = useMemo(() => {
     const hay = `${rawInput}\n${enhancedDraft}`.toLowerCase();
+    const q = suggestionSearch.trim().toLowerCase();
     return MOBILE_APP_SUGGESTED_INTEGRATIONS.map((item) => ({
       item,
       hits: item.keywords.filter((k) => hay.includes(k)).length,
     }))
-      .sort((a, b) => b.hits - a.hits)
-      .map(({ item }) => item);
-  }, [rawInput, enhancedDraft]);
+      .filter(({ item }) => {
+        if (suggestionCategory !== 'All' && item.category !== suggestionCategory) return false;
+        if (
+          q &&
+          !item.name.toLowerCase().includes(q) &&
+          !item.description.toLowerCase().includes(q) &&
+          !item.category.toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => b.hits - a.hits);
+  }, [rawInput, enhancedDraft, suggestionCategory, suggestionSearch]);
 
   const persistVersions = (next: MobileInputVersion[]) => {
     setVersions(next);
@@ -480,34 +632,63 @@ export function MobileAppInputTab({
       <section className="panel-surface rounded-2xl p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Wand2 className="w-4 h-4 text-violet-300" />
               <h2 className="text-base font-semibold text-white">
                 Agentic Mobile App Skills Pipeline
               </h2>
+              <span
+                className={`font-mono text-[10px] px-2 py-0.5 rounded border ${
+                  analysis.source === 'gemini'
+                    ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                    : 'bg-sky-500/15 border-sky-400/35 text-sky-200'
+                }`}
+              >
+                {analysis.source === 'gemini' ? 'Gemini AI' : 'Local Heuristics'}
+              </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Applies six mobile-aware agentic skills over your raw app brief to decompose screens, check Play Store &amp; App Store policies, catch iOS/Android gaps, map native SDKs, and synthesize device QA tests.
+              Run Gemini AI analysis (falls back to local heuristics if no key is attached) or quick local scan across six mobile-aware skills.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={pipelineRunning}
-            onClick={handleRunSkills}
-            className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-violet-600 via-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-60 inline-flex items-center gap-1.5 shrink-0"
-          >
-            {pipelineRunning ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                Applying Skills ({Math.min(runningSkillIdx + 1, orderedActiveIds.length)}/{orderedActiveIds.length})...
-              </>
-            ) : (
-              <>
-                <Play className="w-3.5 h-3.5" />
-                Run Agentic Skills on App Brief
-              </>
-            )}
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={pipelineRunning || aiEnhancing}
+              onClick={handleRunSkills}
+              className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 disabled:opacity-55 inline-flex items-center gap-1.5"
+            >
+              {pipelineRunning ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Scanning ({Math.min(runningSkillIdx + 1, orderedActiveIds.length)}/{orderedActiveIds.length})...
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5" />
+                  Quick Heuristic Scan
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={pipelineRunning || aiEnhancing}
+              onClick={handleEnhanceWithAi}
+              className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-violet-600 via-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-60 inline-flex items-center gap-1.5"
+            >
+              {aiEnhancing ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Enhancing with AI...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Enhance with AI
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -635,7 +816,7 @@ export function MobileAppInputTab({
             <div>
               <h3 className="text-sm font-semibold text-white">1. Raw App Idea Brief</h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Preserved verbatim alongside all revisions and store compliance audits. Upload PDF (up to {MAX_PDF_PAGES} pages), TXT, or MD.
+                Auto-saved locally alongside all revisions. Upload PDF (up to {MAX_PDF_PAGES} pages), TXT, or MD.
               </p>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
@@ -665,7 +846,11 @@ export function MobileAppInputTab({
               <button
                 type="button"
                 onClick={() => {
-                  setRawInput(MOBILE_APP_DEFAULT_RAW_INPUT);
+                  onRawInputChange(MOBILE_APP_DEFAULT_RAW_INPUT);
+                  const fresh = runMobileAgenticInputSkills(MOBILE_APP_DEFAULT_RAW_INPUT, config, activeSkills);
+                  setAnalysis(fresh);
+                  setEnhancedDraft(standardizeMobileAppBrief(MOBILE_APP_DEFAULT_RAW_INPUT, config, fresh));
+                  setCompletedSkillIds(activeSkills);
                   setUploadedFile(null);
                   setUploadError(null);
                 }}
@@ -717,7 +902,7 @@ export function MobileAppInputTab({
           <textarea
             rows={13}
             value={rawInput}
-            onChange={(e) => setRawInput(e.target.value)}
+            onChange={(e) => onRawInputChange(e.target.value)}
             placeholder={`Describe the Android and Apple app you want to create, or drop a PDF (up to ${MAX_PDF_PAGES} pages) here...`}
             className="w-full flex-1 rounded-xl bg-[#07122a] border border-white/15 p-3.5 text-xs font-mono leading-relaxed text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
           />
@@ -728,11 +913,11 @@ export function MobileAppInputTab({
               {uploadedFile?.kind === 'pdf'
                 ? ` · ${uploadedFile.pageCount}/${MAX_PDF_PAGES} PDF page${uploadedFile.pageCount === 1 ? '' : 's'}`
                 : ` · PDF up to ${MAX_PDF_PAGES} pages`}
-              {' · immutable source'}
+              {' · saved locally'}
             </span>
             <button
               type="button"
-              disabled={pipelineRunning}
+              disabled={pipelineRunning || aiEnhancing}
               onClick={handleRunSkills}
               className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-50 inline-flex items-center gap-1.5"
             >
@@ -749,7 +934,7 @@ export function MobileAppInputTab({
                 2. Agentic-Enhanced Mobile App Spec
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Feeds the Android/iOS Build Loop, Store Staging, QA matrix, and ZIP output bundle.
+                Feeds the Build Loop, Store Staging, QA AC1–AC8, and dynamic ZIP output bundle.
               </p>
             </div>
             <div className="flex items-center gap-1.5">
@@ -874,50 +1059,97 @@ export function MobileAppInputTab({
         </div>
       </section>
 
-      {/* Recommended Native Android & iOS Integrations */}
-      <section className="panel-surface rounded-2xl p-5 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      {/* Recommended Android & Apple Integrations (All 21 SDKs, Filterable & Searchable) */}
+      <section className="panel-surface rounded-2xl p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-white">
-              Recommended Android &amp; Apple Capabilities
+              Recommended Android &amp; Apple Integrations ({MOBILE_APP_SUGGESTED_INTEGRATIONS.length})
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Sync native SDKs directly into your app manifest and store compliance checklist.
+              Toggle SDKs to sync directly into <span className="font-mono text-sky-300">store_compliance.json</span>, <span className="font-mono text-sky-300">.env.example</span>, Privacy Manifest, and CI/CD pipelines.
             </p>
           </div>
-          <span className="text-xs font-mono text-sky-300 shrink-0 tabular-nums">
-            {enabledIntegrationIds.length} active
-          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="relative w-52">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={suggestionSearch}
+                onChange={(e) => setSuggestionSearch(e.target.value)}
+                placeholder="Filter SDKs..."
+                className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-[#07122a] border border-white/15 text-[11.5px] text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+              />
+            </div>
+            <span className="text-xs font-mono text-emerald-300 tabular-nums whitespace-nowrap">
+              {enabledIntegrationIds.length} active
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {INTEGRATION_CATEGORIES.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setSuggestionCategory(cat)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                suggestionCategory === cat
+                  ? 'bg-sky-500/20 border-sky-400/50 text-sky-100'
+                  : 'bg-[#07122a]/70 border-white/10 text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-          {matchedSuggestions.map((item) => {
+          {matchedSuggestions.map(({ item, hits }) => {
             const synced = enabledIntegrationIds.includes(item.id);
             return (
               <div
                 key={item.id}
-                className="rounded-xl bg-[#07122a] border border-white/[0.08] p-4 flex flex-col justify-between gap-3"
+                className={`rounded-xl border p-4 flex flex-col justify-between gap-3 transition-colors ${
+                  synced
+                    ? 'bg-[#071a30] border-emerald-400/35'
+                    : hits > 0
+                    ? 'bg-[#07122a] border-sky-400/30'
+                    : 'bg-[#07122a] border-white/[0.08]'
+                }`}
               >
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-mono text-sky-300">{item.category}</span>
-                    <span
-                      className={`text-[10.5px] font-semibold ${
-                        item.priority === 'Essential'
-                          ? 'text-emerald-300'
-                          : item.priority === 'Recommended'
-                          ? 'text-amber-300'
-                          : 'text-slate-400'
-                      }`}
-                    >
-                      {item.priority}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {hits > 0 && !synced && (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/35 text-sky-200">
+                          Brief Match
+                        </span>
+                      )}
+                      <span
+                        className={`text-[10.5px] font-semibold ${
+                          item.priority === 'Essential'
+                            ? 'text-emerald-300'
+                            : item.priority === 'Recommended'
+                            ? 'text-amber-300'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {item.priority}
+                      </span>
+                    </div>
                   </div>
                   <h4 className="text-sm font-semibold text-white">{item.name}</h4>
                   <p className="text-[11.5px] text-slate-400 leading-relaxed">{item.explanation}</p>
                   <p className="text-[10.5px] font-mono text-slate-300/90">
                     Modules: {item.targetModules.join(', ')}
                   </p>
+                  {item.envKeys && item.envKeys.length > 0 && (
+                    <p className="text-[10px] font-mono text-amber-200/80 truncate" title={item.envKeys.join(', ')}>
+                      Env: {item.envKeys.join(', ')}
+                    </p>
+                  )}
                 </div>
 
                 <button
@@ -925,7 +1157,7 @@ export function MobileAppInputTab({
                   onClick={() => onSyncIntegration(item)}
                   className={`w-full px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
                     synced
-                      ? 'bg-emerald-500/15 border border-emerald-400/35 text-emerald-200'
+                      ? 'bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/25'
                       : 'bg-[#0e1f44] border border-sky-400/30 text-sky-100 hover:bg-[#132d63]'
                   }`}
                 >
@@ -957,8 +1189,11 @@ export function MobileAppInputTab({
                 key={v.id}
                 type="button"
                 onClick={() => {
-                  setRawInput(v.original);
+                  onRawInputChange(v.original);
+                  const re = runMobileAgenticInputSkills(v.original, config, activeSkills);
+                  setAnalysis(re);
                   setEnhancedDraft(v.enhanced);
+                  setCompletedSkillIds(activeSkills);
                   setIsEditing(false);
                   flashNotice(`Restored ${v.label} (${v.timestamp}).`);
                 }}

@@ -4,18 +4,18 @@ import {
   Bot,
   Check,
   CheckCircle2,
+  Database,
   Download,
   GitBranch,
   Pause,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Trash2,
 } from 'lucide-react';
 import {
-  Area,
-  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
@@ -25,7 +25,6 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { DAILY_SPEND_DATA } from '../data/seedData';
 import type {
   ActivityEvent,
   AgentRecord,
@@ -35,6 +34,7 @@ import type {
   EvaluationMetric,
   ModelProvider,
   ModelRoute,
+  NavSection,
   TaskStatus,
   ToolPermission,
   WorkflowPipeline,
@@ -85,58 +85,124 @@ function SectionHeader({
 /* 1. Agent Registry */
 export function AgentRegistryView({
   agents,
+  tasks = [],
+  workflows = [],
   onOpenDeploy,
   onInspect,
   onToggleStatus,
+  onRunTest,
+  onOpenWorkflows,
+  onOpenTasks,
 }: {
   agents: AgentRecord[];
+  tasks?: AgentTask[];
+  workflows?: WorkflowPipeline[];
   onOpenDeploy: () => void;
   onInspect: (agent: AgentRecord) => void;
   onToggleStatus: (id: string) => void;
+  onRunTest?: (id: string) => void;
+  onOpenWorkflows?: () => void;
+  onOpenTasks?: () => void;
 }) {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'All' | AgentRole>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | AgentRecord['status']>('All');
+  const [providerFilter, setProviderFilter] = useState<string>('All');
+
+  const providers = useMemo(() => {
+    const set = new Set<string>(['All']);
+    agents.forEach((a) => set.add(a.provider));
+    return Array.from(set).sort((a, b) => (a === 'All' ? -1 : b === 'All' ? 1 : a.localeCompare(b)));
+  }, [agents]);
+
+  const workflowCountByAgent = useMemo(() => {
+    const map = new Map<string, number>();
+    workflows.forEach((wf) => {
+      const seen = new Set<string>();
+      wf.steps.forEach((step) => {
+        if (!seen.has(step.agentId)) {
+          seen.add(step.agentId);
+          map.set(step.agentId, (map.get(step.agentId) ?? 0) + 1);
+        }
+      });
+    });
+    return map;
+  }, [workflows]);
+
+  const taskCountByAgent = useMemo(() => {
+    const map = new Map<string, number>();
+    tasks.forEach((t) => {
+      map.set(t.agentId, (map.get(t.agentId) ?? 0) + 1);
+    });
+    return map;
+  }, [tasks]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return agents.filter((a) => {
       if (roleFilter !== 'All' && a.role !== roleFilter) return false;
       if (statusFilter !== 'All' && a.status !== statusFilter) return false;
+      if (providerFilter !== 'All' && a.provider !== providerFilter) return false;
       if (
         q &&
         !a.name.toLowerCase().includes(q) &&
         !a.model.toLowerCase().includes(q) &&
-        !a.codename.toLowerCase().includes(q)
+        !a.codename.toLowerCase().includes(q) &&
+        !a.provider.toLowerCase().includes(q) &&
+        !a.owner.toLowerCase().includes(q) &&
+        !a.tools.some((tool) => tool.toLowerCase().includes(q))
       ) {
         return false;
       }
       return true;
     });
-  }, [agents, search, roleFilter, statusFilter]);
+  }, [agents, search, roleFilter, statusFilter, providerFilter]);
+
+  const activeCount = useMemo(
+    () => agents.filter((a) => a.status === 'Active').length,
+    [agents]
+  );
+  const idleCount = useMemo(
+    () => agents.filter((a) => a.status === 'Idle').length,
+    [agents]
+  );
+  const avgPassRate = useMemo(() => {
+    if (agents.length === 0) return 0;
+    return agents.reduce((sum, a) => sum + a.successRate, 0) / agents.length;
+  }, [agents]);
+  const totalConcurrency = useMemo(
+    () => agents.reduce((sum, a) => sum + a.concurrency, 0),
+    [agents]
+  );
 
   return (
     <div className="space-y-4">
       <SectionHeader
         title="Agent Registry"
-        subtitle="Manage deployed autonomous agents, model bindings, and execution limits."
+        subtitle="Synchronized core fleet, discovery scouts, and mobile review & release agents."
         action={
           <>
             <button
               type="button"
               onClick={() =>
                 downloadCsv(
-                  'openclaw-agents.csv',
+                  'elfabrix-agents.csv',
                   agents.map((a) => ({
                     Name: a.name,
                     Codename: a.codename,
+                    Owner: a.owner,
                     Role: a.role,
                     Status: a.status,
                     Provider: a.provider,
                     Model: a.model,
-                    SuccessRate: a.successRate,
+                    Concurrency: a.concurrency,
+                    Workflows: workflowCountByAgent.get(a.id) ?? 0,
+                    Tasks: taskCountByAgent.get(a.id) ?? 0,
                     TasksCompleted: a.tasksCompleted,
-                    MonthlyCostUsd: a.monthlyCostUsd,
+                    SuccessRate: a.successRate,
+                    AvgLatencySec: a.avgLatencySec,
+                    MemoryScope: a.memoryScope,
+                    LastActive: a.lastActive,
                   }))
                 )
               }
@@ -157,19 +223,53 @@ export function AgentRegistryView({
         }
       />
 
-      <div className="panel-surface rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-sm">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="kpi-blue rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-sky-200/80">Total Agents</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{agents.length}</p>
+        </div>
+        <div className="kpi-emerald rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-emerald-200/80">Active / Idle</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">
+            {activeCount} <span className="text-base font-medium text-emerald-200/75">/ {idleCount}</span>
+          </p>
+        </div>
+        <div className="kpi-purple rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-violet-200/80">Avg Pass Rate</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{avgPassRate.toFixed(1)}%</p>
+        </div>
+        <div className="kpi-amber rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-amber-200/80">Total Concurrency</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{totalConcurrency}</p>
+        </div>
+      </div>
+
+      <div className="panel-surface rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter by name, codename, or model..."
+            placeholder="Filter by name, codename, owner, model, provider, or tool..."
             className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
           />
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filter by provider"
+            value={providerFilter}
+            onChange={(e) => setProviderFilter(e.target.value)}
+            className="h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-slate-200 focus:outline-none focus:border-sky-400"
+          >
+            {providers.map((p) => (
+              <option key={p} value={p}>
+                {p === 'All' ? 'All Providers' : p}
+              </option>
+            ))}
+          </select>
+
           <select
             aria-label="Filter by role"
             value={roleFilter}
@@ -210,83 +310,131 @@ export function AgentRegistryView({
                 <th className="px-4 py-3">Role</th>
                 <th className="px-4 py-3">Model</th>
                 <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Synced Load</th>
+                <th className="px-4 py-3 text-right">Concurrency</th>
                 <th className="px-4 py-3 text-right">Runs</th>
                 <th className="px-4 py-3 text-right">Pass Rate</th>
                 <th className="px-4 py-3 text-right">Latency</th>
-                <th className="px-4 py-3 text-right">Spend</th>
                 <th className="px-5 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-5 py-10 text-center text-slate-400">
+                  <td colSpan={10} className="px-5 py-10 text-center text-slate-400">
                     No agents match your current filter.
                   </td>
                 </tr>
               ) : (
-                filtered.map((agent) => (
-                  <tr
-                    key={agent.id}
-                    className="hover:bg-white/[0.03] transition-colors cursor-pointer"
-                    onClick={() => onInspect(agent)}
-                  >
-                    <td className="px-5 py-3">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-400/25 flex items-center justify-center text-sky-300 shrink-0">
-                          <Bot className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <div className="font-semibold text-white">{agent.name}</div>
-                          <div className="text-[11px] font-mono text-slate-400">
-                            {agent.codename}
+                filtered.map((agent) => {
+                  const wfCount = workflowCountByAgent.get(agent.id) ?? 0;
+                  const tskCount = taskCountByAgent.get(agent.id) ?? 0;
+                  return (
+                    <tr
+                      key={agent.id}
+                      className="hover:bg-white/[0.03] transition-colors cursor-pointer"
+                      onClick={() => onInspect(agent)}
+                    >
+                      <td className="px-5 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-400/25 flex items-center justify-center text-sky-300 shrink-0">
+                            <Bot className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <div className="font-semibold text-white">{agent.name}</div>
+                            <div className="text-[11px] text-slate-400">
+                              <span className="font-mono">{agent.codename}</span> · {agent.owner}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-slate-200">{agent.role}</td>
-                    <td className="px-4 py-3 text-slate-300 whitespace-nowrap">
-                      {agent.model}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className={`font-semibold ${STATUS_TEXT_COLOR[agent.status]}`}>
-                        {agent.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-white">
-                      {agent.tasksCompleted.toLocaleString()}
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-slate-100">
-                      {agent.successRate}%
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-slate-300">
-                      {agent.avgLatencySec}s
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-slate-100">
-                      ${agent.monthlyCostUsd}
-                    </td>
-                    <td
-                      className="px-5 py-3 text-right whitespace-nowrap"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onToggleStatus(agent.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-white/15 text-[11px] text-slate-200 hover:bg-white/10"
+                      </td>
+                      <td className="px-4 py-3 text-slate-200 whitespace-nowrap">{agent.role}</td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <div className="text-slate-200">{agent.model}</div>
+                        <div className="text-[11px] text-slate-400">{agent.provider}</div>
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <span className={`font-semibold ${STATUS_TEXT_COLOR[agent.status]}`}>
+                          {agent.status}
+                        </span>
+                      </td>
+                      <td
+                        className="px-4 py-3 whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        {agent.status === 'Paused' ? (
-                          <>
-                            <Play className="w-3 h-3" /> Resume
-                          </>
-                        ) : (
-                          <>
-                            <Pause className="w-3 h-3" /> Pause
-                          </>
-                        )}
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                        <div className="flex items-center gap-2 text-[11px]">
+                          {onOpenWorkflows ? (
+                            <button
+                              type="button"
+                              onClick={onOpenWorkflows}
+                              className="text-sky-300 hover:text-sky-200 underline-offset-2 hover:underline"
+                            >
+                              {wfCount} WF
+                            </button>
+                          ) : (
+                            <span className="text-slate-300">{wfCount} WF</span>
+                          )}
+                          <span className="text-slate-600">·</span>
+                          {onOpenTasks ? (
+                            <button
+                              type="button"
+                              onClick={onOpenTasks}
+                              className="text-violet-300 hover:text-violet-200 underline-offset-2 hover:underline"
+                            >
+                              {tskCount} Tasks
+                            </button>
+                          ) : (
+                            <span className="text-slate-300">{tskCount} Tasks</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-slate-200">
+                        {agent.concurrency}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-white">
+                        {agent.tasksCompleted.toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-slate-100">
+                        {agent.successRate}%
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-slate-300">
+                        {agent.avgLatencySec}s
+                      </td>
+                      <td
+                        className="px-5 py-3 text-right whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center gap-1.5">
+                          {onRunTest && (
+                            <button
+                              type="button"
+                              onClick={() => onRunTest(agent.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-sky-400/30 bg-sky-500/10 text-[11px] text-sky-200 hover:bg-sky-500/20"
+                              title="Run agent diagnostic check"
+                            >
+                              <CheckCircle2 className="w-3 h-3" /> Test
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onToggleStatus(agent.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-white/15 text-[11px] text-slate-200 hover:bg-white/10"
+                          >
+                            {agent.status === 'Paused' ? (
+                              <>
+                                <Play className="w-3 h-3" /> Resume
+                              </>
+                            ) : (
+                              <>
+                                <Pause className="w-3 h-3" /> Pause
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -299,80 +447,226 @@ export function AgentRegistryView({
 /* 2. Workflows View */
 export function WorkflowsView({
   workflows,
+  tasks = [],
   onTriggerPipeline,
+  onOpenTasksForWorkflow,
 }: {
   workflows: WorkflowPipeline[];
+  tasks?: AgentTask[];
   onTriggerPipeline: (workflowId: string) => void;
+  onOpenTasksForWorkflow?: (workflowName: string) => void;
 }) {
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('All');
+
+  const categories = useMemo(() => {
+    const set = new Set<string>(['All']);
+    workflows.forEach((wf) => set.add(wf.category));
+    return Array.from(set);
+  }, [workflows]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return workflows.filter((wf) => {
+      if (category !== 'All' && wf.category !== category) return false;
+      if (
+        q &&
+        !wf.name.toLowerCase().includes(q) &&
+        !wf.description.toLowerCase().includes(q) &&
+        !wf.category.toLowerCase().includes(q) &&
+        !wf.steps.some(
+          (s) =>
+            s.agentName.toLowerCase().includes(q) ||
+            s.label.toLowerCase().includes(q)
+        )
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [workflows, search, category]);
+
+  const totalRuns = useMemo(
+    () => workflows.reduce((sum, wf) => sum + wf.runsCount, 0),
+    [workflows]
+  );
+  const runningCount = useMemo(
+    () => workflows.filter((wf) => wf.isRunning).length,
+    [workflows]
+  );
+  const avgPassRate = useMemo(() => {
+    if (workflows.length === 0) return 0;
+    return workflows.reduce((sum, wf) => sum + wf.passRate, 0) / workflows.length;
+  }, [workflows]);
+
+  const taskCountByWorkflow = useMemo(() => {
+    const map = new Map<string, number>();
+    tasks.forEach((t) => {
+      map.set(t.workflowName, (map.get(t.workflowName) ?? 0) + 1);
+    });
+    return map;
+  }, [tasks]);
+
   return (
     <div className="space-y-4">
       <SectionHeader
         title="Workflows"
-        subtitle="Multi-agent handoff pipelines orchestrated across roles with deterministic verification."
+        subtitle="Synchronized multi-agent, discovery scout, mobile release, and workspace pipelines."
+        action={
+          <button
+            type="button"
+            onClick={() =>
+              downloadCsv(
+                'elfabrix-workflows.csv',
+                workflows.map((wf) => ({
+                  Name: wf.name,
+                  Category: wf.category,
+                  Schedule: wf.schedule,
+                  Steps: wf.steps.length,
+                  Runs: wf.runsCount,
+                  AvgDurationMin: wf.avgDurationMin,
+                  PassRate: wf.passRate,
+                  LastRun: wf.lastRun,
+                }))
+              )
+            }
+            className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export CSV
+          </button>
+        }
       />
 
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="kpi-blue rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-sky-200/80">Total Pipelines</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{workflows.length}</p>
+        </div>
+        <div className="kpi-purple rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-violet-200/80">Running Now</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{runningCount}</p>
+        </div>
+        <div className="kpi-emerald rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-emerald-200/80">Avg Pass Rate</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{avgPassRate.toFixed(1)}%</p>
+        </div>
+        <div className="kpi-amber rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-amber-200/80">Total Runs</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{totalRuns.toLocaleString()}</p>
+        </div>
+      </div>
+
+      <div className="panel-surface rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-sm">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filter pipelines, steps, or agents..."
+            className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setCategory(cat)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                category === cat
+                  ? 'bg-sky-500/25 border-sky-400/45 text-white'
+                  : 'bg-[#07122a] border-white/10 text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {workflows.map((wf) => (
-          <section key={wf.id} className="panel-surface rounded-2xl p-5 flex flex-col gap-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2 text-xs text-sky-300 font-medium">
-                  <GitBranch className="w-3.5 h-3.5" />
-                  <span>{wf.category}</span>
-                  <span aria-hidden="true" className="text-slate-600">
-                    ·
-                  </span>
-                  <span className="text-slate-400">{wf.schedule}</span>
-                </div>
-                <h2 className="text-lg font-bold text-white mt-1">{wf.name}</h2>
-                <p className="text-xs text-slate-400 mt-1 leading-relaxed">{wf.description}</p>
-              </div>
-              <button
-                type="button"
-                disabled={wf.isRunning}
-                onClick={() => onTriggerPipeline(wf.id)}
-                className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 hover:brightness-110 disabled:opacity-60 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
-              >
-                <Play className="w-3.5 h-3.5" />
-                {wf.isRunning ? 'Running...' : 'Run Pipeline'}
-              </button>
-            </div>
-
-            {/* Step Chain */}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              {wf.steps.map((step, idx) => (
-                <React.Fragment key={step.id}>
-                  <div
-                    className={`px-3 py-2 rounded-xl border text-xs min-w-[116px] ${
-                      step.status === 'Running'
-                        ? 'bg-sky-500/20 border-sky-400/60 text-white'
-                        : step.status === 'Completed'
-                        ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-100'
-                        : 'bg-[#07122a] border-white/10 text-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold">{step.agentName}</span>
-                      <span className="text-[10px] opacity-80">{step.status}</span>
-                    </div>
-                    <div className="text-[11px] opacity-75 truncate mt-0.5">{step.label}</div>
+        {filtered.map((wf) => {
+          const linkedTasks = taskCountByWorkflow.get(wf.name) ?? 0;
+          return (
+            <section key={wf.id} className="panel-surface rounded-2xl p-5 flex flex-col gap-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-sky-300 font-medium">
+                    <GitBranch className="w-3.5 h-3.5 shrink-0" />
+                    <span>{wf.category}</span>
+                    <span aria-hidden="true" className="text-slate-600">
+                      ·
+                    </span>
+                    <span className="text-slate-400">{wf.schedule}</span>
                   </div>
-                  {idx < wf.steps.length - 1 && (
-                    <ArrowRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                  )}
-                </React.Fragment>
-              ))}
-            </div>
+                  <h2 className="text-lg font-bold text-white mt-1">{wf.name}</h2>
+                  <p className="text-xs text-slate-400 mt-1 leading-relaxed">{wf.description}</p>
+                </div>
+                <button
+                  type="button"
+                  disabled={wf.isRunning}
+                  onClick={() => onTriggerPipeline(wf.id)}
+                  className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 hover:brightness-110 disabled:opacity-60 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  {wf.isRunning ? 'Running...' : 'Run Pipeline'}
+                </button>
+              </div>
 
-            <div className="flex items-center justify-between pt-3 border-t border-white/[0.07] text-[11.5px] text-slate-400 tabular-nums">
-              <span>Last run: {wf.lastRun}</span>
-              <span>
-                {wf.runsCount} runs · {wf.avgDurationMin}m avg ·{' '}
-                <strong className="text-emerald-300 font-semibold">{wf.passRate}% pass</strong>
-              </span>
-            </div>
-          </section>
-        ))}
+              {/* Step Chain */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {wf.steps.map((step, idx) => (
+                  <React.Fragment key={step.id}>
+                    <div
+                      className={`px-3 py-2 rounded-xl border text-xs min-w-[118px] ${
+                        step.status === 'Running'
+                          ? 'bg-sky-500/20 border-sky-400/60 text-white'
+                          : step.status === 'Completed'
+                          ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-100'
+                          : 'bg-[#07122a] border-white/10 text-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold">{step.agentName}</span>
+                        <span className="text-[10px] opacity-80">{step.status}</span>
+                      </div>
+                      <div className="text-[11px] opacity-75 truncate mt-0.5">{step.label}</div>
+                    </div>
+                    {idx < wf.steps.length - 1 && (
+                      <ArrowRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    )}
+                  </React.Fragment>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/[0.07] text-[11.5px] text-slate-400 tabular-nums">
+                <div className="flex items-center gap-2">
+                  <span>Last run: {wf.lastRun}</span>
+                  {onOpenTasksForWorkflow && linkedTasks > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTasksForWorkflow(wf.name)}
+                      className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-[10.5px] font-medium text-sky-200 hover:bg-sky-500/25"
+                    >
+                      {linkedTasks} {linkedTasks === 1 ? 'task' : 'tasks'} →
+                    </button>
+                  )}
+                </div>
+                <span>
+                  {wf.runsCount} runs · {wf.avgDurationMin}m avg ·{' '}
+                  <strong className="text-emerald-300 font-semibold">{wf.passRate}% pass</strong>
+                </span>
+              </div>
+            </section>
+          );
+        })}
+        {filtered.length === 0 && (
+          <div className="lg:col-span-2 panel-surface rounded-2xl p-8 text-center text-xs text-slate-400">
+            No workflows match your current search or category filter.
+          </div>
+        )}
       </div>
     </div>
   );
@@ -381,50 +675,167 @@ export function WorkflowsView({
 /* 3. Task Queue View */
 export function TaskQueueView({
   tasks,
+  workflows = [],
+  initialWorkflowFilter = 'All',
   onOpenNewTask,
   onUpdateStatus,
   onDeleteTask,
 }: {
   tasks: AgentTask[];
+  workflows?: WorkflowPipeline[];
+  initialWorkflowFilter?: string;
   onOpenNewTask: () => void;
   onUpdateStatus: (id: string, status: TaskStatus) => void;
   onDeleteTask: (id: string) => void;
 }) {
   const [filter, setFilter] = useState<'All' | TaskStatus>('All');
-  const visible = filter === 'All' ? tasks : tasks.filter((t) => t.status === filter);
+  const [workflowFilter, setWorkflowFilter] = useState<string>(initialWorkflowFilter);
+  const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    setWorkflowFilter(initialWorkflowFilter);
+  }, [initialWorkflowFilter]);
+
+  const workflowNames = useMemo(() => {
+    const names = new Set<string>(['All']);
+    workflows.forEach((wf) => names.add(wf.name));
+    tasks.forEach((t) => names.add(t.workflowName));
+    return Array.from(names);
+  }, [workflows, tasks]);
+
+  const counts = useMemo(() => {
+    const running = tasks.filter((t) => t.status === 'Running').length;
+    const queued = tasks.filter((t) => t.status === 'Queued').length;
+    const completed = tasks.filter((t) => t.status === 'Completed').length;
+    const attention = tasks.filter((t) => t.status === 'Failed' || t.status === 'Retrying').length;
+    return { running, queued, completed, attention };
+  }, [tasks]);
+
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return tasks.filter((t) => {
+      if (filter !== 'All' && t.status !== filter) return false;
+      if (workflowFilter !== 'All' && t.workflowName !== workflowFilter) return false;
+      if (
+        q &&
+        !t.title.toLowerCase().includes(q) &&
+        !t.summary.toLowerCase().includes(q) &&
+        !t.agentName.toLowerCase().includes(q) &&
+        !t.workflowName.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [tasks, filter, workflowFilter, search]);
 
   return (
     <div className="space-y-4">
       <SectionHeader
         title="Task Queue"
-        subtitle="Inspect active, queued, and failed delegations across your OpenClaw agents."
+        subtitle="Inspect and control live delegations across Workflows, Discovery Scouts, and Mobile Releases."
         action={
-          <button
-            type="button"
-            onClick={onOpenNewTask}
-            className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-violet-600 to-indigo-500 text-white hover:brightness-110 inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Queue Task
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() =>
+                downloadCsv(
+                  'elfabrix-task-queue.csv',
+                  tasks.map((t) => ({
+                    Title: t.title,
+                    Agent: t.agentName,
+                    Workflow: t.workflowName,
+                    Priority: t.priority,
+                    Status: t.status,
+                    DurationSec: t.durationSec,
+                    Created: t.createdAt,
+                  }))
+                )
+              }
+              className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={onOpenNewTask}
+              className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-violet-600 to-indigo-500 text-white hover:brightness-110 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Queue Task
+            </button>
+          </>
         }
       />
 
-      <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-[#0b1735] border border-white/10 w-fit">
-        {(['All', 'Running', 'Queued', 'Retrying', 'Completed', 'Failed'] as const).map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            onClick={() => setFilter(tab)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-              filter === tab
-                ? 'bg-sky-500/25 text-white border border-sky-400/35'
-                : 'text-slate-400 hover:text-slate-100'
-            }`}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="kpi-blue rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-sky-200/80">Total Tasks</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{tasks.length}</p>
+        </div>
+        <div className="kpi-purple rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-violet-200/80">Running / Queued</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">
+            {counts.running} / {counts.queued}
+          </p>
+        </div>
+        <div className="kpi-emerald rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-emerald-200/80">Completed</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{counts.completed}</p>
+        </div>
+        <div className="kpi-amber rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-amber-200/80">Retrying / Failed</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{counts.attention}</p>
+        </div>
+      </div>
+
+      <div className="panel-surface rounded-2xl p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row gap-2.5 flex-1">
+          <div className="relative flex-1 max-w-sm">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search tasks, agents, or workflows..."
+              className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
+            />
+          </div>
+          <select
+            aria-label="Filter by workflow"
+            value={workflowFilter}
+            onChange={(e) => setWorkflowFilter(e.target.value)}
+            className="h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-slate-200 focus:outline-none focus:border-sky-400"
           >
-            {tab}
-          </button>
-        ))}
+            {workflowNames.map((wfName) => (
+              <option key={wfName} value={wfName}>
+                {wfName === 'All' ? 'All Workflows' : wfName}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#07122a] border border-white/10">
+          {(['All', 'Running', 'Queued', 'Retrying', 'Completed', 'Failed'] as const).map((tab) => {
+            const tabCount =
+              tab === 'All' ? tasks.length : tasks.filter((t) => t.status === tab).length;
+            return (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setFilter(tab)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap tabular-nums ${
+                  filter === tab
+                    ? 'bg-sky-500/25 text-white border border-sky-400/35'
+                    : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                {tab} ({tabCount})
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="panel-surface rounded-2xl overflow-hidden">
@@ -436,7 +847,7 @@ export function TaskQueueView({
                 <th className="px-4 py-3">Agent</th>
                 <th className="px-4 py-3">Priority</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Tokens</th>
+                <th className="px-4 py-3 text-right">Duration</th>
                 <th className="px-4 py-3 text-right">Created</th>
                 <th className="px-5 py-3 text-right">Controls</th>
               </tr>
@@ -445,7 +856,7 @@ export function TaskQueueView({
               {visible.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-5 py-10 text-center text-slate-400">
-                    No tasks in the &ldquo;{filter}&rdquo; queue.
+                    No tasks match your current filter.
                   </td>
                 </tr>
               ) : (
@@ -454,7 +865,7 @@ export function TaskQueueView({
                     <td className="px-5 py-3 max-w-md">
                       <p className="font-semibold text-white">{t.title}</p>
                       <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                        {t.workflowName} · {t.summary}
+                        <span className="text-sky-300/90">{t.workflowName}</span> · {t.summary}
                       </p>
                     </td>
                     <td className="px-4 py-3 text-slate-200 whitespace-nowrap">{t.agentName}</td>
@@ -474,14 +885,24 @@ export function TaskQueueView({
                         {t.status}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-slate-200">
-                      {t.tokensUsed.toLocaleString()}
+                    <td className="px-4 py-3 text-right tabular-nums text-slate-200 whitespace-nowrap">
+                      {t.durationSec > 0 ? `${t.durationSec}s` : '—'}
                     </td>
                     <td className="px-4 py-3 text-right tabular-nums text-slate-400 whitespace-nowrap">
                       {t.createdAt}
                     </td>
                     <td className="px-5 py-3 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
+                        {t.status === 'Queued' && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdateStatus(t.id, 'Running')}
+                            className="p-1.5 rounded-md bg-sky-500/15 text-sky-300 hover:bg-sky-500/25"
+                            title="Start Task"
+                          >
+                            <Play className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         {t.status !== 'Completed' && (
                           <button
                             type="button"
@@ -615,19 +1036,156 @@ export function ModelRoutingView({
 }
 
 /* 5. Evaluations View */
+const EVALS_STORAGE_KEY = 'elfabrix-eval-runs-v1';
+
 export function EvaluationsView({ evals }: { evals: EvaluationMetric[] }) {
+  const [roleFilter, setRoleFilter] = useState<'All' | AgentRole>('All');
+  const [search, setSearch] = useState('');
+  const [items, setItems] = useState<EvaluationMetric[]>(() => {
+    try {
+      const raw = localStorage.getItem(EVALS_STORAGE_KEY);
+      if (!raw) return evals;
+      const saved = JSON.parse(raw) as EvaluationMetric[];
+      if (!Array.isArray(saved) || saved.length === 0) return evals;
+      const byId = new Map(saved.map((s) => [s.id, s]));
+      return evals.map((ev) => byId.get(ev.id) ?? ev);
+    } catch {
+      return evals;
+    }
+  });
+  const [runningId, setRunningId] = useState<string | null>(null);
+
+  const persistEvals = (next: EvaluationMetric[]) => {
+    setItems(next);
+    try {
+      localStorage.setItem(EVALS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const rerunSuite = (id: string) => {
+    setRunningId(id);
+    window.setTimeout(() => {
+      const next = items.map((ev) => {
+        if (ev.id !== id) return ev;
+        const nextPassed = Math.min(ev.totalCases, Math.max(ev.casesPassed, Math.round(ev.totalCases * Math.min(0.995, (ev.current + 0.4) / 100))));
+        const nextCurrent = Number(((nextPassed / ev.totalCases) * 100).toFixed(1));
+        return { ...ev, casesPassed: nextPassed, current: nextCurrent, lastEvaluated: 'Just now' };
+      });
+      persistEvals(next);
+      setRunningId(null);
+    }, 450);
+  };
+
+  const rerunAll = () => {
+    setRunningId('__all__');
+    window.setTimeout(() => {
+      const next = items.map((ev) => ({ ...ev, lastEvaluated: 'Just now' }));
+      persistEvals(next);
+      setRunningId(null);
+    }, 600);
+  };
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items.filter((ev) => {
+      if (roleFilter !== 'All' && ev.role !== roleFilter) return false;
+      if (
+        q &&
+        !ev.suite.toLowerCase().includes(q) &&
+        !ev.agentName.toLowerCase().includes(q) &&
+        !ev.role.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [items, roleFilter, search]);
+
+  const avgCurrent = useMemo(() => {
+    if (items.length === 0) return 0;
+    return items.reduce((sum, ev) => sum + ev.current, 0) / items.length;
+  }, [items]);
+  const avgDelta = useMemo(() => {
+    if (items.length === 0) return 0;
+    return items.reduce((sum, ev) => sum + (ev.current - ev.baseline), 0) / items.length;
+  }, [items]);
+  const totalPassed = useMemo(() => items.reduce((sum, ev) => sum + ev.casesPassed, 0), [items]);
+  const totalCases = useMemo(() => items.reduce((sum, ev) => sum + ev.totalCases, 0), [items]);
+
   return (
     <div className="space-y-4">
       <SectionHeader
         title="Evaluations"
-        subtitle="Track regression benchmarks comparing current agent pass rates against baseline suites."
+        subtitle="Track synchronized regression suites across Fleet Agents, Discovery Scouts, and Mobile Store Compliance."
+        action={
+          <>
+            <button
+              type="button"
+              onClick={() =>
+                downloadCsv(
+                  'elfabrix-evaluations.csv',
+                  items.map((ev) => ({
+                    Suite: ev.suite,
+                    Agent: ev.agentName,
+                    Role: ev.role,
+                    Baseline: ev.baseline,
+                    Current: ev.current,
+                    Delta: Number((ev.current - ev.baseline).toFixed(1)),
+                    CasesPassed: ev.casesPassed,
+                    TotalCases: ev.totalCases,
+                    LastEvaluated: ev.lastEvaluated,
+                  }))
+                )
+              }
+              className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
+            </button>
+            <button
+              type="button"
+              disabled={runningId !== null}
+              onClick={rerunAll}
+              className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-55 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${runningId === '__all__' ? 'animate-spin' : ''}`} />
+              {runningId === '__all__' ? 'Running Suites...' : 'Run All Suites'}
+            </button>
+          </>
+        }
       />
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="kpi-blue rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-sky-200/80">Total Suites</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{items.length}</p>
+        </div>
+        <div className="kpi-emerald rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-emerald-200/80">Avg Pass Rate</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{avgCurrent.toFixed(1)}%</p>
+        </div>
+        <div className="kpi-purple rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-violet-200/80">Avg Delta vs Baseline</p>
+          <p className={`text-2xl font-bold mt-1 tabular-nums ${avgDelta >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+            {avgDelta >= 0 ? '+' : ''}
+            {avgDelta.toFixed(1)}%
+          </p>
+        </div>
+        <div className="kpi-amber rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-amber-200/80">Cases Passed</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">
+            {totalPassed}/{totalCases}
+          </p>
+        </div>
+      </div>
 
       <div className="panel-surface rounded-2xl p-5">
         <h2 className="text-sm font-semibold text-white mb-4">Baseline vs Current Pass Rate (%)</h2>
         <div className="h-[260px] w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={evals} margin={{ top: 8, right: 16, left: -16, bottom: 0 }}>
+            <BarChart data={filtered} margin={{ top: 8, right: 16, left: -16, bottom: 0 }}>
               <CartesianGrid stroke="rgba(148,178,232,0.1)" strokeDasharray="3 3" vertical={false} />
               <XAxis
                 dataKey="agentName"
@@ -658,6 +1216,35 @@ export function EvaluationsView({ evals }: { evals: EvaluationMetric[] }) {
         </div>
       </div>
 
+      <div className="panel-surface rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-sm">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filter suites or agents..."
+            className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(['All', ...ALL_ROLES] as const).map((r) => (
+            <button
+              key={r}
+              type="button"
+              onClick={() => setRoleFilter(r)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                roleFilter === r
+                  ? 'bg-sky-500/25 border-sky-400/45 text-white'
+                  : 'bg-[#07122a] border-white/10 text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="panel-surface rounded-2xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
@@ -669,16 +1256,18 @@ export function EvaluationsView({ evals }: { evals: EvaluationMetric[] }) {
                 <th className="px-4 py-3 text-right">Current</th>
                 <th className="px-4 py-3 text-right">Delta</th>
                 <th className="px-4 py-3 text-right">Cases Passed</th>
-                <th className="px-5 py-3 text-right">Last Run</th>
+                <th className="px-4 py-3 text-right">Last Run</th>
+                <th className="px-5 py-3 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
-              {evals.map((ev) => {
+              {filtered.map((ev) => {
                 const delta = ev.current - ev.baseline;
+                const isRunning = runningId === ev.id || runningId === '__all__';
                 return (
                   <tr key={ev.id} className="hover:bg-white/[0.03]">
                     <td className="px-5 py-3 font-semibold text-white">{ev.suite}</td>
-                    <td className="px-4 py-3 text-slate-200">
+                    <td className="px-4 py-3 text-slate-200 whitespace-nowrap">
                       {ev.agentName} · <span className="text-slate-400">{ev.role}</span>
                     </td>
                     <td className="px-4 py-3 text-right tabular-nums text-slate-400">
@@ -698,8 +1287,19 @@ export function EvaluationsView({ evals }: { evals: EvaluationMetric[] }) {
                     <td className="px-4 py-3 text-right tabular-nums text-slate-200">
                       {ev.casesPassed} / {ev.totalCases}
                     </td>
-                    <td className="px-5 py-3 text-right text-slate-400 tabular-nums">
+                    <td className="px-4 py-3 text-right text-slate-400 tabular-nums whitespace-nowrap">
                       {ev.lastEvaluated}
+                    </td>
+                    <td className="px-5 py-3 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        disabled={runningId !== null}
+                        onClick={() => rerunSuite(ev.id)}
+                        className="px-2.5 py-1 rounded-md bg-[#0e1f44] border border-white/15 text-[11px] text-sky-200 hover:bg-sky-500/20 disabled:opacity-45 inline-flex items-center gap-1"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${isRunning ? 'animate-spin' : ''}`} />
+                        Re-run
+                      </button>
                     </td>
                   </tr>
                 );
@@ -712,132 +1312,175 @@ export function EvaluationsView({ evals }: { evals: EvaluationMetric[] }) {
   );
 }
 
-/* 6. Token Spend View */
-export function TokenSpendView({
-  agents,
-  budgetUsd,
-  onChangeBudget,
+/* 6. Memory & Tools View */
+export function MemoryToolsView({
+  tools,
+  onToggleRoleTool,
+  onNavigateSection,
 }: {
-  agents: AgentRecord[];
-  budgetUsd: number;
-  onChangeBudget: (val: number) => void;
+  tools: ToolPermission[];
+  onToggleRoleTool: (toolId: string, role: AgentRole) => void;
+  onNavigateSection?: (section: NavSection) => void;
 }) {
-  const totalSpend = agents.reduce((sum, a) => sum + a.monthlyCostUsd, 0);
-  const totalTokens = agents.reduce((sum, a) => sum + a.monthlyTokensM, 0);
-  const pct = Math.min(Math.round((totalSpend / Math.max(budgetUsd, 1)) * 100), 100);
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('All');
+
+  const categories = useMemo(() => {
+    const set = new Set<string>(['All']);
+    tools.forEach((t) => set.add(t.category));
+    return Array.from(set);
+  }, [tools]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return tools.filter((t) => {
+      if (category !== 'All' && t.category !== category) return false;
+      if (
+        q &&
+        !t.name.toLowerCase().includes(q) &&
+        !t.description.toLowerCase().includes(q) &&
+        !t.category.toLowerCase().includes(q) &&
+        !t.endpoint.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [tools, search, category]);
+
+  const totalCalls = useMemo(() => tools.reduce((sum, t) => sum + t.dailyCalls, 0), [tools]);
+  const activeBindings = useMemo(
+    () =>
+      tools.reduce(
+        (sum, t) => sum + ALL_ROLES.filter((role) => t.enabledRoles[role]).length,
+        0
+      ),
+    [tools]
+  );
+
+  const memoryLayers: { title: string; scope: string; section: NavSection; detail: string }[] = [
+    {
+      title: 'Multi-Agent Memory',
+      scope: 'Multi-Agent Studio',
+      section: 'applications',
+      detail: 'Shared blueprint memory, project scout history, and gate approvals.',
+    },
+    {
+      title: 'Single-Agent Memory',
+      scope: 'Agent Studio',
+      section: 'agent-application',
+      detail: 'Single-agent specs, hybrid scout discoveries, and verification logs.',
+    },
+    {
+      title: 'Mobile App Memory',
+      scope: 'App Project Studio',
+      section: 'app-application',
+      detail: 'SDK disclosures, AC1–AC8 verdicts, Store Review checklist, and deploy config.',
+    },
+  ];
 
   return (
     <div className="space-y-4">
       <SectionHeader
-        title="Token Spend"
-        subtitle="Monitor provider spend, monthly token consumption, and fleet budget caps."
+        title="Memory & Tools"
+        subtitle="Synchronized role-scoped access matrix for MCP connectors, discovery scouts, mobile CI, and studio memory stores."
         action={
           <button
             type="button"
             onClick={() =>
               downloadCsv(
-                'openclaw-token-spend.csv',
-                agents.map((a) => ({
-                  Agent: a.name,
-                  Provider: a.provider,
-                  Model: a.model,
-                  TokensM: a.monthlyTokensM,
-                  MonthlyCostUsd: a.monthlyCostUsd,
+                'elfabrix-memory-tools.csv',
+                tools.map((t) => ({
+                  Name: t.name,
+                  Category: t.category,
+                  Endpoint: t.endpoint,
+                  DailyCalls: t.dailyCalls,
+                  ...Object.fromEntries(ALL_ROLES.map((r) => [r, t.enabledRoles[r] ? 'Yes' : 'No'])),
                 }))
               )
             }
-            className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5"
+            className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5 whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
-            Export Spend CSV
+            Export Matrix CSV
           </button>
         }
       />
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="kpi-blue rounded-2xl p-5">
-          <p className="text-xs text-slate-200">Month-to-Date Spend</p>
-          <p className="text-3xl font-bold text-white tabular-nums mt-1">
-            ${totalSpend.toLocaleString()}
-          </p>
-          <p className="text-xs text-sky-200 mt-1 tabular-nums">{pct}% of monthly cap</p>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="kpi-blue rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-sky-200/80">Total Connectors</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{tools.length}</p>
         </div>
-        <div className="kpi-emerald rounded-2xl p-5">
-          <p className="text-xs text-slate-200">Tokens Processed</p>
-          <p className="text-3xl font-bold text-white tabular-nums mt-1">
-            {totalTokens.toFixed(1)}M
-          </p>
-          <p className="text-xs text-emerald-200 mt-1">Across {agents.length} agents</p>
+        <div className="kpi-emerald rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-emerald-200/80">Daily Tool Calls</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{totalCalls.toLocaleString()}</p>
         </div>
-        <div className="panel-surface rounded-2xl p-5 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-300 font-medium">Monthly Budget Cap</span>
-            <span className="font-mono tabular-nums font-semibold text-amber-300">
-              ${budgetUsd.toLocaleString()}
-            </span>
+        <div className="kpi-purple rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-violet-200/80">Active Role Bindings</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">
+            {activeBindings} / {tools.length * ALL_ROLES.length}
+          </p>
+        </div>
+        <div className="kpi-amber rounded-2xl p-4">
+          <p className="text-[11px] font-medium text-amber-200/80">Categories</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{Math.max(0, categories.length - 1)}</p>
+        </div>
+      </div>
+
+      {/* Synchronized Studio Memory Layers */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        {memoryLayers.map((layer) => (
+          <div key={layer.title} className="panel-surface rounded-2xl p-4 flex flex-col justify-between gap-2.5">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-[11px] font-medium text-sky-300">
+                <Database className="w-3.5 h-3.5" />
+                <span>{layer.scope}</span>
+              </div>
+              <h2 className="text-sm font-bold text-white">{layer.title}</h2>
+              <p className="text-[11.5px] text-slate-400 leading-relaxed">{layer.detail}</p>
+            </div>
+            {onNavigateSection && (
+              <button
+                type="button"
+                onClick={() => onNavigateSection(layer.section)}
+                className="text-left text-[11px] font-semibold text-sky-300 hover:text-sky-200"
+              >
+                Open Studio →
+              </button>
+            )}
           </div>
+        ))}
+      </div>
+
+      <div className="panel-surface rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-sm">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
-            type="range"
-            min={2000}
-            max={12000}
-            step={200}
-            value={budgetUsd}
-            onChange={(e) => onChangeBudget(Number(e.target.value))}
-            className="w-full accent-amber-400 my-3"
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filter connectors or endpoints..."
+            className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
           />
-          <div className="h-2 rounded-full bg-white/10 overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-sky-400 via-emerald-400 to-amber-400 rounded-full"
-              style={{ width: `${pct}%` }}
-            />
-          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setCategory(cat)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                category === cat
+                  ? 'bg-sky-500/25 border-sky-400/45 text-white'
+                  : 'bg-[#07122a] border-white/10 text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
         </div>
       </div>
-
-      <div className="panel-surface rounded-2xl p-5">
-        <h2 className="text-sm font-semibold text-white mb-4">Daily Provider Spend (USD)</h2>
-        <div className="h-[270px] w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={DAILY_SPEND_DATA} margin={{ top: 10, right: 12, left: -16, bottom: 0 }}>
-              <CartesianGrid stroke="rgba(148,178,232,0.1)" strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fill: '#b3c5e6', fontSize: 11.5 }} />
-              <YAxis axisLine={false} tickLine={false} tick={{ fill: '#8ca3cc', fontSize: 11 }} />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: '#091633',
-                  borderColor: 'rgba(125,180,255,0.28)',
-                  borderRadius: '10px',
-                  fontSize: '12px',
-                  color: '#f8fafc',
-                }}
-              />
-              <Legend wrapperStyle={{ fontSize: '12px' }} />
-              <Area type="monotone" dataKey="anthropic" stackId="1" stroke="#a78bfa" fill="#a78bfa" fillOpacity={0.35} name="Anthropic" />
-              <Area type="monotone" dataKey="google" stackId="1" stroke="#38bdf8" fill="#38bdf8" fillOpacity={0.35} name="Google" />
-              <Area type="monotone" dataKey="openai" stackId="1" stroke="#34d399" fill="#34d399" fillOpacity={0.35} name="OpenAI" />
-              <Area type="monotone" dataKey="other" stackId="1" stroke="#fbbf24" fill="#fbbf24" fillOpacity={0.35} name="Open Weights" />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* 7. Memory & Tools View */
-export function MemoryToolsView({
-  tools,
-  onToggleRoleTool,
-}: {
-  tools: ToolPermission[];
-  onToggleRoleTool: (toolId: string, role: AgentRole) => void;
-}) {
-  return (
-    <div className="space-y-4">
-      <SectionHeader
-        title="Memory & Tools"
-        subtitle="Role-scoped access matrix for external MCP connectors, sandboxes, and shared knowledge bases."
-      />
 
       <div className="panel-surface rounded-2xl overflow-hidden">
         <div className="overflow-x-auto">
@@ -846,6 +1489,7 @@ export function MemoryToolsView({
               <tr className="border-b border-white/[0.08] text-slate-400 font-medium">
                 <th className="px-5 py-3">Tool Connector</th>
                 <th className="px-4 py-3 text-right">Daily Calls</th>
+                <th className="px-4 py-3 text-right">Scope</th>
                 {ALL_ROLES.map((role) => (
                   <th key={role} className="px-3 py-3 text-center whitespace-nowrap">
                     {role === 'Orchestrator' ? 'Orch.' : role}
@@ -854,39 +1498,50 @@ export function MemoryToolsView({
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
-              {tools.map((tool) => (
-                <tr key={tool.id} className="hover:bg-white/[0.03]">
-                  <td className="px-5 py-3.5 max-w-xs">
-                    <div className="font-semibold text-white">{tool.name}</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">{tool.description}</div>
-                    <div className="text-[10.5px] font-mono text-sky-300/80 mt-0.5">
-                      {tool.endpoint}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3.5 text-right tabular-nums text-slate-200">
-                    {tool.dailyCalls.toLocaleString()}
-                  </td>
-                  {ALL_ROLES.map((role) => {
-                    const enabled = tool.enabledRoles[role];
-                    return (
-                      <td key={role} className="px-3 py-3.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => onToggleRoleTool(tool.id, role)}
-                          aria-label={`Toggle ${tool.name} for ${role}`}
-                          className={`w-8 h-8 rounded-lg border inline-flex items-center justify-center transition-colors ${
-                            enabled
-                              ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-300'
-                              : 'bg-[#07122a] border-white/10 text-slate-600 hover:text-slate-300'
-                          }`}
-                        >
-                          {enabled ? <CheckCircle2 className="w-4 h-4" /> : '—'}
-                        </button>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
+              {filtered.map((tool) => {
+                const enabledCount = ALL_ROLES.filter((r) => tool.enabledRoles[r]).length;
+                return (
+                  <tr key={tool.id} className="hover:bg-white/[0.03]">
+                    <td className="px-5 py-3.5 max-w-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-white">{tool.name}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/25 text-[10px] font-mono text-sky-300">
+                          {tool.category}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">{tool.description}</div>
+                      <div className="text-[10.5px] font-mono text-sky-300/80 mt-0.5">
+                        {tool.endpoint}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3.5 text-right tabular-nums text-slate-200">
+                      {tool.dailyCalls.toLocaleString()}
+                    </td>
+                    <td className="px-4 py-3.5 text-right tabular-nums text-slate-400 whitespace-nowrap">
+                      {enabledCount}/{ALL_ROLES.length} roles
+                    </td>
+                    {ALL_ROLES.map((role) => {
+                      const enabled = tool.enabledRoles[role];
+                      return (
+                        <td key={role} className="px-3 py-3.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() => onToggleRoleTool(tool.id, role)}
+                            aria-label={`Toggle ${tool.name} for ${role}`}
+                            className={`w-8 h-8 rounded-lg border inline-flex items-center justify-center transition-colors ${
+                              enabled
+                                ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-300'
+                                : 'bg-[#07122a] border-white/10 text-slate-600 hover:text-slate-300'
+                            }`}
+                          >
+                            {enabled ? <CheckCircle2 className="w-4 h-4" /> : '—'}
+                          </button>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
