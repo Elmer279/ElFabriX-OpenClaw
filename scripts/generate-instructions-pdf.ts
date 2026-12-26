@@ -556,7 +556,7 @@ subHeading('1.1 Navigation & Mounting');
 bullets([
   'Sidebar entry in src/components/Sidebar.tsx: id = "applications", label = "Multi-Agent Project Application", icon = FolderKanban (lucide-react), count badge = applicationCount.',
   'Mounted in src/App.tsx when activeSection === "applications", wrapped inside <main className="flex-1 min-w-0 p-4 sm:p-5 lg:p-6 overflow-x-hidden"> and <div className="max-w-[1440px] mx-auto">.',
-  'Top Hero Banner uses <HeroBannerBackdrop /> SVG component inside a rounded-2xl container (border border-sky-400/28 shadow-xl p-6). Displays H1 title "Multi-Agent Project Application", subtitle "Fully Agentic AI Project Development System -- Main Agent | AI-enhanced user input | Optional integrations | Six OpenClaw specialist agents | Inquiry Desk reference implementation.", and right-aligned action button "New Application" (switches tab to "projects" and opens the creation modal).',
+  'Top Hero Banner uses <HeroBannerBackdrop /> SVG component inside a rounded-2xl container (border border-sky-400/28 shadow-xl p-6). Displays H1 title "Multi-Agent Project Application", subtitle "Fully Agentic AI Project Development System -- Main Agent | AI-enhanced user input | Optional integrations | Seven OpenClaw specialist agents | Inquiry Desk reference implementation.", and right-aligned action button "New Application" (switches tab to "projects" and opens the creation modal).',
   'Primary Section 10 Tab Bar (A-H) sits inside a horizontally scrollable .panel-surface rounded-2xl p-1.5 container using flex items-center gap-1 min-w-max. Active tab uses .nav-active-pill text-white font-semibold.',
 ]);
 
@@ -867,7 +867,7 @@ codeBlock(
   `Title: OpenClaw Inquiry Desk Reference Implementation
 
 Executive Summary:
-Build a permission-bounded, testable Inquiry Desk application orchestrated through the OpenClaw multi-agent system (Main Agent + six OpenClaw specialist agents: office-director, office-researcher, office-architect, office-builder, office-assessor, office-publisher) with preserved requirements and mandatory Gate #8 human release approval.
+Build a permission-bounded, testable Inquiry Desk application orchestrated through the OpenClaw multi-agent system (Main Agent + seven OpenClaw specialist agents: office-director, office-researcher, office-architect, office-builder, office-assessor, office-publisher, office-deployer) with preserved requirements and mandatory Gate #8 human release approval.
 
 Standardized Requirements:
 1. <Cleaned, capitalized, punctuated lines from Original User Input>
@@ -878,7 +878,7 @@ Technical Specifications (OpenClaw Context):
 - Database schema: inquiries(id PRIMARY KEY, received_at, name, contact, message, category, draft, status, sent_at).
 - Editable configuration: rules.json and templates.json separated from code.
 - Sender contract: OutboxSender (default) and TelegramSender (approval-gated, mocked in tests).
-- Workspace artifacts: workspace/01_plan.md through 06_handover.md, MEMORY.md, and OpenClaw_Agent_Specs.md.
+- Workspace artifacts: workspace/01_plan.md through 06_handover.md, 07_deploy_manifest.json, MEMORY.md, and OpenClaw_Agent_Specs.md.
 
 Acceptance Criteria & Guardrails:
 - AC1-AC8 mapped to automated unittest checks using an isolated temporary SQLite database.
@@ -1086,20 +1086,21 @@ table(
     ['04_build\nworkspace/product/ & 04_build_notes.md', 'Product Code & Build Notes', 'office-builder\nStage 5', 'Build', 'stageStatus(5); inquiry_desk modules list and safety/test constraints (parameterized SQL, mocked Telegram, temp DB, no secrets).'],
     ['05_assessment\nworkspace/05_assessment.md & 05_verdict.json', 'Independent QA Assessment & Verdict', 'office-assessor\nStage 6', 'QA Verdict', 'Verified when all ACs Pass else stageStatus(6); lists each AC verdict, label, and evidence.'],
     ['06_handover\nworkspace/06_handover.md & release.zip', 'Release Handover Package', 'office-publisher\nStage 7', 'Handover', 'Verified when Gate #8 completed else Pending/Awaiting Approval; 6-step operator handover checklist.'],
+    ['07_deploy_manifest\nworkspace/07_deploy_manifest.json', 'Deployment Manifest & Verification Log', 'office-deployer\nStage 9', 'Deploy', 'Approved targets, pre-deploy backup & AC1-AC8 readiness, health check, and rollback command.'],
   ],
   [24, 17, 14, 10, 35],
   { fontSize: 6.7, monoCols: [0] }
 );
 
 // --- SECTION 10 ---
-sectionHeader('10', 'Tab F -- Output Specification (Memory, Final Overview & Appendix A)', 'All 6 memory layers, Section 12 directives, Section 11.2 PDF, and VERBATIM 6-agent specifications');
+sectionHeader('10', 'Tab F -- Output Specification (Memory, Final Overview & Appendix A)', 'All 7 memory layers, Section 12 directives, Section 11.2 PDF, and VERBATIM 7-agent specifications');
 
 para('Tab F uses an internal sub-tab switcher: "Memory" and "Final & Appendix A". Switching via OutputTab links can open either sub-tab directly.');
 
-subHeading('10.1 All 6 Memory Layers (INITIAL_MEMORY_LAYERS) & Form', true);
+subHeading('10.1 All 7 Memory Layers (INITIAL_MEMORY_LAYERS) & Form', true);
 bullets([
   'Displayed in a 2-column grid (lg:grid-cols-2), each showing filePath, name, summary, retention, and timestamped Verified/Draft entries.',
-  'Form "Add Verified Memory Record": Layer dropdown (all 6 layers), Record title (required), Evidence/URL/rationale (required), Save Record button. Prepends verified: true entry with ISO date YYYY-MM-DD and persists to localStorage.',
+  'Form "Add Verified Memory Record": Layer dropdown (all 7 layers), Record title (required), Evidence/URL/rationale (required), Save Record button. Prepends verified: true entry with ISO date YYYY-MM-DD and persists to localStorage.',
 ]);
 INITIAL_MEMORY_LAYERS.forEach((layer) => {
   cardBox(layer.name, `${layer.filePath}  |  Scope: ${layer.scope}  |  Retention: ${layer.retention}`, C.sky, [
@@ -1132,7 +1133,7 @@ table(
   { fontSize: 6.4, monoCols: [0, 3] }
 );
 
-subHeading('10.4 Appendix A -- VERBATIM OpenClaw Specialist Agent Specifications (All 6)', true);
+subHeading('10.4 Appendix A -- VERBATIM OpenClaw Specialist Agent Specifications (All 7)', true);
 para('Search input ("Search specs, tools, CLI...") filters across name, agentId, soul, firstAssignment, and tools. Below is the complete, verbatim content of every specialist card and drawer:');
 const accentMap = {
   blue: C.sky,
@@ -1141,6 +1142,7 @@ const accentMap = {
   emerald: C.emerald,
   amber: C.amber,
   rose: C.rose,
+  orange: [234, 88, 12] as const,
 };
 OPENCLAW_SPECIALISTS.forEach((sp) => {
   cardBox(`${sp.name} (${sp.agentId})`, `Output: ${sp.output}  |  Accent: ${sp.accent}`, accentMap[sp.accent], [
@@ -1247,7 +1249,7 @@ bullets([
 sectionHeader('14', 'Step-by-Step Build & Verification Checklist', 'Recommended implementation order to recreate the page from scratch cleanly');
 bullets([
   'Step 1 -- Dependencies & Fonts: Install react, react-dom, lucide-react, tailwindcss, @tailwindcss/vite, jspdf, docx, jszip, @google/genai, express. Load Plus Jakarta Sans and JetBrains Mono from Google Fonts in index.html.',
-  'Step 2 -- Types & Seed Data: Create src/types.ts, src/data/openClawSpecData.ts (all 6 specialists, 8 integrations, 9 gates, 8 ACs, 6 memory layers, 8 directives, DEFAULT_RAW_INPUT), src/data/integrationSuggestions.ts (Q1-Q7), and src/data/seedData.ts (INITIAL_APPLICATIONS & INITIAL_ROUTES).',
+  'Step 2 -- Types & Seed Data: Create src/types.ts, src/data/openClawSpecData.ts (all 7 specialists, 8 integrations, 10 gates, 8 ACs, 7 memory layers, 8 directives, DEFAULT_RAW_INPUT), src/data/integrationSuggestions.ts (Q1-Q7), and src/data/seedData.ts (INITIAL_APPLICATIONS & INITIAL_ROUTES).',
   'Step 3 -- Styling & Motion: Add Tailwind v4 @theme tokens, .panel-surface, .nav-active-pill, scrollbars, and all keyframes (mesh, character, office micro-animations, staging rail, reduced-motion overrides) in src/index.css.',
   'Step 4 -- Media Assets & Art Helpers: Place the isometric office JPG, 6 Pixar 3D agent portraits, ElFabriX PNG emblem, and source PDF. Create src/components/OpenClawArt.tsx and src/components/specialistAvatars.ts. Ensure vite.config.ts copies src/assets to dist/src/assets.',
   'Step 5 -- Export Utilities: Build src/utils/export.ts (JSON/CSV) and src/utils/packageExport.ts (address validator, 7 format generators, Auto-ZIP wrapper, 10-file ZIP bundler).',
@@ -1320,7 +1322,7 @@ doc.setFont('helvetica', 'normal');
 doc.setFontSize(7.9);
 setColor(C.slate700);
 const howLines = doc.splitTextToSize(
-  'Every table, data schema, exact coordinate, SVG conduit path, prompt directive, baseline Q1-Q7 suggestion, 9 workflow gates, 8 acceptance criteria, 6 memory layers, 8 optional integrations, 4 seeded project applications, and all 6 verbatim Appendix A specialist declarations in this PDF are generated directly from the live repository source files to guarantee 100% accuracy.',
+  'Every table, data schema, exact coordinate, SVG conduit path, prompt directive, baseline Q1-Q7 suggestion, 10 workflow gates, 8 acceptance criteria, 7 memory layers, 8 optional integrations, 4 seeded project applications, and all 7 verbatim Appendix A specialist declarations in this PDF are generated directly from the live repository source files to guarantee 100% accuracy.',
   CONTENT_W - 24
 ) as string[];
 doc.text(howLines, MARGIN_X + 12, ty + 32);

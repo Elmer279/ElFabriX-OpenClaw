@@ -43,7 +43,7 @@ import type {
 } from '../types';
 import { downloadCsv } from '../utils/export';
 import { HeroBannerBackdrop } from './OpenClawArt';
-import { MobileAppDeployerTab } from './MobileAppDeployerTab';
+import { MobileAppDeployerTab, type DeployAgentMessage } from './MobileAppDeployerTab';
 import { MobileAppInputTab } from './MobileAppInputTab';
 import { MobileAppLoopTab } from './MobileAppLoopTab';
 import { MobileAppOutputTab } from './MobileAppOutputTab';
@@ -101,6 +101,7 @@ const STORAGE_KEY = 'elfabrix-mobile-app-workspace-v1';
 interface CachedMobileState {
   config?: MobileAppConfig;
   acceptedInput?: string;
+  deployMessages?: DeployAgentMessage[];
   integrations?: MobileAppIntegration[];
   gates?: MobileAppGate[];
   acs?: MobileAppAC[];
@@ -143,6 +144,9 @@ export function AppProjectApplicationView({
       : DEFAULT_MOBILE_SKILL_IDS,
   }));
   const [acceptedInput, setAcceptedInput] = useState(cached?.acceptedInput ?? '');
+  const [deployMessages, setDeployMessages] = useState<DeployAgentMessage[]>(
+    Array.isArray(cached?.deployMessages) ? cached.deployMessages : []
+  );
   const [integrations, setIntegrations] = useState<MobileAppIntegration[]>(
     cached?.integrations ?? MOBILE_APP_INTEGRATIONS
   );
@@ -175,6 +179,7 @@ export function AppProjectApplicationView({
       const next: CachedMobileState = {
         config,
         acceptedInput,
+        deployMessages,
         integrations,
         gates,
         acs,
@@ -781,6 +786,12 @@ export function AppProjectApplicationView({
         <MobileAppDeployerTab
           config={config}
           gates={gates}
+          messages={deployMessages}
+          onUpdateMessages={(next) => {
+            setDeployMessages(next);
+            persistWorkspace({ deployMessages: next });
+          }}
+          onUpdateConfig={handleUpdateConfig}
           onApproveGate6={() => advanceGate(6)}
           onNavigateTab={(target) => setTab(target)}
         />

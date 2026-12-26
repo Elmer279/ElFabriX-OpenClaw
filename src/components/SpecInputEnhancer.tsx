@@ -3,13 +3,17 @@ import {
   Check,
   GitCompare,
   History,
+  Loader2,
   Pencil,
   RefreshCw,
   RotateCcw,
   Save,
   Sparkles,
 } from 'lucide-react';
-import { DEFAULT_RAW_INPUT } from '../data/openClawSpecData';
+import {
+  DEFAULT_RAW_INPUT,
+  type GeneratedProjectBlueprint,
+} from '../data/openClawSpecData';
 import type { SuggestedIntegrationItem } from '../data/integrationSuggestions';
 import { InputIntegrationAdvisor } from './InputIntegrationAdvisor';
 
@@ -60,7 +64,7 @@ export function standardizeUserInput(raw: string): string {
     'Title: OpenClaw Inquiry Desk Reference Implementation',
     '',
     'Executive Summary:',
-    'Build a permission-bounded, testable Inquiry Desk application orchestrated through the OpenClaw multi-agent system (Main Agent + six OpenClaw specialist agents: office-director, office-researcher, office-architect, office-builder, office-assessor, office-publisher) with preserved requirements and mandatory Gate #8 human release approval.',
+    'Build a permission-bounded, testable Inquiry Desk application orchestrated through the OpenClaw multi-agent system (Main Agent + seven OpenClaw specialist agents: office-director, office-researcher, office-architect, office-builder, office-assessor, office-publisher, office-deployer) with preserved requirements and mandatory Gate #8 human release approval.',
     '',
     'Standardized Requirements:',
     requirements || '1. Define project objectives, scope, deliverables, and constraints.',
@@ -71,7 +75,7 @@ export function standardizeUserInput(raw: string): string {
     '- Database schema: inquiries(id PRIMARY KEY, received_at, name, contact, message, category, draft, status, sent_at).',
     '- Editable configuration: rules.json and templates.json separated from code.',
     '- Sender contract: OutboxSender (default) and TelegramSender (approval-gated, mocked in tests).',
-    '- Workspace artifacts: workspace/01_plan.md through 06_handover.md, MEMORY.md, and OpenClaw_Agent_Specs.md.',
+    '- Workspace artifacts: workspace/01_plan.md through 06_handover.md, 07_deploy_manifest.json, MEMORY.md, and OpenClaw_Agent_Specs.md.',
     '',
     'Acceptance Criteria & Guardrails:',
     '- AC1–AC8 mapped to automated unittest checks using an isolated temporary SQLite database.',
@@ -111,6 +115,10 @@ interface SpecInputEnhancerProps {
   onAccepted: (acceptedText: string) => void;
   acceptedText: string;
   onSyncIntegration?: (item: SuggestedIntegrationItem) => void;
+  enabledIntegrationNames?: string[];
+  activeBlueprint?: GeneratedProjectBlueprint | null;
+  onBlueprintGenerated?: (blueprint: GeneratedProjectBlueprint) => void;
+  onResetBlueprint?: () => void;
 }
 
 const INPUT_STORAGE_KEY = 'elfabrix-openclaw-input-versions-v1';
@@ -119,6 +127,10 @@ export function SpecInputEnhancer({
   onAccepted,
   acceptedText,
   onSyncIntegration,
+  enabledIntegrationNames = [],
+  activeBlueprint = null,
+  onBlueprintGenerated,
+  onResetBlueprint,
 }: SpecInputEnhancerProps) {
   const initialEnhanced = useMemo(
     () => acceptedText || standardizeUserInput(DEFAULT_RAW_INPUT),
@@ -130,6 +142,8 @@ export function SpecInputEnhancer({
   const [isEditingEnhanced, setIsEditingEnhanced] = useState(false);
   const [showCompare, setShowCompare] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeTone, setNoticeTone] = useState<'info' | 'error'>('info');
+  const [generating, setGenerating] = useState(false);
 
   const [versions, setVersions] = useState<InputVersion[]>(() => {
     try {
@@ -159,9 +173,10 @@ export function SpecInputEnhancer({
     }
   };
 
-  const flash = (msg: string) => {
+  const flash = (msg: string, tone: 'info' | 'error' = 'info') => {
+    setNoticeTone(tone);
     setNotice(msg);
-    window.setTimeout(() => setNotice(null), 2600);
+    window.setTimeout(() => setNotice(null), 4200);
   };
 
   const diffLines = useMemo(
@@ -175,6 +190,60 @@ export function SpecInputEnhancer({
     setIsEditingEnhanced(false);
     setShowCompare(true);
     flash('Regenerated standardized instructions from Original User Input.');
+  };
+
+  const handleGenerateTailoredApplication = async () => {
+    const trimmed = originalInput.trim();
+    if (trimmed.length < 10) {
+      flash('Enter at least 10 characters describing your project first.', 'error');
+      return;
+    }
+    setGenerating(true);
+    try {
+      const resp = await fetch('/api/multi-agent/generate-blueprint', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rawInput: trimmed,
+          enabledIntegrations: enabledIntegrationNames,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        throw new Error(data?.error || 'Could not generate tailored application.');
+      }
+      const bp = data as GeneratedProjectBlueprint;
+      setEnhancedDraft(bp.enhancedSpec);
+      setIsEditingEnhanced(false);
+      setShowCompare(true);
+
+      const nextVer: InputVersion = {
+        id: `ver-${Date.now()}`,
+        label: `v1.${versions.length} · AI Tailored (${bp.projectTitle})`,
+        timestamp: new Date().toLocaleString('en-US', {
+          month: 'short',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        accepted: true,
+        original: originalInput,
+        enhanced: bp.enhancedSpec,
+      };
+      persistVersions([nextVer, ...versions]);
+      onAccepted(bp.enhancedSpec);
+      onBlueprintGenerated?.(bp);
+      flash(
+        `Generated "${bp.projectTitle}" following the OpenClaw Multi-Agent reference structure across all 7 specialists, AC1–AC8, Output artifacts, and Deployer.`
+      );
+    } catch (err) {
+      flash(
+        err instanceof Error ? err.message : 'Failed to generate tailored application.',
+        'error'
+      );
+    } finally {
+      setGenerating(false);
+    }
   };
 
   const handleRestoreOriginal = () => {
@@ -275,6 +344,19 @@ export function SpecInputEnhancer({
           </button>
           <button
             type="button"
+            onClick={handleGenerateTailoredApplication}
+            disabled={generating}
+            className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-55 inline-flex items-center gap-1.5"
+          >
+            {generating ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            {generating ? 'Generating…' : 'Generate Tailored App'}
+          </button>
+          <button
+            type="button"
             onClick={() => handleSaveVersion(true)}
             className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 hover:brightness-110 inline-flex items-center gap-1.5"
           >
@@ -284,8 +366,40 @@ export function SpecInputEnhancer({
         </div>
       </div>
 
+      {activeBlueprint && (
+        <div className="px-4 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-400/35 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="text-emerald-100">
+            <strong className="text-white">Active Project:</strong> {activeBlueprint.projectTitle}
+            <span className="mx-2 text-emerald-400/60">·</span>
+            <span className="font-mono text-[11px] text-emerald-200">{activeBlueprint.primaryRuntime}</span>
+            <span className="mx-2 text-emerald-400/60">·</span>
+            <span className="text-emerald-200/90">Reference structure applied end-to-end</span>
+          </div>
+          {onResetBlueprint && (
+            <button
+              type="button"
+              onClick={() => {
+                onResetBlueprint();
+                setOriginalInput(DEFAULT_RAW_INPUT);
+                setEnhancedDraft(standardizeUserInput(DEFAULT_RAW_INPUT));
+                flash('Reset workspace to the Inquiry Desk reference baseline.');
+              }}
+              className="px-2.5 py-1 rounded-md border border-white/15 bg-[#07122a] text-slate-200 hover:bg-white/10 text-[11px] font-medium"
+            >
+              Reset to Reference
+            </button>
+          )}
+        </div>
+      )}
+
       {notice && (
-        <div className="px-4 py-2.5 rounded-xl bg-sky-500/15 border border-sky-400/35 text-xs text-sky-100">
+        <div
+          className={`px-4 py-2.5 rounded-xl border text-xs ${
+            noticeTone === 'error'
+              ? 'bg-rose-500/15 border-rose-400/35 text-rose-100'
+              : 'bg-sky-500/15 border-sky-400/35 text-sky-100'
+          }`}
+        >
           {notice}
         </div>
       )}

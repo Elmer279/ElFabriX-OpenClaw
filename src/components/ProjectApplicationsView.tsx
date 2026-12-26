@@ -5,14 +5,17 @@ import {
   CheckCircle2,
   Database,
   Download,
+  ExternalLink,
   FileText,
   FolderKanban,
   GitBranch,
+  Layers,
   Pause,
   Play,
   Plus,
   Search,
   ShieldCheck,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -25,6 +28,7 @@ import {
   OPENCLAW_SPECIALISTS,
   SOURCE_PDF_PATH,
   type AcceptanceCriterion,
+  type GeneratedProjectBlueprint,
   type MemoryLayer,
   type OpenClawSpecialist,
   type OptionalIntegration,
@@ -42,6 +46,7 @@ import { HeroBannerBackdrop } from './OpenClawArt';
 import { DeployerTab } from './DeployerTab';
 import { LiveStagingTab } from './LiveStagingTab';
 import { OutputTab } from './OutputTab';
+import { ProjectScoutAgent } from './ProjectScoutAgent';
 import { RoutingMeshTab } from './RoutingMeshTab';
 import { SpecInputEnhancer } from './SpecInputEnhancer';
 import type { SuggestedIntegrationItem } from '../data/integrationSuggestions';
@@ -62,7 +67,11 @@ interface ProjectApplicationsViewProps {
     workflowId: string;
     budgetUsd: number;
     dueDate: string;
-  }) => void;
+    suggestedBy?: string;
+    suggestionKind?: 'unique' | 'hybrid';
+    combinedFrom?: string[];
+    sourceUrls?: Array<{ title: string; url: string }>;
+  }) => void | Promise<void>;
   onToggleStatus: (id: string) => void;
   onLaunch: (id: string) => void;
   onDelete: (id: string) => void;
@@ -107,10 +116,42 @@ function loadSpecWorkspace() {
       acs?: AcceptanceCriterion[];
       memory?: MemoryLayer[];
       acceptedInput?: string;
+      blueprint?: GeneratedProjectBlueprint | null;
     };
   } catch {
     return null;
   }
+}
+
+function mergeGatesWithDefaults(cachedGates?: WorkflowGate[]): WorkflowGate[] {
+  if (!Array.isArray(cachedGates) || cachedGates.length === 0) {
+    return INITIAL_WORKFLOW_GATES;
+  }
+  const byTitle = new Map<string, WorkflowGate>();
+  cachedGates.forEach((g) => byTitle.set(g.title, g));
+  const merged = INITIAL_WORKFLOW_GATES.map((def) => {
+    const existing = byTitle.get(def.title);
+    if (!existing) return def;
+    return {
+      ...def,
+      status: existing.status,
+    };
+  });
+  return merged;
+}
+
+function mergeMemoryWithDefaults(cachedMemory?: MemoryLayer[]): MemoryLayer[] {
+  if (!Array.isArray(cachedMemory) || cachedMemory.length === 0) {
+    return INITIAL_MEMORY_LAYERS;
+  }
+  const byId = new Map<string, MemoryLayer>();
+  cachedMemory.forEach((m) => byId.set(m.id, m));
+  const merged = INITIAL_MEMORY_LAYERS.map((def) => byId.get(def.id) ?? def);
+  const defaultIds = new Set(INITIAL_MEMORY_LAYERS.map((d) => d.id));
+  cachedMemory.forEach((m) => {
+    if (!defaultIds.has(m.id)) merged.push(m);
+  });
+  return merged;
 }
 
 export function ProjectApplicationsView({
@@ -131,13 +172,18 @@ export function ProjectApplicationsView({
   const [tab, setTab] = useState<WorkspaceTab>('input');
   const [specSubTab, setSpecSubTab] = useState<'memory' | 'appendix'>('memory');
   const [acceptedInput, setAcceptedInput] = useState(cached?.acceptedInput ?? '');
+  const [blueprint, setBlueprint] = useState<GeneratedProjectBlueprint | null>(
+    cached?.blueprint ?? null
+  );
   const [integrations, setIntegrations] = useState<OptionalIntegration[]>(
     cached?.integrations ?? INITIAL_OPTIONAL_INTEGRATIONS
   );
-  const [gates, setGates] = useState<WorkflowGate[]>(cached?.gates ?? INITIAL_WORKFLOW_GATES);
+  const [gates, setGates] = useState<WorkflowGate[]>(() =>
+    mergeGatesWithDefaults(cached?.gates)
+  );
   const [acs, setAcs] = useState<AcceptanceCriterion[]>(cached?.acs ?? INITIAL_INQUIRY_ACS);
-  const [memoryLayers, setMemoryLayers] = useState<MemoryLayer[]>(
-    cached?.memory ?? INITIAL_MEMORY_LAYERS
+  const [memoryLayers, setMemoryLayers] = useState<MemoryLayer[]>(() =>
+    mergeMemoryWithDefaults(cached?.memory)
   );
 
   // Drawers & Modals
@@ -170,12 +216,46 @@ export function ProjectApplicationsView({
         acs,
         memory: memoryLayers,
         acceptedInput,
+        blueprint,
         ...patch,
       };
       localStorage.setItem(SPEC_STORAGE_KEY, JSON.stringify(next));
     } catch {
       // Ignore storage quota errors
     }
+  };
+
+  const handleBlueprintGenerated = (bp: GeneratedProjectBlueprint) => {
+    const nextAcs: AcceptanceCriterion[] = bp.acceptanceCriteria.slice(0, 8).map((item, idx) => ({
+      id: item.id || `AC${idx + 1}`,
+      category: item.category,
+      requirement: item.requirement,
+      testCoverage: item.testCoverage,
+      owner: item.owner,
+      label: 'Proposed',
+      verdict: 'Pending',
+      evidence: `Tailored for ${bp.projectTitle} — awaiting test execution`,
+    }));
+    const finalAcs = nextAcs.length > 0 ? nextAcs : acs;
+    setBlueprint(bp);
+    setAcceptedInput(bp.enhancedSpec);
+    setAcs(finalAcs);
+    persistWorkspace({
+      blueprint: bp,
+      acceptedInput: bp.enhancedSpec,
+      acs: finalAcs,
+    });
+  };
+
+  const handleResetBlueprint = () => {
+    setBlueprint(null);
+    setAcceptedInput('');
+    setAcs(INITIAL_INQUIRY_ACS);
+    persistWorkspace({
+      blueprint: null,
+      acceptedInput: '',
+      acs: INITIAL_INQUIRY_ACS,
+    });
   };
 
   const handleSyncAdvisorIntegration = (item: SuggestedIntegrationItem) => {
@@ -335,7 +415,7 @@ export function ProjectApplicationsView({
       status,
       summary:
         summary.trim() ||
-        'Coordinated multi-agent application orchestrated through the OpenClaw specialist agent system (Main Agent + six OpenClaw agents).',
+        'Coordinated multi-agent application orchestrated through the OpenClaw specialist agent system (Main Agent + seven OpenClaw agents).',
       assignedAgentIds:
         selectedAgents.length > 0 ? selectedAgents : agents.slice(0, 1).map((a) => a.id),
       workflowId: workflowId || workflows[0]?.id || '',
@@ -357,7 +437,7 @@ export function ProjectApplicationsView({
             Multi-Agent Project Application
           </h1>
           <p className="text-xs sm:text-[13px] text-slate-200/90 mt-1.5 leading-relaxed">
-            Fully Agentic AI Project Development System — Main Agent · AI-enhanced user input · Optional integrations · Six OpenClaw specialist agents · Inquiry Desk reference implementation.
+            Fully Agentic AI Project Development System — Main Agent · AI-enhanced user input · Optional integrations · Seven OpenClaw specialist agents · Inquiry Desk reference implementation.
           </p>
         </div>
 
@@ -413,6 +493,10 @@ export function ProjectApplicationsView({
             persistWorkspace({ acceptedInput: text });
           }}
           onSyncIntegration={handleSyncAdvisorIntegration}
+          enabledIntegrationNames={integrations.filter((i) => i.enabled).map((i) => i.name)}
+          activeBlueprint={blueprint}
+          onBlueprintGenerated={handleBlueprintGenerated}
+          onResetBlueprint={handleResetBlueprint}
         />
       )}
 
@@ -423,28 +507,35 @@ export function ProjectApplicationsView({
           onUpdateRouteModel={onUpdateRouteModel}
           onToggleFallback={onToggleFallback}
           onInspectSpecialist={setSelectedSpecialist}
+          blueprint={blueprint}
         />
       )}
 
       {/* TAB: Live Staging — Animated Workflow & Acceptance Gates (Section 8) */}
       {tab === 'gates' && (
-        <LiveStagingTab gates={gates} onAdvanceGate={advanceGate} />
+        <LiveStagingTab
+          gates={gates}
+          acs={acs}
+          onAdvanceGate={advanceGate}
+        />
       )}
 
-      {/* TAB E: Quality Assurance & Inquiry Desk AC1–AC8 (Section 9) */}
+      {/* TAB E: Quality Assurance & AC1–AC8 (Section 9) */}
       {tab === 'quality' && (
         <div className="space-y-4">
           <div className="panel-surface rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-semibold text-white">
-                9. Inquiry Desk Reference Project — AC1–AC8 Matrix
+                9. {blueprint ? blueprint.projectTitle : 'Inquiry Desk Reference Project'} — AC1–AC8 Matrix
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Proposed coverage mapped by office-director: CSV importer, classifier, template drafts, SQLite store, approval enforcement, sender, and reporting. Click any verdict to toggle.
+                {blueprint
+                  ? `Tailored coverage mapped by office-director for ${blueprint.projectTitle} (${blueprint.primaryRuntime}). Click any verdict to toggle.`
+                  : 'Proposed coverage mapped by office-director: CSV importer, classifier, template drafts, SQLite store, approval enforcement, sender, and reporting. Click any verdict to toggle.'}
               </p>
             </div>
             <span className="text-xs font-mono text-amber-300 shrink-0">
-              new → drafted → approved → sent
+              {blueprint?.workflowStates || 'new → drafted → approved → sent'}
             </span>
           </div>
 
@@ -519,6 +610,9 @@ export function ProjectApplicationsView({
           integrations={integrations}
           gates={gates}
           acs={acs}
+          blueprint={blueprint}
+          onBlueprintGenerated={handleBlueprintGenerated}
+          onResetBlueprint={handleResetBlueprint}
           onNavigateTab={(target) => {
             if (target === 'memory' || target === 'appendix') {
               setSpecSubTab(target);
@@ -721,7 +815,7 @@ export function ProjectApplicationsView({
                       Appendix A. Complete OpenClaw Agent Specifications
                     </h2>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      Reproduces OpenClaw_Agent_Specs.md declarations verbatim for all six specialists.
+                      Reproduces OpenClaw_Agent_Specs.md declarations verbatim for all seven specialists.
                     </p>
                   </div>
                   <div className="relative w-full sm:w-64">
@@ -771,7 +865,12 @@ export function ProjectApplicationsView({
                         <div><strong className="text-slate-400">Permissions:</strong> <span className="text-amber-200">{sp.permissions}</span></div>
                         <div><strong className="text-slate-400">Success measure:</strong> <span className="text-emerald-200">{sp.successMeasure}</span></div>
                         <div className="md:col-span-2"><strong className="text-slate-400">Never:</strong> <span className="text-rose-200">{sp.never}</span></div>
-                        <div className="md:col-span-2"><strong className="text-slate-400">First assignment:</strong> <span className="text-slate-200">{sp.firstAssignment}</span></div>
+                        <div className="md:col-span-2">
+                          <strong className="text-slate-400">First assignment:</strong>{' '}
+                          <span className="text-slate-200">
+                            {blueprint?.specialistAssignments?.[sp.agentId] || sp.firstAssignment}
+                          </span>
+                        </div>
                       </div>
                     </article>
                   ))}
@@ -789,6 +888,7 @@ export function ProjectApplicationsView({
           integrations={integrations}
           gates={gates}
           acs={acs}
+          blueprint={blueprint}
           onApproveGate8={() => advanceGate(8)}
           onNavigateTab={(target) => setTab(target)}
         />
@@ -797,6 +897,14 @@ export function ProjectApplicationsView({
       {/* TAB: Portfolio Multi-Agent Project Applications */}
       {tab === 'projects' && (
         <div className="space-y-4">
+          {/* Separate Project Scout Agent: searches & scrapes the web for unique / hybrid projects */}
+          <ProjectScoutAgent
+            applications={applications}
+            agents={agents}
+            workflows={workflows}
+            onAddProject={onCreate}
+          />
+
           <div className="panel-surface rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-sm">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -834,6 +942,8 @@ export function ProjectApplicationsView({
                     applications.map((a) => ({
                       Code: a.code,
                       Name: a.name,
+                      Type: a.suggestionKind ?? 'portfolio',
+                      Description: a.summary,
                       Owner: a.owner,
                       Status: a.status,
                       Workflow: a.workflowName,
@@ -857,8 +967,8 @@ export function ProjectApplicationsView({
               return (
                 <section key={app.id} className="panel-surface rounded-2xl p-5 flex flex-col gap-4">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 text-[11.5px] text-slate-400">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-slate-400">
                         <span className="font-mono text-sky-300">{app.code}</span>
                         <span>·</span>
                         <span>{app.owner}</span>
@@ -866,9 +976,27 @@ export function ProjectApplicationsView({
                         <span className={`font-semibold ${APP_STATUS_STYLE[app.status]}`}>
                           {app.status}
                         </span>
+                        {app.suggestionKind && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                              app.suggestionKind === 'hybrid'
+                                ? 'bg-violet-500/15 border-violet-400/40 text-violet-200'
+                                : 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200'
+                            }`}
+                          >
+                            {app.suggestionKind === 'hybrid' ? (
+                              <>
+                                <Layers className="w-2.5 h-2.5" /> Hybrid Combo
+                              </>
+                            ) : (
+                              <>
+                                <Sparkles className="w-2.5 h-2.5" /> Unique
+                              </>
+                            )}
+                          </span>
+                        )}
                       </div>
                       <h3 className="text-lg font-bold text-white mt-1 truncate">{app.name}</h3>
-                      <p className="text-xs text-slate-400 mt-1 leading-relaxed">{app.summary}</p>
                     </div>
                     <button
                       type="button"
@@ -878,6 +1006,51 @@ export function ProjectApplicationsView({
                     >
                       <Play className="w-3.5 h-3.5" /> Launch Run
                     </button>
+                  </div>
+
+                  {/* Explicit Description Block */}
+                  <div className="rounded-xl bg-[#07122a]/70 border border-white/[0.06] px-3.5 py-2.5 space-y-1">
+                    <p className="text-[10.5px] font-semibold uppercase tracking-wide text-sky-300">
+                      Description
+                    </p>
+                    <p className="text-xs text-slate-200 leading-relaxed">{app.summary}</p>
+                    {app.suggestionKind === 'hybrid' &&
+                      app.combinedFrom &&
+                      app.combinedFrom.length > 0 && (
+                        <p className="text-[11px] text-violet-200/90 pt-1">
+                          <span className="font-semibold text-violet-300">Combines:</span>{' '}
+                          {app.combinedFrom.join(' + ')}
+                        </p>
+                      )}
+                    {app.sourceUrls && app.sourceUrls.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-white/[0.05] text-[10.5px]">
+                        <span className="text-slate-400">Sources:</span>
+                        {app.sourceUrls.map((src) => {
+                          let safeHref: string | null = null;
+                          try {
+                            const parsed = new URL(src.url);
+                            if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+                              safeHref = parsed.toString();
+                            }
+                          } catch {
+                            safeHref = null;
+                          }
+                          if (!safeHref) return null;
+                          return (
+                            <a
+                              key={safeHref}
+                              href={safeHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-sky-300 hover:text-sky-200 underline decoration-sky-400/40"
+                            >
+                              <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                              <span className="truncate max-w-[160px]">{src.title}</span>
+                            </a>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-1.5">
@@ -993,7 +1166,11 @@ export function ProjectApplicationsView({
                 ['Output', selectedSpecialist.output],
                 ['Success measure', selectedSpecialist.successMeasure],
                 ['Never', selectedSpecialist.never],
-                ['First assignment', selectedSpecialist.firstAssignment],
+                [
+                  'First assignment',
+                  blueprint?.specialistAssignments?.[selectedSpecialist.agentId] ||
+                    selectedSpecialist.firstAssignment,
+                ],
               ].map(([label, val]) => (
                 <div
                   key={label}

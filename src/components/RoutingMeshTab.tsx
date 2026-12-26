@@ -5,6 +5,7 @@ import {
   Camera,
   Clock,
   Cpu,
+  FileText,
   Lock,
   Pause,
   Play,
@@ -13,16 +14,21 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react';
-import { OPENCLAW_SPECIALISTS, type OpenClawSpecialist } from '../data/openClawSpecData';
+import {
+  OPENCLAW_SPECIALISTS,
+  type GeneratedProjectBlueprint,
+  type OpenClawSpecialist,
+} from '../data/openClawSpecData';
 import type { ModelRoute } from '../types';
 import { SPECIALIST_AVATARS } from './specialistAvatars';
-import officeWithRequesterImg from '../assets/images/iso_office_req_back_release_1798220484619.jpg';
+import officeWithRequesterImg from '../assets/images/iso_office_with_deployer_1798297127426.jpg';
 
 interface RoutingMeshTabProps {
   routes: ModelRoute[];
   onUpdateRouteModel: (id: string, model: string) => void;
   onToggleFallback: (id: string) => void;
   onInspectSpecialist?: (specialist: OpenClawSpecialist) => void;
+  blueprint?: GeneratedProjectBlueprint | null;
 }
 
 interface ExtraSpecDetails {
@@ -48,9 +54,10 @@ interface ExtraSpecDetails {
 interface OfficeStation {
   agentId: string;
   roleTitle: string;
+  shortTitle: string;
   zoneName: string;
   statusLabel: string;
-  statusTone: 'sky' | 'emerald' | 'amber' | 'cyan' | 'violet' | 'rose';
+  statusTone: 'sky' | 'emerald' | 'amber' | 'cyan' | 'violet' | 'rose' | 'orange';
   taskJob: string;
   taskAnimationLabel: string;
   inputSchema: string;
@@ -63,6 +70,9 @@ interface OfficeStation {
   topPct: number;
   hitWidthPct: number;
   hitHeightPct: number;
+  // Minimal title-only label box anchor on the office stage
+  labelLeftPct: number;
+  labelTopPct: number;
   // Floor-plane anchor (1000 x 562.5 viewBox) strictly along clear oak wooden floor aisles
   floorX: number;
   floorY: number;
@@ -81,16 +91,18 @@ interface FloorEdge {
   path: string;
   returnPath: string;
   baseDurationSec: number;
+  arrowCount: number;
+  arrowScale: number;
 }
 
 type FlowSpeed = 'calm' | 'live' | 'burst';
 type CameraMode = 'wide' | 'tilt' | 'focus';
 
-// Deliberately smooth, continuous, graceful flow animations
+// Crisp, sharp, high-precision telemetry flow timing
 const SPEED_CONFIG: Record<FlowSpeed, { label: string; dash: string; returnDash: string; hubDash: string; hubReturnDash: string; packetScale: number }> = {
-  calm: { label: 'Calm', dash: '6.8s', returnDash: '9.4s', hubDash: '11.0s', hubReturnDash: '15.0s', packetScale: 1.55 },
-  live: { label: 'Live', dash: '4.2s', returnDash: '6.0s', hubDash: '6.8s', hubReturnDash: '9.6s', packetScale: 1 },
-  burst: { label: 'Fast', dash: '2.2s', returnDash: '3.2s', hubDash: '3.6s', hubReturnDash: '5.2s', packetScale: 0.56 },
+  calm: { label: 'Calm', dash: '3.6s', returnDash: '4.6s', hubDash: '6.0s', hubReturnDash: '7.6s', packetScale: 1.15 },
+  live: { label: 'Live', dash: '1.9s', returnDash: '2.5s', hubDash: '3.4s', hubReturnDash: '4.4s', packetScale: 0.72 },
+  burst: { label: 'Fast', dash: '0.95s', returnDash: '1.25s', hubDash: '1.8s', hubReturnDash: '2.3s', packetScale: 0.42 },
 };
 
 const REQUESTER_SPEC: ExtraSpecDetails = {
@@ -142,6 +154,7 @@ const OFFICE_STATIONS: OfficeStation[] = [
   {
     agentId: 'requester',
     roleTitle: 'Requester (User Input)',
+    shortTitle: 'Requester',
     zoneName: 'East Whiteboard Corner (Behind Release Officer)',
     statusLabel: 'Active · Writing Brief',
     statusTone: 'cyan',
@@ -155,6 +168,8 @@ const OFFICE_STATIONS: OfficeStation[] = [
     topPct: 35.3,
     hitWidthPct: 9.8,
     hitHeightPct: 14.6,
+    labelLeftPct: 72.5,
+    labelTopPct: 24.4,
     floorX: 696,
     floorY: 248,
     isRequester: true,
@@ -165,6 +180,7 @@ const OFFICE_STATIONS: OfficeStation[] = [
   {
     agentId: 'main-agent',
     roleTitle: 'Main Agent',
+    shortTitle: 'Main Agent',
     zoneName: 'Wall Command Screen',
     statusLabel: 'Active · Standardizing',
     statusTone: 'sky',
@@ -179,6 +195,8 @@ const OFFICE_STATIONS: OfficeStation[] = [
     topPct: 23.6,
     hitWidthPct: 9.2,
     hitHeightPct: 11.5,
+    labelLeftPct: 58.2,
+    labelTopPct: 14.2,
     floorX: 582,
     floorY: 196,
     isMain: true,
@@ -188,6 +206,7 @@ const OFFICE_STATIONS: OfficeStation[] = [
   {
     agentId: 'office-director',
     roleTitle: 'Office Director',
+    shortTitle: 'Office Director',
     zoneName: 'Center Desk Island',
     statusLabel: 'Active · Orchestrating',
     statusTone: 'sky',
@@ -195,13 +214,15 @@ const OFFICE_STATIONS: OfficeStation[] = [
     taskAnimationLabel: 'Holographic tablet bars pulsing & routing dispatch ripple',
     inputSchema: '{ acceptedInstructionsMd: string, optionalIntegrations: IntegrationConfig[] }',
     outputSchema: '{ planMd: "workspace/01_plan.md", acMap: Record<AC1..AC8, TestRef>, stageQueue: Stage[] }',
-    routingRule: 'ONLY agent permitted to spawn or message the 5 downstream specialist agents.',
+    routingRule: 'ONLY agent permitted to spawn or message the 6 downstream specialist agents.',
     parameters: 'thinking: high · tools: sessions_spawn/yield/send · mcp: denied · browser: off',
     routeWorkload: 'Orchestration & Planning',
     leftPct: 54.6,
     topPct: 42.3,
     hitWidthPct: 8.6,
     hitHeightPct: 16.5,
+    labelLeftPct: 55.2,
+    labelTopPct: 33.4,
     floorX: 530,
     floorY: 294,
     popoverSide: 'left',
@@ -209,6 +230,7 @@ const OFFICE_STATIONS: OfficeStation[] = [
   {
     agentId: 'office-researcher',
     roleTitle: 'Researcher',
+    shortTitle: 'Researcher',
     zoneName: 'North Research Desk',
     statusLabel: 'Active · Scanning Docs',
     statusTone: 'cyan',
@@ -223,6 +245,8 @@ const OFFICE_STATIONS: OfficeStation[] = [
     topPct: 28.1,
     hitWidthPct: 7.5,
     hitHeightPct: 13.5,
+    labelLeftPct: 47.4,
+    labelTopPct: 19.6,
     floorX: 482,
     floorY: 202,
     popoverSide: 'bottom',
@@ -230,6 +254,7 @@ const OFFICE_STATIONS: OfficeStation[] = [
   {
     agentId: 'office-architect',
     roleTitle: 'Workflow & Integration Architect',
+    shortTitle: 'Architect',
     zoneName: 'West Studio Desk',
     statusLabel: 'Active · Drafting Schema',
     statusTone: 'violet',
@@ -244,6 +269,8 @@ const OFFICE_STATIONS: OfficeStation[] = [
     topPct: 45.9,
     hitWidthPct: 8.5,
     hitHeightPct: 16,
+    labelLeftPct: 29.0,
+    labelTopPct: 37.2,
     floorX: 332,
     floorY: 318,
     popoverSide: 'right',
@@ -251,6 +278,7 @@ const OFFICE_STATIONS: OfficeStation[] = [
   {
     agentId: 'office-builder',
     roleTitle: 'Developer',
+    shortTitle: 'Developer',
     zoneName: 'South-West Build Desk',
     statusLabel: 'Active · Encoding & Testing',
     statusTone: 'emerald',
@@ -265,6 +293,8 @@ const OFFICE_STATIONS: OfficeStation[] = [
     topPct: 64.7,
     hitWidthPct: 8.6,
     hitHeightPct: 16.5,
+    labelLeftPct: 44.0,
+    labelTopPct: 75.0,
     floorX: 462,
     floorY: 396,
     popoverSide: 'top',
@@ -272,6 +302,7 @@ const OFFICE_STATIONS: OfficeStation[] = [
   {
     agentId: 'office-assessor',
     roleTitle: 'Assessor',
+    shortTitle: 'Assessor',
     zoneName: 'South-East QA Desk',
     statusLabel: 'Active · Verifying AC1–AC8',
     statusTone: 'amber',
@@ -286,6 +317,8 @@ const OFFICE_STATIONS: OfficeStation[] = [
     topPct: 62.2,
     hitWidthPct: 8.6,
     hitHeightPct: 16.5,
+    labelLeftPct: 66.2,
+    labelTopPct: 73.5,
     floorX: 668,
     floorY: 398,
     popoverSide: 'top',
@@ -293,6 +326,7 @@ const OFFICE_STATIONS: OfficeStation[] = [
   {
     agentId: 'office-publisher',
     roleTitle: 'Release Officer',
+    shortTitle: 'Release Officer',
     zoneName: 'East Lounge & Release Station',
     statusLabel: 'Awaiting Gate #8',
     statusTone: 'rose',
@@ -307,10 +341,37 @@ const OFFICE_STATIONS: OfficeStation[] = [
     topPct: 49.0,
     hitWidthPct: 8.6,
     hitHeightPct: 12.2,
+    labelLeftPct: 75.8,
+    labelTopPct: 57.6,
     floorX: 702,
     floorY: 300,
     requiresApproval: true,
     popoverSide: 'left',
+  },
+  {
+    agentId: 'office-deployer',
+    roleTitle: 'Deployer',
+    shortTitle: 'Deployer',
+    zoneName: 'North-West Launch & Deploy Lounge',
+    statusLabel: 'Ready · Gated at #8',
+    statusTone: 'orange',
+    taskJob: 'Staging, Backups & Live Rollout',
+    taskAnimationLabel: 'Launch beacon pulse & pre-deploy readiness ring',
+    inputSchema: '{ releaseZip: "archive.zip", target: "local|staging|production", gate8Approved: boolean }',
+    outputSchema: '{ manifestJson: "workspace/07_deploy_manifest.json", healthStatus: "OK", rollbackCmd: string }',
+    routingRule: 'Runs Local/Staging after tests pass; Production deploys strictly require Gate #8 sign-off.',
+    parameters: 'backup_first: true · mcp: denied · browser: off · prod_gate: #8_mandatory',
+    routeWorkload: 'Code Generation & Patching',
+    leftPct: 42.2,
+    topPct: 32.8,
+    hitWidthPct: 7.4,
+    hitHeightPct: 14.8,
+    labelLeftPct: 38.6,
+    labelTopPct: 22.8,
+    floorX: 420,
+    floorY: 220,
+    requiresApproval: true,
+    popoverSide: 'bottom',
   },
 ];
 
@@ -324,87 +385,84 @@ const DIRECTOR_HUB = {
   returnPath: 'M 608 268 A 92 48 0 1 0 424 268 A 92 48 0 1 0 608 268',
 };
 
-// Exact anchor coordinates on the floor plane & hub ellipse perimeter (zero detached gaps)
-const HUB_JUNCTIONS: { id: string; x: number; y: number; color: string }[] = [
-  { id: 'j-req', x: 696, y: 248, color: '#0ea5e9' },
-  { id: 'j-main', x: 582, y: 196, color: '#0284c7' },
-  { id: 'j-hub-main', x: 573, y: 230, color: '#0284c7' },
-  { id: 'j-hub-res', x: 476, y: 225, color: '#0891b2' },
-  { id: 'j-res', x: 482, y: 198, color: '#0891b2' },
-  { id: 'j-hub-arch', x: 428, y: 283, color: '#7c3aed' },
-  { id: 'j-arch', x: 344, y: 318, color: '#7c3aed' },
-  { id: 'j-hub-build', x: 479, y: 312, color: '#059669' },
-  { id: 'j-build', x: 462, y: 392, color: '#059669' },
-  { id: 'j-hub-qa', x: 559, y: 310, color: '#d97706' },
-  { id: 'j-qa', x: 656, y: 392, color: '#d97706' },
-  { id: 'j-hub-pub', x: 604, y: 281, color: '#e11d48' },
-  { id: 'j-pub', x: 698, y: 298, color: '#e11d48' },
-];
-
-// Isometric floor conduits strictly along clear wooden floor aisles, seamlessly anchored to DIRECTOR_HUB perimeter
+// Straight, precision-aligned directional arrow paths (no static lines) with parallel return lanes
 const FLOOR_EDGES: FloorEdge[] = [
   {
-    id: 'requester-main',
+    id: 'requester-director',
     from: 'requester',
-    to: 'main-agent',
-    color: '#0ea5e9',
-    path: 'M 696 248 C 668 258, 636 254, 616 236 C 600 220, 594 206, 582 196',
-    returnPath: 'M 582 196 C 594 206, 600 220, 616 236 C 636 254, 668 258, 696 248',
-    baseDurationSec: 4.9,
-  },
-  {
-    id: 'main-director',
-    from: 'main-agent',
     to: 'office-director',
-    color: '#0284c7',
-    path: 'M 582 196 C 594 206, 588 219, 573 230',
-    returnPath: 'M 573 230 C 588 219, 594 206, 582 196',
-    baseDurationSec: 3.4,
+    color: '#0ea5e9',
+    path: 'M 696 248 L 606 258',
+    returnPath: 'M 605 251 L 695 241',
+    baseDurationSec: 2.9,
+    arrowCount: 3,
+    arrowScale: 1,
   },
   {
     id: 'director-researcher',
     from: 'office-director',
     to: 'office-researcher',
     color: '#0891b2',
-    path: 'M 476 225 C 465 215, 468 202, 482 198',
-    returnPath: 'M 482 198 C 468 202, 465 215, 476 225',
-    baseDurationSec: 3.6,
+    path: 'M 476 225 L 482 198',
+    returnPath: 'M 476 197 L 470 224',
+    baseDurationSec: 2.0,
+    arrowCount: 2,
+    arrowScale: 0.8,
   },
   {
     id: 'director-architect',
     from: 'office-director',
     to: 'office-architect',
     color: '#7c3aed',
-    path: 'M 428 283 C 394 294, 368 308, 344 318',
-    returnPath: 'M 344 318 C 368 308, 394 294, 428 283',
-    baseDurationSec: 4.8,
+    path: 'M 428 283 L 344 318',
+    returnPath: 'M 347 324 L 431 289',
+    baseDurationSec: 2.9,
+    arrowCount: 3,
+    arrowScale: 0.96,
   },
   {
     id: 'director-builder',
     from: 'office-director',
     to: 'office-builder',
     color: '#059669',
-    path: 'M 479 312 C 476 338, 474 366, 462 392',
-    returnPath: 'M 462 392 C 474 366, 476 338, 479 312',
-    baseDurationSec: 4.6,
+    path: 'M 479 312 L 462 392',
+    returnPath: 'M 469 394 L 486 314',
+    baseDurationSec: 2.8,
+    arrowCount: 3,
+    arrowScale: 0.94,
   },
   {
     id: 'director-assessor',
     from: 'office-director',
     to: 'office-assessor',
     color: '#d97706',
-    path: 'M 559 310 C 588 336, 620 364, 656 392',
-    returnPath: 'M 656 392 C 620 364, 588 336, 559 310',
-    baseDurationSec: 5.2,
+    path: 'M 559 310 L 656 392',
+    returnPath: 'M 651 398 L 554 316',
+    baseDurationSec: 3.3,
+    arrowCount: 3,
+    arrowScale: 1,
   },
   {
     id: 'director-publisher',
     from: 'office-director',
     to: 'office-publisher',
     color: '#e11d48',
-    path: 'M 604 281 C 636 286, 668 292, 698 298',
-    returnPath: 'M 698 298 C 668 292, 636 286, 604 281',
-    baseDurationSec: 4.4,
+    path: 'M 604 281 L 698 298',
+    returnPath: 'M 697 305 L 603 288',
+    baseDurationSec: 2.9,
+    arrowCount: 3,
+    arrowScale: 0.96,
+  },
+  {
+    id: 'director-deployer',
+    from: 'office-director',
+    to: 'office-deployer',
+    color: '#f97316',
+    path: 'M 452 236 L 420 216',
+    returnPath: 'M 424 210 L 456 230',
+    baseDurationSec: 2.3,
+    arrowCount: 2,
+    arrowScale: 0.84,
   },
 ];
 
@@ -425,6 +483,7 @@ const DISPATCH_SEQUENCE = [
   'office-builder',
   'office-assessor',
   'office-publisher',
+  'office-deployer',
 ];
 
 const BASE_MODEL_CHOICES = [
@@ -443,6 +502,7 @@ const STATUS_DOT_COLOR: Record<OfficeStation['statusTone'], string> = {
   emerald: 'bg-emerald-400',
   amber: 'bg-amber-400',
   rose: 'bg-rose-400',
+  orange: 'bg-orange-400',
 };
 
 export function RoutingMeshTab({
@@ -450,6 +510,7 @@ export function RoutingMeshTab({
   onUpdateRouteModel,
   onToggleFallback,
   onInspectSpecialist,
+  blueprint = null,
 }: RoutingMeshTabProps) {
   const [selectedNodeId, setSelectedNodeId] = useState<string>('office-director');
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
@@ -461,8 +522,21 @@ export function RoutingMeshTab({
   const [tilt, setTilt] = useState({ rx: 2.5, ry: 0 });
   const [dispatching, setDispatching] = useState(false);
   const [dispatchStepIndex, setDispatchStepIndex] = useState<number>(-1);
+  const [descFilter, setDescFilter] = useState<string>('all');
   const dispatchTimerRef = useRef<number | null>(null);
   const hoverCloseTimerRef = useRef<number | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const agentCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    if (isPlaying) {
+      svg.unpauseAnimations?.();
+    } else {
+      svg.pauseAnimations?.();
+    }
+  }, [isPlaying]);
 
   const focusNodeId =
     hoveredNodeId ??
@@ -578,51 +652,20 @@ export function RoutingMeshTab({
 
   const handleStationClick = (station: OfficeStation) => {
     setSelectedNodeId(station.agentId);
-    if (onInspectSpecialist && !station.isMain && !station.isRequester) {
-      const specialist = OPENCLAW_SPECIALISTS.find((s) => s.agentId === station.agentId);
-      if (specialist) onInspectSpecialist(specialist);
+    const cardEl = agentCardRefs.current[station.agentId];
+    if (cardEl && descFilter === 'all') {
+      cardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } else if (descFilter !== 'all') {
+      setDescFilter(station.agentId);
     }
   };
 
   const animPausedClass = !isPlaying ? 'mesh-flow-paused' : '';
 
-  const hoveredStation = hoveredNodeId
-    ? OFFICE_STATIONS.find((s) => s.agentId === hoveredNodeId) ?? null
-    : null;
-
-  const hoveredSpecialist = hoveredStation
-    ? OPENCLAW_SPECIALISTS.find((s) => s.agentId === hoveredStation.agentId) ?? null
-    : null;
-
-  const hoveredSpecData: ExtraSpecDetails | null = hoveredSpecialist ?? hoveredStation?.extraSpec ?? null;
-
-  const hoveredRoute = hoveredStation?.routeWorkload
-    ? routes.find((r) => r.workload === hoveredStation.routeWorkload) ?? null
-    : null;
-
-  // Smart stage-clamped popover placement so the full spec card never clips off-screen
-  const getPopoverStyle = (station: OfficeStation): React.CSSProperties => {
-    const style: React.CSSProperties = {
-      position: 'absolute',
-      zIndex: 60,
-    };
-
-    if (station.popoverSide === 'right') {
-      style.left = `min(calc(${station.leftPct + station.hitWidthPct / 2}% + 10px), calc(100% - 404px))`;
-      style.top = `clamp(12px, calc(${station.topPct}% - 180px), calc(100% - 392px))`;
-    } else if (station.popoverSide === 'left') {
-      style.right = `min(calc(${100 - (station.leftPct - station.hitWidthPct / 2)}% + 10px), calc(100% - 404px))`;
-      style.top = `clamp(12px, calc(${station.topPct}% - 180px), calc(100% - 392px))`;
-    } else if (station.popoverSide === 'bottom') {
-      style.left = `clamp(12px, calc(${station.leftPct}% - 195px), calc(100% - 404px))`;
-      style.top = `min(calc(${station.topPct + station.hitHeightPct / 2}% + 8px), calc(100% - 392px))`;
-    } else {
-      style.left = `clamp(12px, calc(${station.leftPct}% - 195px), calc(100% - 404px))`;
-      style.bottom = `min(calc(${100 - (station.topPct - station.hitHeightPct / 2)}% + 8px), calc(100% - 392px))`;
-    }
-
-    return style;
-  };
+  const visibleDescriptionStations = useMemo(() => {
+    if (descFilter === 'all') return OFFICE_STATIONS;
+    return OFFICE_STATIONS.filter((st) => st.agentId === descFilter);
+  }, [descFilter]);
 
   return (
     <div className="space-y-4">
@@ -634,7 +677,7 @@ export function RoutingMeshTab({
             Routing Mesh
           </h2>
           <p className="text-xs text-slate-400 mt-1">
-            Hover the requester or any seated agent to read full specifications, routing rules, and live SLA metrics
+            Hover any agent to highlight its animated arrows, or click to jump to its full Agent Description below
             <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
             <span className="tabular-nums text-slate-300">{fallbackEnabledCount} / {routes.length} auto-fallbacks active</span>
           </p>
@@ -721,6 +764,16 @@ export function RoutingMeshTab({
             } as React.CSSProperties
           }
         >
+          {/* Top Graph Sign */}
+          <div className="pointer-events-none absolute top-2.5 sm:top-3.5 left-1/2 -translate-x-1/2 z-30">
+            <div className="px-4 sm:px-5 py-1.5 sm:py-2 rounded-lg bg-[#06122c]/95 border border-sky-400/50 shadow-[0_8px_24px_rgba(2,6,23,0.45)] backdrop-blur-md flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.9)]" aria-hidden="true" />
+              <span className="text-xs sm:text-sm font-bold tracking-wide text-white whitespace-nowrap">
+                Multi-Agent Project Application
+              </span>
+            </div>
+          </div>
+
           <div
             className="office-stage-plane relative w-full aspect-video"
             style={{ transform: stageTransform }}
@@ -728,27 +781,28 @@ export function RoutingMeshTab({
             {/* Isometric 3D Office with Requester Writing on Whiteboard + 6 Seated Specialist Agents */}
             <img
               src={officeWithRequesterImg}
-              alt="Isometric 3D office diorama showing the Requester writing user input on the whiteboard and OpenClaw specialist agents seated working at their stations"
+              alt="Isometric 3D office diorama showing the Requester writing user input on the whiteboard and seven OpenClaw specialist agents including the Deployer working at their stations"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover block select-none pointer-events-none"
             />
 
-            {/* Slow Floor Conduits + Task-Specific Micro-Animations SVG Layer */}
+            {/* Animated Directional Arrows + Task-Specific Micro-Animations SVG Layer */}
             <svg
+              ref={svgRef}
               viewBox="0 0 1000 562.5"
               className="absolute inset-0 w-full h-full pointer-events-none z-10"
               aria-hidden="true"
             >
               <defs>
-                <filter id="floor-line-glow" x="-60%" y="-60%" width="220%" height="220%">
-                  <feGaussianBlur stdDeviation="2.5" result="blur" />
+                <filter id="floor-line-glow" x="-40%" y="-40%" width="180%" height="180%">
+                  <feGaussianBlur stdDeviation="0.95" result="blur" />
                   <feMerge>
                     <feMergeNode in="blur" />
                     <feMergeNode in="SourceGraphic" />
                   </feMerge>
                 </filter>
                 <filter id="task-micro-glow" x="-80%" y="-80%" width="260%" height="260%">
-                  <feGaussianBlur stdDeviation="1.8" result="blur" />
+                  <feGaussianBlur stdDeviation="1.4" result="blur" />
                   <feMerge>
                     <feMergeNode in="blur" />
                     <feMergeNode in="SourceGraphic" />
@@ -756,113 +810,129 @@ export function RoutingMeshTab({
                 </filter>
               </defs>
 
-              {/* 1A. Continuous Floor Hub Bus Ring Surrounding the Office Director's Desk Island */}
-              <g>
-                <ellipse
-                  cx={DIRECTOR_HUB.cx}
-                  cy={DIRECTOR_HUB.cy}
-                  rx={DIRECTOR_HUB.rx}
-                  ry={DIRECTOR_HUB.ry}
-                  fill="none"
-                  stroke="rgba(15, 23, 42, 0.28)"
-                  strokeWidth="6.5"
-                />
-                <ellipse
-                  cx={DIRECTOR_HUB.cx}
-                  cy={DIRECTOR_HUB.cy}
-                  rx={DIRECTOR_HUB.rx}
-                  ry={DIRECTOR_HUB.ry}
-                  fill="none"
-                  stroke="#0284c7"
-                  strokeOpacity="0.34"
-                  strokeWidth="2.8"
-                />
-                <ellipse
-                  cx={DIRECTOR_HUB.cx}
-                  cy={DIRECTOR_HUB.cy}
-                  rx={DIRECTOR_HUB.rx}
-                  ry={DIRECTOR_HUB.ry}
-                  fill="none"
-                  stroke="#38bdf8"
-                  strokeOpacity="0.92"
-                  strokeWidth="2.6"
-                  strokeLinecap="round"
-                  filter="url(#floor-line-glow)"
-                  className={`mesh-hub-dash ${animPausedClass}`}
-                />
-                {showReturnPaths && (
-                  <ellipse
-                    cx={DIRECTOR_HUB.cx}
-                    cy={DIRECTOR_HUB.cy}
-                    rx={DIRECTOR_HUB.rx - 5}
-                    ry={DIRECTOR_HUB.ry - 3.5}
-                    fill="none"
-                    stroke="#7dd3fc"
-                    strokeOpacity="0.52"
-                    strokeWidth="1.2"
-                    strokeLinecap="round"
-                    className={`mesh-hub-dash-reverse ${animPausedClass}`}
-                  />
-                )}
+              {/* 1A. Orbiting Animated Arrows Around the Office Director's Desk Island (no line ring) */}
+              <g shapeRendering="geometricPrecision">
+                {[0, 1, 2, 3, 4, 5].map((idx) => {
+                  const orbitDurSec = 8.4 * speedCfg.packetScale;
+                  const beginSec = -((idx / 6) * orbitDurSec);
+                  return (
+                    <g key={`hub-arrow-${idx}`}>
+                      <polygon
+                        points="-7.5,-1.5 1.2,-1.5 1.2,-4.2 8.2,0 1.2,4.2 1.2,1.5 -7.5,1.5"
+                        fill="#38bdf8"
+                        stroke="#020617"
+                        strokeWidth="0.95"
+                        strokeLinejoin="miter"
+                        filter="url(#floor-line-glow)"
+                      >
+                        <animateMotion
+                          dur={`${orbitDurSec.toFixed(2)}s`}
+                          repeatCount="indefinite"
+                          rotate="auto"
+                          begin={`${beginSec.toFixed(2)}s`}
+                          path={DIRECTOR_HUB.path}
+                        />
+                      </polygon>
+                    </g>
+                  );
+                })}
+                {showReturnPaths &&
+                  [0, 1, 2].map((idx) => {
+                    const orbitDurSec = 10.2 * speedCfg.packetScale;
+                    const beginSec = -((idx / 3) * orbitDurSec);
+                    return (
+                      <g key={`hub-ret-arrow-${idx}`} opacity="0.72">
+                        <polygon
+                          points="-5.2,-1.1 0.8,-1.1 0.8,-2.9 5.6,0 0.8,2.9 0.8,1.1 -5.2,1.1"
+                          fill="#e0f2fe"
+                          stroke="#0284c7"
+                          strokeWidth="0.7"
+                          strokeLinejoin="miter"
+                        >
+                          <animateMotion
+                            dur={`${orbitDurSec.toFixed(2)}s`}
+                            repeatCount="indefinite"
+                            rotate="auto"
+                            begin={`${beginSec.toFixed(2)}s`}
+                            path={DIRECTOR_HUB.returnPath}
+                          />
+                        </polygon>
+                      </g>
+                    );
+                  })}
               </g>
 
-              {/* 1B. Continuous Animated Floor Conduits Anchored Cleanly to the Hub Ring */}
-              {FLOOR_EDGES.map((edge) => {
-                const highlighted = isEdgeHighlighted(edge);
-                return (
-                  <g key={edge.id}>
-                    <path
-                      d={edge.path}
-                      fill="none"
-                      stroke="rgba(15, 23, 42, 0.28)"
-                      strokeWidth={highlighted ? 5.5 : 3.5}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                    {/* Continuous translucent rail guaranteeing zero visual breaks */}
-                    <path
-                      d={edge.path}
-                      fill="none"
-                      stroke={edge.color}
-                      strokeOpacity={highlighted ? 0.34 : 0.16}
-                      strokeWidth={highlighted ? 2.8 : 1.6}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                    <path
-                      d={edge.path}
-                      fill="none"
-                      stroke={edge.color}
-                      strokeOpacity={highlighted ? 0.94 : 0.48}
-                      strokeWidth={highlighted ? 2.6 : 1.6}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      filter={highlighted ? 'url(#floor-line-glow)' : undefined}
-                      className={`mesh-flow-dash ${animPausedClass}`}
-                    />
-                    {showReturnPaths && (
-                      <path
-                        d={edge.returnPath}
-                        fill="none"
-                        stroke={edge.color}
-                        strokeOpacity={highlighted ? 0.56 : 0.22}
-                        strokeWidth={highlighted ? 1.4 : 0.95}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        className={`mesh-flow-dash-reverse ${animPausedClass}`}
-                      />
-                    )}
-                  </g>
-                );
-              })}
+              {/* 1B. Straight Animated Arrows Connecting Agents (no static lines) */}
+              <g shapeRendering="geometricPrecision">
+                {FLOOR_EDGES.map((edge) => {
+                  const highlighted = isEdgeHighlighted(edge);
+                  const durSec = edge.baseDurationSec * speedCfg.packetScale;
+                  const retDurSec = edge.baseDurationSec * 1.28 * speedCfg.packetScale;
+                  const scale = edge.arrowScale * (highlighted ? 1.04 : 0.8);
+                  const retScale = edge.arrowScale * (highlighted ? 0.78 : 0.62);
 
-              {/* 1C. Floor Anchor Junction Dots (seals every line cleanly into the hub & agents) */}
-              {HUB_JUNCTIONS.map((j) => (
-                <g key={j.id}>
-                  <circle cx={j.x} cy={j.y} r="4.2" fill="#0f172a" stroke={j.color} strokeWidth="1.6" />
-                  <circle cx={j.x} cy={j.y} r="1.7" fill="#ffffff" />
-                </g>
-              ))}
+                  return (
+                    <g key={`arrows-${edge.id}`} opacity={highlighted ? 1 : 0.36}>
+                      {/* Forward sharp animated arrow stream */}
+                      {Array.from({ length: edge.arrowCount }).map((_, idx) => {
+                        const beginSec = -((idx / edge.arrowCount) * durSec);
+                        return (
+                          <g key={`fwd-${edge.id}-${idx}`}>
+                            <animateMotion
+                              dur={`${durSec.toFixed(2)}s`}
+                              repeatCount="indefinite"
+                              rotate="auto"
+                              begin={`${beginSec.toFixed(2)}s`}
+                              path={edge.path}
+                            />
+                            <g transform={`scale(${scale.toFixed(2)})`}>
+                              <polygon
+                                points="-9.5,-1.9 1.5,-1.9 1.5,-5.2 11.2,0 1.5,5.2 1.5,1.9 -9.5,1.9"
+                                fill={edge.color}
+                                stroke="#020617"
+                                strokeWidth="1.05"
+                                strokeLinejoin="miter"
+                                filter={highlighted ? 'url(#floor-line-glow)' : undefined}
+                              />
+                              <polygon
+                                points="-6.5,-0.75 2.0,-0.75 2.0,-2.1 6.2,0 2.0,2.1 2.0,0.75 -6.5,0.75"
+                                fill="#ffffff"
+                                fillOpacity="0.88"
+                              />
+                            </g>
+                          </g>
+                        );
+                      })}
+
+                      {/* Parallel return animated arrows */}
+                      {showReturnPaths &&
+                        Array.from({ length: Math.max(1, edge.arrowCount - 1) }).map((_, idx, arr) => {
+                          const beginSec = -((idx / arr.length) * retDurSec);
+                          return (
+                            <g key={`ret-${edge.id}-${idx}`} opacity={highlighted ? 0.9 : 0.45}>
+                              <animateMotion
+                                dur={`${retDurSec.toFixed(2)}s`}
+                                repeatCount="indefinite"
+                                rotate="auto"
+                                begin={`${beginSec.toFixed(2)}s`}
+                                path={edge.returnPath}
+                              />
+                              <g transform={`scale(${retScale.toFixed(2)})`}>
+                                <polygon
+                                  points="-7.2,-1.3 1.0,-1.3 1.0,-3.6 8.0,0 1.0,3.6 1.0,1.3 -7.2,1.3"
+                                  fill="#f8fafc"
+                                  stroke={edge.color}
+                                  strokeWidth="1.0"
+                                  strokeLinejoin="miter"
+                                />
+                              </g>
+                            </g>
+                          );
+                        })}
+                    </g>
+                  );
+                })}
+              </g>
 
               {showDeniedP2P &&
                 DENIED_P2P_PATHS.map((seg) => (
@@ -903,72 +973,6 @@ export function RoutingMeshTab({
                   />
                 );
               })}
-
-              {/* 2. Smooth Continuous Travelling Light Pulses Gliding Around the Hub & Conduits */}
-              {isPlaying && (
-                <g>
-                  {/* Twin orbiting light pulses circling the Office Director's floor hub ring */}
-                  {[0, 0.5].map((offset, idx) => {
-                    const orbitDur = `${(9.2 * speedCfg.packetScale).toFixed(2)}s`;
-                    return (
-                      <g key={`hub-orb-${idx}`}>
-                        <circle r="4.6" fill="#38bdf8" filter="url(#floor-line-glow)">
-                          <animateMotion
-                            dur={orbitDur}
-                            repeatCount="indefinite"
-                            begin={`${(offset * 9.2 * speedCfg.packetScale).toFixed(2)}s`}
-                            path={DIRECTOR_HUB.path}
-                          />
-                        </circle>
-                        <circle r="2.0" fill="#ffffff">
-                          <animateMotion
-                            dur={orbitDur}
-                            repeatCount="indefinite"
-                            begin={`${(offset * 9.2 * speedCfg.packetScale).toFixed(2)}s`}
-                            path={DIRECTOR_HUB.path}
-                          />
-                        </circle>
-                      </g>
-                    );
-                  })}
-
-                  {FLOOR_EDGES.map((edge, idx) => {
-                    const highlighted = isEdgeHighlighted(edge);
-                    const dur = `${(edge.baseDurationSec * speedCfg.packetScale).toFixed(2)}s`;
-                    const retDur = `${(edge.baseDurationSec * 1.28 * speedCfg.packetScale).toFixed(2)}s`;
-                    return (
-                      <g key={`pkt-${edge.id}`} opacity={highlighted ? 0.98 : 0.42}>
-                        <circle r={highlighted ? 4.8 : 3.2} fill={edge.color} filter="url(#floor-line-glow)">
-                          <animateMotion
-                            dur={dur}
-                            repeatCount="indefinite"
-                            begin={`${(idx * 0.72).toFixed(2)}s`}
-                            path={edge.path}
-                          />
-                        </circle>
-                        <circle r={highlighted ? 2.1 : 1.4} fill="#ffffff">
-                          <animateMotion
-                            dur={dur}
-                            repeatCount="indefinite"
-                            begin={`${(idx * 0.72).toFixed(2)}s`}
-                            path={edge.path}
-                          />
-                        </circle>
-                        {showReturnPaths && (
-                          <circle r={highlighted ? 2.7 : 1.7} fill="#ffffff" stroke={edge.color} strokeWidth="1.1">
-                            <animateMotion
-                              dur={retDur}
-                              repeatCount="indefinite"
-                              begin={`${(idx * 0.95 + 1.8).toFixed(2)}s`}
-                              path={edge.returnPath}
-                            />
-                          </circle>
-                        )}
-                      </g>
-                    );
-                  })}
-                </g>
-              )}
 
               {/* 3. TASK-SPECIFIC LIVE MICRO-ANIMATIONS ON EACH ACTOR'S PROP/SCREEN/WHITEBOARD */}
 
@@ -1285,179 +1289,100 @@ export function RoutingMeshTab({
                   strokeLinecap="round"
                 />
               </g>
+
+              {/* (i) Deployer: Glowing orange deployment tablet halo & launch indicator beside seated Deployer */}
+              <g transform="translate(392 158)">
+                <circle
+                  cx="16"
+                  cy="16"
+                  r="10"
+                  fill="#ea580c"
+                  fillOpacity="0.16"
+                  stroke="#fb923c"
+                  strokeWidth="1.2"
+                  filter="url(#task-micro-glow)"
+                  className={`task-dispatch-ripple ${animPausedClass}`}
+                  style={{ '--task-delay': '0.4s' } as React.CSSProperties}
+                />
+                <circle
+                  cx="16"
+                  cy="16"
+                  r="7.5"
+                  fill="#431407"
+                  fillOpacity="0.62"
+                  stroke="#fdba74"
+                  strokeWidth="1"
+                />
+                <path
+                  d="M 16 11 C 18.2 13.2 18.8 15.8 18.8 18 L 16 16.8 L 13.2 18 C 13.2 15.8 13.8 13.2 16 11 Z"
+                  fill="#fb923c"
+                  stroke="#fff7ed"
+                  strokeWidth="0.65"
+                  strokeLinejoin="round"
+                />
+                <circle cx="16" cy="14.8" r="1" fill="#0c4a6e" />
+                <path
+                  d="M 14.8 18.1 L 16 20.8 L 17.2 18.1 Z"
+                  fill="#fde047"
+                  className={`task-code-cursor ${animPausedClass}`}
+                />
+              </g>
             </svg>
 
-            {/* Transparent Interactive Hover Hit-Zones (NO Circles, Text ONLY on Hover) */}
+            {/* Interactive Hit-Zones + Title-Only Agent Boxes */}
             {OFFICE_STATIONS.map((station) => {
               const isHovered = hoveredNodeId === station.agentId;
+              const isSelected = selectedNodeId === station.agentId;
+              const isDisp = dispatching && DISPATCH_SEQUENCE[dispatchStepIndex] === station.agentId;
+              const accent = stationAccent(station.agentId);
+              const emphasized = isHovered || isSelected || isDisp;
               return (
-                <button
-                  key={station.agentId}
-                  type="button"
-                  onClick={() => handleStationClick(station)}
-                  onMouseEnter={() => openHover(station.agentId)}
-                  onMouseLeave={scheduleHoverClose}
-                  onFocus={() => openHover(station.agentId)}
-                  onBlur={scheduleHoverClose}
-                  aria-label={`${station.roleTitle} — ${station.taskJob}`}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer bg-transparent border-0 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                  style={{
-                    left: `${station.leftPct}%`,
-                    top: `${station.topPct}%`,
-                    width: `${station.hitWidthPct}%`,
-                    height: `${station.hitHeightPct}%`,
-                    zIndex: isHovered ? 45 : 25,
-                  }}
-                />
-              );
-            })}
-
-            {/* Full Specifications Hover Popover Card (Interactive & Scrollable while Hovered) */}
-            {hoveredStation && hoveredSpecData && (
-              <div
-                onMouseEnter={() => openHover(hoveredStation.agentId)}
-                onMouseLeave={scheduleHoverClose}
-                style={{
-                  ...getPopoverStyle(hoveredStation),
-                  borderColor: `${stationAccent(hoveredStation.agentId)}c0`,
-                  boxShadow: `0 20px 44px rgba(2, 6, 20, 0.72), 0 0 26px ${stationAccent(hoveredStation.agentId)}40`,
-                }}
-                className="w-[340px] sm:w-[390px] max-h-[380px] overflow-y-auto rounded-xl bg-[#06122c]/96 backdrop-blur-md border p-4 pointer-events-auto mesh-inspector-in text-[11px] leading-relaxed space-y-3"
-              >
-                {/* Header & Live Status */}
-                <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-white/10">
-                  <div>
-                    <p className="text-sm font-bold text-white flex items-center gap-1.5">
-                      {hoveredStation.requiresApproval && (
-                        <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                      )}
-                      {hoveredStation.roleTitle}
-                    </p>
-                    <p className="text-[10.5px] font-mono text-slate-400 mt-0.5">
-                      {hoveredStation.agentId} · {hoveredStation.zoneName}
-                    </p>
-                  </div>
-                  <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-slate-200 shrink-0">
-                    <span className={`w-2 h-2 rounded-full ${STATUS_DOT_COLOR[hoveredStation.statusTone]}`} />
-                    {hoveredStation.statusLabel}
-                  </span>
-                </div>
-
-                {/* Live Task & Animation */}
-                <div>
-                  <p className="text-xs font-semibold" style={{ color: stationAccent(hoveredStation.agentId) }}>
-                    {hoveredStation.taskJob}
-                  </p>
-                  <p className="text-[10.5px] text-slate-400 mt-0.5 flex items-center gap-1">
-                    <Activity className="w-3 h-3 text-slate-500 shrink-0" />
-                    {hoveredStation.taskAnimationLabel}
-                  </p>
-                </div>
-
-                {/* Live Model Routing, Latency/SLA & Cost */}
-                {hoveredRoute && (
-                  <div className="rounded-lg bg-[#0a1a3d]/90 border border-white/10 p-2.5 space-y-1.5">
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-sky-300 flex items-center gap-1">
-                      <Cpu className="w-3 h-3" />
-                      Live Model &amp; SLA ({hoveredRoute.workload})
-                    </p>
-                    <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10.5px] tabular-nums">
-                      <div>
-                        <span className="text-slate-400">Primary:</span>{' '}
-                        <span className="text-white font-medium">{hoveredRoute.primaryModel}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">Fallback:</span>{' '}
-                        <span className="text-slate-200">{hoveredRoute.fallbackModel}</span>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <Clock className="w-3 h-3 text-sky-300 shrink-0" />
-                        <span className="text-slate-400">SLA:</span>{' '}
-                        <span className="text-white">{hoveredRoute.maxLatencyMs.toLocaleString()} ms</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">Cost / 1M:</span>{' '}
-                        <span className="text-white">${hoveredRoute.costPer1MTokens.toFixed(2)}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">Traffic:</span>{' '}
-                        <span className="text-sky-300 font-semibold">{hoveredRoute.trafficShare}%</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">Auto-Fallback:</span>{' '}
-                        <span className={hoveredRoute.autoFallback ? 'text-emerald-300 font-medium' : 'text-slate-400'}>
-                          {hoveredRoute.autoFallback ? 'Enabled' : 'Disabled'}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Routing Rules, Schemas & Parameters */}
-                <div className="rounded-lg bg-[#091734]/90 border border-white/10 p-2.5 space-y-1.5 text-[10.5px]">
-                  <p>
-                    <span className="text-sky-300 font-semibold">Input schema: </span>
-                    <span className="font-mono text-slate-200 break-words">{hoveredStation.inputSchema}</span>
-                  </p>
-                  <p>
-                    <span className="text-emerald-300 font-semibold">Output schema: </span>
-                    <span className="font-mono text-slate-200 break-words">{hoveredStation.outputSchema}</span>
-                  </p>
-                  <p>
-                    <span className="text-amber-300 font-semibold">Routing rules: </span>
-                    <span className="text-slate-200">{hoveredStation.routingRule}</span>
-                  </p>
-                  <p>
-                    <span className="text-violet-300 font-semibold">Parameters: </span>
-                    <span className="font-mono text-slate-300 break-words">{hoveredStation.parameters}</span>
-                  </p>
-                </div>
-
-                {/* Complete Appendix A Verbatim Specification */}
-                <div className="pt-2 border-t border-white/10 space-y-1.5 text-[10.5px]">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Full Agent Specification
-                  </p>
-                  {[
-                    ['Soul', hoveredSpecData.soul, 'text-slate-100'],
-                    ['Job description', hoveredSpecData.jobDescription, 'text-slate-100'],
-                    ['Model & settings', hoveredSpecData.modelSettings, 'text-sky-200'],
-                    ['Tools', hoveredSpecData.tools, 'font-mono text-sky-200'],
-                    ['Skills', hoveredSpecData.skills, 'font-mono text-slate-200'],
-                    ['Memory', hoveredSpecData.memory, 'text-slate-200'],
-                    ['MCP', hoveredSpecData.mcp, 'text-slate-200'],
-                    ['Plugins', hoveredSpecData.plugins, 'text-slate-200'],
-                    ['Integrations', hoveredSpecData.integrations, 'text-slate-200'],
-                    ['CLI', hoveredSpecData.cli, 'font-mono text-slate-200'],
-                    ['Connectors', hoveredSpecData.connectors, 'text-slate-200'],
-                    ['API', hoveredSpecData.api, 'text-slate-200'],
-                    ['Permissions', hoveredSpecData.permissions, 'text-amber-200'],
-                    ['Output', hoveredSpecData.output, 'font-mono text-emerald-300'],
-                    ['Success measure', hoveredSpecData.successMeasure, 'text-emerald-200'],
-                    ['Never', hoveredSpecData.never, 'text-rose-200'],
-                    ['First assignment', hoveredSpecData.firstAssignment, 'text-slate-200'],
-                  ].map(([label, val, valClass]) => (
-                    <div key={label} className="pb-1 border-b border-white/[0.05] last:border-b-0">
-                      <span className="font-semibold text-slate-400">{label}: </span>
-                      <span className={valClass}>{val}</span>
-                    </div>
-                  ))}
-                </div>
-
-                {!hoveredStation.isMain && !hoveredStation.isRequester && onInspectSpecialist && (
+                <React.Fragment key={station.agentId}>
                   <button
                     type="button"
-                    onClick={() => {
-                      const sp = OPENCLAW_SPECIALISTS.find((s) => s.agentId === hoveredStation.agentId);
-                      if (sp) onInspectSpecialist(sp);
+                    onClick={() => handleStationClick(station)}
+                    onMouseEnter={() => openHover(station.agentId)}
+                    onMouseLeave={scheduleHoverClose}
+                    onFocus={() => openHover(station.agentId)}
+                    onBlur={scheduleHoverClose}
+                    aria-label={station.shortTitle}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer bg-transparent border-0 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                    style={{
+                      left: `${station.leftPct}%`,
+                      top: `${station.topPct}%`,
+                      width: `${station.hitWidthPct}%`,
+                      height: `${station.hitHeightPct}%`,
+                      zIndex: isHovered ? 45 : 25,
                     }}
-                    className="w-full py-1.5 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[11px] font-semibold hover:bg-sky-500/30 transition-colors"
+                  />
+                  {/* Minimal Box displaying ONLY the main title */}
+                  <button
+                    type="button"
+                    onClick={() => handleStationClick(station)}
+                    onMouseEnter={() => openHover(station.agentId)}
+                    onMouseLeave={scheduleHoverClose}
+                    className={`absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md text-[10px] sm:text-[11px] font-semibold tracking-tight whitespace-nowrap cursor-pointer transition-all duration-150 backdrop-blur-md ${
+                      emphasized
+                        ? 'bg-[#06122c]/95 text-white scale-105'
+                        : 'bg-[#06122c]/86 text-slate-100 hover:bg-[#06122c]/95'
+                    }`}
+                    style={{
+                      left: `${station.labelLeftPct}%`,
+                      top: `${station.labelTopPct}%`,
+                      borderWidth: 1,
+                      borderStyle: 'solid',
+                      borderColor: emphasized ? accent : `${accent}85`,
+                      boxShadow: emphasized
+                        ? `0 6px 18px rgba(2, 6, 23, 0.65), 0 0 12px ${accent}55`
+                        : '0 4px 12px rgba(2, 6, 23, 0.45)',
+                      zIndex: isHovered ? 50 : 28,
+                    }}
                   >
-                    Open Full Specification Drawer
+                    {station.shortTitle}
                   </button>
-                )}
-              </div>
-            )}
+                </React.Fragment>
+              );
+            })}
           </div>
         </div>
 
@@ -1577,6 +1502,223 @@ export function RoutingMeshTab({
               ))}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* Agent Description Container (All Agent Specifications Moved Below Model Routing Policies) */}
+      <div className="panel-surface rounded-2xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-white/[0.08] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <FileText className="w-4 h-4 text-sky-400" />
+              Agent Description
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Complete specifications, routing rules, schemas, permissions, and live SLA metrics for all {OFFICE_STATIONS.length} actors in the Multi-Agent Project Application.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setDescFilter('all')}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
+                descFilter === 'all'
+                  ? 'bg-sky-500/20 border-sky-400/45 text-sky-200'
+                  : 'bg-[#07122a] border-white/10 text-slate-400 hover:text-white'
+              }`}
+            >
+              All ({OFFICE_STATIONS.length})
+            </button>
+            {OFFICE_STATIONS.map((st) => {
+              const active = descFilter === st.agentId;
+              return (
+                <button
+                  key={`filter-${st.agentId}`}
+                  type="button"
+                  onClick={() => {
+                    setDescFilter(st.agentId);
+                    setSelectedNodeId(st.agentId);
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
+                    active
+                      ? 'bg-sky-500/20 border-sky-400/45 text-white'
+                      : 'bg-[#07122a] border-white/10 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {st.shortTitle}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="p-4 sm:p-5 grid grid-cols-1 xl:grid-cols-2 gap-4">
+          {visibleDescriptionStations.map((station) => {
+            const specialist = OPENCLAW_SPECIALISTS.find((s) => s.agentId === station.agentId) ?? null;
+            const specData: ExtraSpecDetails | null = specialist ?? station.extraSpec ?? null;
+            const matchedRoute = station.routeWorkload
+              ? routes.find((r) => r.workload === station.routeWorkload) ?? null
+              : null;
+            const accent = stationAccent(station.agentId);
+            const isSelected = selectedNodeId === station.agentId;
+
+            if (!specData) return null;
+
+            return (
+              <div
+                key={`desc-${station.agentId}`}
+                ref={(el) => {
+                  agentCardRefs.current[station.agentId] = el;
+                }}
+                onClick={() => setSelectedNodeId(station.agentId)}
+                className={`rounded-xl bg-[#06122c]/90 border p-4 space-y-3 text-[11px] leading-relaxed transition-all cursor-pointer ${
+                  descFilter !== 'all' ? 'xl:col-span-2' : ''
+                }`}
+                style={{
+                  borderColor: isSelected ? `${accent}c0` : 'rgba(255, 255, 255, 0.1)',
+                  boxShadow: isSelected ? `0 0 0 1px ${accent}45, 0 12px 28px rgba(2, 6, 20, 0.55)` : undefined,
+                }}
+              >
+                {/* Header & Live Status */}
+                <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-white/10">
+                  <div>
+                    <p className="text-sm font-bold text-white flex items-center gap-1.5">
+                      {station.requiresApproval && (
+                        <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      )}
+                      {station.roleTitle}
+                    </p>
+                    <p className="text-[10.5px] font-mono text-slate-400 mt-0.5">
+                      {station.agentId} · {station.zoneName}
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-slate-200 shrink-0">
+                    <span className={`w-2 h-2 rounded-full ${STATUS_DOT_COLOR[station.statusTone]}`} />
+                    {station.statusLabel}
+                  </span>
+                </div>
+
+                {/* Live Task & Animation */}
+                <div>
+                  <p className="text-xs font-semibold" style={{ color: accent }}>
+                    {station.taskJob}
+                  </p>
+                  <p className="text-[10.5px] text-slate-400 mt-0.5 flex items-center gap-1">
+                    <Activity className="w-3 h-3 text-slate-500 shrink-0" />
+                    {station.taskAnimationLabel}
+                  </p>
+                </div>
+
+                {/* Live Model Routing, Latency/SLA & Cost */}
+                {matchedRoute && (
+                  <div className="rounded-lg bg-[#0a1a3d]/90 border border-white/10 p-2.5 space-y-1.5">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-sky-300 flex items-center gap-1">
+                      <Cpu className="w-3 h-3" />
+                      Live Model &amp; SLA ({matchedRoute.workload})
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-1 text-[10.5px] tabular-nums">
+                      <div>
+                        <span className="text-slate-400">Primary:</span>{' '}
+                        <span className="text-white font-medium">{matchedRoute.primaryModel}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400">Fallback:</span>{' '}
+                        <span className="text-slate-200">{matchedRoute.fallbackModel}</span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <Clock className="w-3 h-3 text-sky-300 shrink-0" />
+                        <span className="text-slate-400">SLA:</span>{' '}
+                        <span className="text-white">{matchedRoute.maxLatencyMs.toLocaleString()} ms</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400">Cost / 1M:</span>{' '}
+                        <span className="text-white">${matchedRoute.costPer1MTokens.toFixed(2)}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400">Traffic:</span>{' '}
+                        <span className="text-sky-300 font-semibold">{matchedRoute.trafficShare}%</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400">Auto-Fallback:</span>{' '}
+                        <span className={matchedRoute.autoFallback ? 'text-emerald-300 font-medium' : 'text-slate-400'}>
+                          {matchedRoute.autoFallback ? 'Enabled' : 'Disabled'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Routing Rules, Schemas & Parameters */}
+                <div className="rounded-lg bg-[#091734]/90 border border-white/10 p-2.5 space-y-1.5 text-[10.5px]">
+                  <p>
+                    <span className="text-sky-300 font-semibold">Input schema: </span>
+                    <span className="font-mono text-slate-200 break-words">{station.inputSchema}</span>
+                  </p>
+                  <p>
+                    <span className="text-emerald-300 font-semibold">Output schema: </span>
+                    <span className="font-mono text-slate-200 break-words">{station.outputSchema}</span>
+                  </p>
+                  <p>
+                    <span className="text-amber-300 font-semibold">Routing rules: </span>
+                    <span className="text-slate-200">{station.routingRule}</span>
+                  </p>
+                  <p>
+                    <span className="text-violet-300 font-semibold">Parameters: </span>
+                    <span className="font-mono text-slate-300 break-words">{station.parameters}</span>
+                  </p>
+                </div>
+
+                {/* Complete Appendix A Verbatim Specification */}
+                <div className="pt-2 border-t border-white/10 space-y-1.5 text-[10.5px]">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Full Agent Specification
+                  </p>
+                  {[
+                    ['Soul', specData.soul, 'text-slate-100'],
+                    ['Job description', specData.jobDescription, 'text-slate-100'],
+                    ['Model & settings', specData.modelSettings, 'text-sky-200'],
+                    ['Tools', specData.tools, 'font-mono text-sky-200'],
+                    ['Skills', specData.skills, 'font-mono text-slate-200'],
+                    ['Memory', specData.memory, 'text-slate-200'],
+                    ['MCP', specData.mcp, 'text-slate-200'],
+                    ['Plugins', specData.plugins, 'text-slate-200'],
+                    ['Integrations', specData.integrations, 'text-slate-200'],
+                    ['CLI', specData.cli, 'font-mono text-slate-200'],
+                    ['Connectors', specData.connectors, 'text-slate-200'],
+                    ['API', specData.api, 'text-slate-200'],
+                    ['Permissions', specData.permissions, 'text-amber-200'],
+                    ['Output', specData.output, 'font-mono text-emerald-300'],
+                    ['Success measure', specData.successMeasure, 'text-emerald-200'],
+                    ['Never', specData.never, 'text-rose-200'],
+                    [
+                      'First assignment',
+                      blueprint?.specialistAssignments?.[station.agentId] || specData.firstAssignment,
+                      'text-slate-200',
+                    ],
+                  ].map(([label, val, valClass]) => (
+                    <div key={label} className="pb-1 border-b border-white/[0.05] last:border-b-0">
+                      <span className="font-semibold text-slate-400">{label}: </span>
+                      <span className={valClass}>{val}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {specialist && onInspectSpecialist && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onInspectSpecialist(specialist);
+                    }}
+                    className="w-full py-1.5 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[11px] font-semibold hover:bg-sky-500/30 transition-colors"
+                  >
+                    Open Full Specification Drawer
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>

@@ -12,6 +12,7 @@ import {
   DEFAULT_RAW_INPUT,
   OPENCLAW_SPECIALISTS,
   type AcceptanceCriterion,
+  type GeneratedProjectBlueprint,
   type OptionalIntegration,
   type WorkflowGate,
 } from '../data/openClawSpecData';
@@ -27,6 +28,9 @@ interface OutputTabProps {
   integrations: OptionalIntegration[];
   gates: WorkflowGate[];
   acs: AcceptanceCriterion[];
+  blueprint?: GeneratedProjectBlueprint | null;
+  onBlueprintGenerated?: (bp: GeneratedProjectBlueprint) => void;
+  onResetBlueprint?: () => void;
   onNavigateTab: (tab: 'input' | 'routing' | 'gates' | 'quality' | 'memory' | 'appendix' | 'projects') => void;
 }
 
@@ -37,7 +41,7 @@ interface DeliverableArtifact {
   ownerId: string;
   ownerName: string;
   stage: number;
-  category: 'Plan' | 'Research' | 'Architecture' | 'Build' | 'QA Verdict' | 'Handover';
+  category: 'Plan' | 'Research' | 'Architecture' | 'Build' | 'QA Verdict' | 'Handover' | 'Deploy';
   summary: string;
   status: 'Verified' | 'Ready' | 'In Progress' | 'Awaiting Approval' | 'Pending';
   content: string;
@@ -68,6 +72,9 @@ export function OutputTab({
   integrations,
   gates,
   acs,
+  blueprint = null,
+  onBlueprintGenerated,
+  onResetBlueprint,
   onNavigateTab,
 }: OutputTabProps) {
   const [selectedId, setSelectedId] = useState<string>('01_plan');
@@ -141,20 +148,24 @@ export function OutputTab({
         ownerName: 'Office Director',
         stage: 2,
         category: 'Plan',
-        summary: 'OpenClaw Office Director plan: stage routing, Inquiry Desk AC1–AC8 checks, approval list, and blocker escalation paths.',
+        summary: blueprint
+          ? `OpenClaw Office Director plan for ${blueprint.projectTitle}: stage routing, AC1–AC8 checks, approval list, and blocker escalation paths.`
+          : 'OpenClaw Office Director plan: stage routing, Inquiry Desk AC1–AC8 checks, approval list, and blocker escalation paths.',
         status: stageStatus(2),
-        content: [
-          '# workspace/01_plan.md',
-          '',
-          `Accepted Input: ${acceptedInput.trim() ? 'Yes' : 'Pending'}`,
-          `Gates Completed: ${completedGates} / ${gates.length}`,
-          '',
-          '## Accepted Requirements Excerpt',
-          specLine,
-          '',
-          '## Acceptance Criteria Mapping',
-          ...acs.map((ac) => `- ${ac.id} (${ac.category}): ${ac.verdict} — ${ac.requirement}`),
-        ].join('\n'),
+        content:
+          blueprint?.artifacts?.planMd?.trim() ||
+          [
+            '# workspace/01_plan.md',
+            '',
+            `Accepted Input: ${acceptedInput.trim() ? 'Yes' : 'Pending'}`,
+            `Gates Completed: ${completedGates} / ${gates.length}`,
+            '',
+            '## Accepted Requirements Excerpt',
+            specLine,
+            '',
+            '## Acceptance Criteria Mapping',
+            ...acs.map((ac) => `- ${ac.id} (${ac.category}): ${ac.verdict} — ${ac.requirement}`),
+          ].join('\n'),
       },
       {
         id: '02_research',
@@ -166,17 +177,19 @@ export function OutputTab({
         category: 'Research',
         summary: 'Evidence-based comparison of optional integrations, official docs, pricing categories, and security notes.',
         status: stageStatus(3),
-        content: [
-          '# workspace/02_research.md',
-          '',
-          `Enabled Optional Integrations: ${enabledIntegrations.length} / ${integrations.length}`,
-          '',
-          '## Active Integrations',
-          ...enabledIntegrations.map(
-            (i) => `- ${i.name} [${i.pricing} · ${i.priority}] — ${i.purpose} (${i.compatibility})`
-          ),
-          ...(enabledIntegrations.length === 0 ? ['- None enabled.'] : []),
-        ].join('\n'),
+        content:
+          blueprint?.artifacts?.researchMd?.trim() ||
+          [
+            '# workspace/02_research.md',
+            '',
+            `Enabled Optional Integrations: ${enabledIntegrations.length} / ${integrations.length}`,
+            '',
+            '## Active Integrations',
+            ...enabledIntegrations.map(
+              (i) => `- ${i.name} [${i.pricing} · ${i.priority}] — ${i.purpose} (${i.compatibility})`
+            ),
+            ...(enabledIntegrations.length === 0 ? ['- None enabled.'] : []),
+          ].join('\n'),
       },
       {
         id: '03_design',
@@ -186,22 +199,26 @@ export function OutputTab({
         ownerName: 'Workflow & Integration Architect',
         stage: 4,
         category: 'Architecture',
-        summary: 'Inquiry Desk SQLite schema, state transitions (new → drafted → approved → sent), and Sender interfaces.',
+        summary: blueprint
+          ? `${blueprint.projectTitle} schema, state transitions (${blueprint.workflowStates}), and component contracts.`
+          : 'Inquiry Desk SQLite schema, state transitions (new → drafted → approved → sent), and Sender interfaces.',
         status: stageStatus(4),
-        content: [
-          '# workspace/03_design.md',
-          '',
-          '## Reference Schema',
-          'inquiries(id PRIMARY KEY, received_at, name, contact, message, category, draft, status, sent_at)',
-          '',
-          '## State Transitions',
-          'new -> drafted -> approved -> sent',
-          '',
-          '## Editable Data & Contracts',
-          '- rules.json (configurable classification rules)',
-          '- templates.json (draft response templates)',
-          '- Sender interface: OutboxSender, TelegramSender',
-        ].join('\n'),
+        content:
+          blueprint?.artifacts?.designMd?.trim() ||
+          [
+            '# workspace/03_design.md',
+            '',
+            '## Reference Schema',
+            'inquiries(id PRIMARY KEY, received_at, name, contact, message, category, draft, status, sent_at)',
+            '',
+            '## State Transitions',
+            'new -> drafted -> approved -> sent',
+            '',
+            '## Editable Data & Contracts',
+            '- rules.json (configurable classification rules)',
+            '- templates.json (draft response templates)',
+            '- Sender interface: OutboxSender, TelegramSender',
+          ].join('\n'),
       },
       {
         id: '04_build',
@@ -211,20 +228,24 @@ export function OutputTab({
         ownerName: 'Developer',
         stage: 5,
         category: 'Build',
-        summary: 'Implementation of inquiry_desk package with parameterized SQL, mocked Telegram tests, README, and .env.example.',
+        summary: blueprint
+          ? `Implementation plan for ${blueprint.packageLayout} (${blueprint.primaryRuntime}) with tests, README, and .env.example.`
+          : 'Implementation of inquiry_desk package with parameterized SQL, mocked Telegram tests, README, and .env.example.',
         status: stageStatus(5),
-        content: [
-          '# workspace/04_build_notes.md',
-          '',
-          '## Package Modules',
-          'inquiry_desk/{__main__,cli,store,importer,classify,drafts,sender,report}.py',
-          '',
-          '## Safety & Test Constraints',
-          '- Parameterized SQLite queries only',
-          '- Telegram Bot API mocked in unit tests',
-          '- Temporary database used per test run',
-          '- No secrets committed in source files',
-        ].join('\n'),
+        content:
+          blueprint?.artifacts?.buildNotesMd?.trim() ||
+          [
+            '# workspace/04_build_notes.md',
+            '',
+            '## Package Modules',
+            'inquiry_desk/{__main__,cli,store,importer,classify,drafts,sender,report}.py',
+            '',
+            '## Safety & Test Constraints',
+            '- Parameterized SQLite queries only',
+            '- Telegram Bot API mocked in unit tests',
+            '- Temporary database used per test run',
+            '- No secrets committed in source files',
+          ].join('\n'),
       },
       {
         id: '05_assessment',
@@ -236,14 +257,16 @@ export function OutputTab({
         category: 'QA Verdict',
         summary: 'Evidence-backed pass/fail report across edge cases and AC1–AC8 regression tests.',
         status: passedAcs === acs.length && acs.length > 0 ? 'Verified' : stageStatus(6),
-        content: [
-          '# workspace/05_assessment.md',
-          '',
-          `Verified ACs: ${passedAcs} / ${acs.length}`,
-          '',
-          '## Criteria Verdicts',
-          ...acs.map((ac) => `- ${ac.id}: ${ac.verdict} (${ac.label}) — ${ac.evidence}`),
-        ].join('\n'),
+        content:
+          blueprint?.artifacts?.assessmentMd?.trim() ||
+          [
+            '# workspace/05_assessment.md',
+            '',
+            `Verified ACs: ${passedAcs} / ${acs.length}`,
+            '',
+            '## Criteria Verdicts',
+            ...acs.map((ac) => `- ${ac.id}: ${ac.verdict} (${ac.label}) — ${ac.evidence}`),
+          ].join('\n'),
       },
       {
         id: '06_handover',
@@ -253,24 +276,62 @@ export function OutputTab({
         ownerName: 'Release Officer',
         stage: 7,
         category: 'Handover',
-        summary: 'Install, run, test, rollback, Telegram enablement, and daily database backup instructions. Requires Gate #8 approval.',
+        summary: 'Install, run, test, backup, and rollback instructions prepared for Gate #8 human release approval.',
         status: gate8Completed ? 'Verified' : stageStatus(7) === 'Pending' ? 'Pending' : 'Awaiting Approval',
-        content: [
-          '# workspace/06_handover.md',
-          '',
-          `Gate #8 Human Release Approval: ${gate8Completed ? 'Approved' : 'Pending Approval'}`,
-          '',
-          '## Operator Handover Checklist',
-          '1. Import sample_inquiries.csv into SQLite store',
-          '2. Review generated draft responses',
-          '3. Approve selected inquiries before outbox/Telegram send',
-          '4. Run summary report and confirm audit counts',
-          '5. Enable Telegram Bot token only via runtime environment',
-          '6. Schedule daily SQLite database backup',
-        ].join('\n'),
+        content:
+          blueprint?.artifacts?.handoverMd?.trim() ||
+          [
+            '# workspace/06_handover.md',
+            '',
+            `Gate #8 Human Release Approval: ${gate8Completed ? 'Approved' : 'Pending Approval'}`,
+            '',
+            '## Operator Handover Checklist',
+            '1. Import sample_inquiries.csv into SQLite store',
+            '2. Review generated draft responses',
+            '3. Approve selected inquiries before outbox/Telegram send',
+            '4. Run summary report and confirm audit counts',
+            '5. Enable Telegram Bot token only via runtime environment',
+            '6. Schedule daily SQLite database backup',
+          ].join('\n'),
+      },
+      {
+        id: '07_deploy_manifest',
+        path: 'workspace/07_deploy_manifest.json',
+        title: 'Deployment Manifest & Verification Log',
+        ownerId: 'office-deployer',
+        ownerName: 'Deployer',
+        stage: 9,
+        category: 'Deploy',
+        summary: 'Approved deployment targets, pre-deploy backup & AC1–AC8 checks, manifest record, health check, and rollback command.',
+        status: stageStatus(9),
+        content: JSON.stringify(
+          {
+            artifact: 'workspace/07_deploy_manifest.json',
+            project: blueprint?.projectTitle ?? 'OpenClaw Multi-Agent Inquiry Desk',
+            owner: 'office-deployer',
+            stage: 9,
+            gate8Approved: gate8Completed,
+            preReleaseGatesCompleted: `${gates.filter((g) => g.stage < 8 && g.status === 'Completed').length} / 7`,
+            qaPassed: `${passedAcs} / ${acs.length}`,
+            deploymentNote:
+              blueprint?.artifacts?.deployManifestNote ??
+              'Pre-deploy checks, backup snapshot, and Gate #8 human approval required prior to Production release.',
+            safeguards: {
+              runTestsFirst: true,
+              backupBeforeDeploy: true,
+              keepExternalSendsMockedUntilApproved: !gate8Completed,
+            },
+            rollbackCommand:
+              blueprint?.rollbackCommand ??
+              'cp ./data/inquiries.db.bak ./data/inquiries.db && python3 -m unittest discover -v',
+            status: gate8Completed ? stageStatus(9) : 'Blocked — Awaiting Gate #8',
+          },
+          null,
+          2
+        ),
       },
     ];
-  }, [acceptedInput, acs, completedGates, enabledIntegrations, gate8Completed, gates, integrations.length, passedAcs]);
+  }, [acceptedInput, acs, blueprint, completedGates, enabledIntegrations, gate8Completed, gates, integrations.length, passedAcs]);
 
   const filteredArtifacts = useMemo(
     () =>
@@ -356,6 +417,7 @@ export function OutputTab({
     'Build',
     'QA Verdict',
     'Handover',
+    'Deploy',
   ];
 
   return (
@@ -368,7 +430,7 @@ export function OutputTab({
             OpenClaw Output &amp; Deliverables
           </h2>
           <p className="text-xs text-slate-400 mt-1">
-            Consolidated OpenClaw workspace outputs (workspace/01_plan.md → 06_handover.md) generated by the six OpenClaw specialist agents, synced live with gates, QA verdicts, and integrations.
+            Consolidated OpenClaw workspace outputs (workspace/01_plan.md → 07_deploy_manifest.json) generated by the seven OpenClaw specialist agents, synced live with gates, QA verdicts, and integrations.
           </p>
         </div>
 
@@ -453,6 +515,10 @@ export function OutputTab({
           acceptedText={acceptedInput}
           onAccepted={onAcceptedInput}
           onSyncIntegration={onSyncIntegration}
+          enabledIntegrationNames={enabledIntegrations.map((i) => i.name)}
+          activeBlueprint={blueprint}
+          onBlueprintGenerated={onBlueprintGenerated}
+          onResetBlueprint={onResetBlueprint}
         />
       </section>
 
@@ -471,7 +537,9 @@ export function OutputTab({
           </p>
         </div>
         <div className="panel-surface rounded-xl p-3.5">
-          <p className="text-[11px] text-slate-400">Inquiry Desk AC1–AC8</p>
+          <p className="text-[11px] text-slate-400">
+            {blueprint ? `${blueprint.projectTitle} AC1–AC8` : 'Inquiry Desk AC1–AC8'}
+          </p>
           <p className="text-lg font-bold text-sky-300 tabular-nums mt-0.5">
             {passedAcs} / {acs.length}
           </p>
@@ -579,7 +647,10 @@ export function OutputTab({
               <button
                 type="button"
                 onClick={() =>
-                  downloadMarkdown(`${activeArtifact.id}.md`, activeArtifact.content)
+                  downloadMarkdown(
+                    activeArtifact.path.split('/').pop() || `${activeArtifact.id}.md`,
+                    activeArtifact.content
+                  )
                 }
                 className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[#07122a] border border-sky-400/30 text-sky-200 hover:bg-[#0d224c] inline-flex items-center gap-1"
               >

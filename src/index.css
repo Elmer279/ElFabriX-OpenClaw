@@ -190,7 +190,88 @@
     drop-shadow(0 0 30px rgba(167, 139, 250, 0.58));
 }
 
+@keyframes claw-bounce-sway {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-2deg) scale(1);
+    filter: drop-shadow(0 2px 8px rgba(251, 146, 60, 0.45))
+      drop-shadow(0 0 14px rgba(56, 189, 248, 0.25));
+  }
+  20% {
+    transform: translateY(-3px) rotate(3deg) scale(1.04);
+    filter: drop-shadow(0 4px 12px rgba(249, 115, 22, 0.65))
+      drop-shadow(0 0 18px rgba(56, 189, 248, 0.35));
+  }
+  40% {
+    transform: translateY(-1px) rotate(-3deg) scale(1.02);
+    filter: drop-shadow(0 3px 10px rgba(251, 146, 60, 0.5))
+      drop-shadow(0 0 14px rgba(250, 204, 21, 0.28));
+  }
+  65% {
+    transform: translateY(-4px) rotate(2deg) scale(1.06);
+    filter: drop-shadow(0 5px 14px rgba(249, 115, 22, 0.72))
+      drop-shadow(0 0 20px rgba(56, 189, 248, 0.42));
+  }
+  85% {
+    transform: translateY(-1px) rotate(-1deg) scale(1.01);
+    filter: drop-shadow(0 2px 8px rgba(251, 146, 60, 0.48))
+      drop-shadow(0 0 14px rgba(56, 189, 248, 0.25));
+  }
+}
+
+@keyframes claw-aura-pulse {
+  0%,
+  100% {
+    transform: scale(0.88);
+    opacity: 0.36;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 0.72;
+  }
+}
+
+.claw-logo-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  isolation: isolate;
+}
+
+.claw-logo-wrap::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    rgba(249, 115, 22, 0.38) 0%,
+    rgba(56, 189, 248, 0.22) 52%,
+    transparent 74%
+  );
+  animation: claw-aura-pulse 2.8s ease-in-out infinite;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.claw-logo-img {
+  animation: claw-bounce-sway 3.2s ease-in-out infinite;
+  transform-origin: center bottom;
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform, filter;
+}
+
+.claw-logo-wrap:hover .claw-logo-img {
+  transform: translateY(-3px) rotate(4deg) scale(1.1);
+  filter: drop-shadow(0 6px 18px rgba(249, 115, 22, 0.85))
+    drop-shadow(0 0 24px rgba(56, 189, 248, 0.55));
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .claw-logo-wrap::before,
+  .claw-logo-img,
   .logo-float-wrap::before,
   .logo-wing-img,
   .mesh-flow-dash,
@@ -209,7 +290,7 @@
 /* Routing Mesh animations */
 @keyframes mesh-dash-flow {
   from {
-    stroke-dashoffset: 36;
+    stroke-dashoffset: 24;
   }
   to {
     stroke-dashoffset: 0;
@@ -221,7 +302,7 @@
     stroke-dashoffset: 0;
   }
   to {
-    stroke-dashoffset: 36;
+    stroke-dashoffset: 18;
   }
 }
 
@@ -293,7 +374,7 @@
 
 @keyframes mesh-dash-flow-wide {
   from {
-    stroke-dashoffset: 64;
+    stroke-dashoffset: 28;
   }
   to {
     stroke-dashoffset: 0;
@@ -305,33 +386,33 @@
     stroke-dashoffset: 0;
   }
   to {
-    stroke-dashoffset: 64;
+    stroke-dashoffset: 24;
   }
 }
 
 .mesh-flow-dash {
-  stroke-dasharray: 10 8;
-  animation: mesh-dash-flow var(--mesh-speed, 1.8s) linear infinite;
+  stroke-dasharray: 14 10;
+  animation: mesh-dash-flow var(--mesh-speed, 1.9s) linear infinite;
 }
 
 .mesh-flow-dash-reverse {
   stroke-dasharray: 6 12;
-  animation: mesh-dash-flow-reverse var(--mesh-return-speed, 2.8s) linear infinite;
+  animation: mesh-dash-flow-reverse var(--mesh-return-speed, 2.5s) linear infinite;
 }
 
 .mesh-hub-dash {
-  stroke-dasharray: 18 14;
-  animation: mesh-dash-flow-wide var(--mesh-hub-speed, 4.4s) linear infinite;
+  stroke-dasharray: 16 12;
+  animation: mesh-dash-flow-wide var(--mesh-hub-speed, 3.4s) linear infinite;
 }
 
 .mesh-hub-dash-reverse {
-  stroke-dasharray: 8 24;
-  animation: mesh-dash-flow-wide-reverse var(--mesh-hub-return-speed, 6.2s) linear infinite;
+  stroke-dasharray: 6 18;
+  animation: mesh-dash-flow-wide-reverse var(--mesh-hub-return-speed, 4.4s) linear infinite;
 }
 
 .mesh-flow-denied {
-  stroke-dasharray: 5 7;
-  animation: mesh-dash-flow 3.4s linear infinite;
+  stroke-dasharray: 4 6;
+  animation: mesh-dash-flow 2.0s linear infinite;
 }
 
 .mesh-flow-paused {

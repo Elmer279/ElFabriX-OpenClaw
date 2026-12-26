@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  FileText,
   GitCompare,
   History,
   Loader2,
@@ -15,8 +16,16 @@ import {
   Sliders,
   Smartphone,
   Sparkles,
+  Upload,
   Wand2,
+  X,
 } from 'lucide-react';
+import {
+  extractBriefFromFile,
+  formatFileSize,
+  MAX_PDF_PAGES,
+  type ExtractedBriefFile,
+} from '../utils/pdfExtract';
 import {
   DEFAULT_MOBILE_SKILL_IDS,
   MOBILE_AGENTIC_INPUT_SKILLS,
@@ -216,10 +225,45 @@ export function MobileAppInputTab({
   const [showDiff, setShowDiff] = useState(true);
   const [versions, setVersions] = useState<MobileInputVersion[]>(() => loadVersions());
   const [notice, setNotice] = useState<string | null>(null);
+  const [uploadedFile, setUploadedFile] = useState<ExtractedBriefFile | null>(null);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const flashNotice = (msg: string) => {
     setNotice(msg);
     window.setTimeout(() => setNotice(null), 2800);
+  };
+
+  const handleBriefFile = async (file: File | null | undefined) => {
+    if (!file) return;
+    setUploadingFile(true);
+    setUploadError(null);
+    try {
+      const extracted = await extractBriefFromFile(file);
+      setUploadedFile(extracted);
+      setRawInput(extracted.text);
+      const nextAnalysis = runMobileAgenticInputSkills(extracted.text, config, activeSkills);
+      setAnalysis(nextAnalysis);
+      setEnhancedDraft(standardizeMobileAppBrief(extracted.text, config, nextAnalysis));
+      setCompletedSkillIds(activeSkills);
+      setIsEditing(false);
+      flashNotice(
+        `Loaded "${extracted.fileName}" (${
+          extracted.kind === 'pdf'
+            ? `${extracted.pageCount}/${MAX_PDF_PAGES} PDF page${extracted.pageCount === 1 ? '' : 's'}`
+            : 'text file'
+        }).`
+      );
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Unable to read uploaded file. Please try another PDF or text file.'
+      );
+    } finally {
+      setUploadingFile(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
   };
 
   useEffect(() => {
@@ -567,34 +611,124 @@ export function MobileAppInputTab({
 
       {/* Dual Panel: Raw Brief + Enhanced Android/iOS Spec */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <section className="panel-surface rounded-2xl p-5 flex flex-col gap-3">
-          <div className="flex items-start justify-between gap-2">
+        <section
+          className={`panel-surface rounded-2xl p-5 flex flex-col gap-3 transition-colors ${
+            isDraggingFile ? 'border-sky-400 ring-2 ring-sky-400/40 bg-sky-500/[0.06]' : ''
+          }`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!isDraggingFile) setIsDraggingFile(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setIsDraggingFile(false);
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDraggingFile(false);
+            const dropped = e.dataTransfer.files?.[0];
+            void handleBriefFile(dropped);
+          }}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-white">1. Raw App Idea Brief</h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Preserved verbatim alongside all revisions and store compliance audits.
+                Preserved verbatim alongside all revisions and store compliance audits. Upload PDF (up to {MAX_PDF_PAGES} pages), TXT, or MD.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setRawInput(MOBILE_APP_DEFAULT_RAW_INPUT)}
-              className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1 shrink-0"
-            >
-              <RotateCcw className="w-3 h-3" /> Reset Sample
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
+                className="hidden"
+                onChange={(e) => void handleBriefFile(e.target.files?.[0])}
+              />
+              <button
+                type="button"
+                disabled={uploadingFile}
+                onClick={() => fileInputRef.current?.click()}
+                className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-sky-500/20 border border-sky-400/40 text-sky-100 hover:bg-sky-500/30 disabled:opacity-60 inline-flex items-center gap-1"
+              >
+                {uploadingFile ? (
+                  <>
+                    <Loader2 className="w-3 h-3 animate-spin" /> Reading...
+                  </>
+                ) : (
+                  <>
+                    <Upload className="w-3 h-3" /> Upload File
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRawInput(MOBILE_APP_DEFAULT_RAW_INPUT);
+                  setUploadedFile(null);
+                  setUploadError(null);
+                }}
+                className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1"
+              >
+                <RotateCcw className="w-3 h-3" /> Reset Sample
+              </button>
+            </div>
           </div>
+
+          {uploadError && (
+            <div className="rounded-lg bg-rose-500/15 border border-rose-400/35 px-3 py-2 text-[11px] text-rose-100 flex items-start gap-2">
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-300 shrink-0 mt-0.5" />
+              <span className="flex-1">{uploadError}</span>
+              <button
+                type="button"
+                onClick={() => setUploadError(null)}
+                className="text-rose-200 hover:text-white"
+                aria-label="Dismiss upload error"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {uploadedFile && (
+            <div className="rounded-lg bg-emerald-500/12 border border-emerald-400/30 px-3 py-2 text-[11px] text-emerald-100 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                <span className="font-semibold truncate">{uploadedFile.fileName}</span>
+                <span className="text-emerald-200/80 font-mono shrink-0">
+                  {uploadedFile.kind === 'pdf'
+                    ? `${uploadedFile.pageCount}/${MAX_PDF_PAGES} pages`
+                    : 'Text'}{' '}
+                  · {formatFileSize(uploadedFile.fileSizeBytes)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUploadedFile(null)}
+                className="text-emerald-200 hover:text-white shrink-0"
+                aria-label="Clear uploaded file badge"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           <textarea
             rows={13}
             value={rawInput}
             onChange={(e) => setRawInput(e.target.value)}
-            placeholder="Describe the Android and Apple app you want to create..."
+            placeholder={`Describe the Android and Apple app you want to create, or drop a PDF (up to ${MAX_PDF_PAGES} pages) here...`}
             className="w-full flex-1 rounded-xl bg-[#07122a] border border-white/15 p-3.5 text-xs font-mono leading-relaxed text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <span className="text-[11px] text-slate-400 tabular-nums">
-              {rawInput.trim().split(/\s+/).filter(Boolean).length} words · immutable source
+              {rawInput.trim().split(/\s+/).filter(Boolean).length} words
+              {uploadedFile?.kind === 'pdf'
+                ? ` · ${uploadedFile.pageCount}/${MAX_PDF_PAGES} PDF page${uploadedFile.pageCount === 1 ? '' : 's'}`
+                : ` · PDF up to ${MAX_PDF_PAGES} pages`}
+              {' · immutable source'}
             </span>
             <button
               type="button"

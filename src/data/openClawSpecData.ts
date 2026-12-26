@@ -5,7 +5,7 @@ export interface OpenClawSpecialist {
   id: string;
   agentId: string;
   name: string;
-  accent: 'blue' | 'cyan' | 'violet' | 'emerald' | 'amber' | 'rose';
+  accent: 'blue' | 'cyan' | 'violet' | 'emerald' | 'amber' | 'rose' | 'orange';
   soul: string;
   jobDescription: string;
   modelSettings: string;
@@ -73,6 +73,39 @@ export interface MemoryLayer {
   summary: string;
   retention: string;
   entries: { id: string; title: string; detail: string; verified: boolean; date: string }[];
+}
+
+export interface GeneratedProjectBlueprint {
+  source: 'gemini' | 'reference';
+  model?: string;
+  generatedAt: string;
+  projectTitle: string;
+  projectSlug: string;
+  projectSummary: string;
+  primaryRuntime: string;
+  dataModelSummary: string;
+  workflowStates: string;
+  packageLayout: string;
+  enhancedSpec: string;
+  acceptanceCriteria: Array<{
+    id: string;
+    category: string;
+    requirement: string;
+    testCoverage: string;
+    owner: string;
+  }>;
+  artifacts: {
+    planMd: string;
+    researchMd: string;
+    designMd: string;
+    buildNotesMd: string;
+    assessmentMd: string;
+    handoverMd: string;
+    deployManifestNote: string;
+  };
+  rollbackCommand: string;
+  envTemplate: string;
+  specialistAssignments: Record<string, string>;
 }
 
 export const CORE_OBJECTIVES = [
@@ -246,6 +279,31 @@ export const OPENCLAW_SPECIALISTS: OpenClawSpecialist[] = [
     firstAssignment:
       'Explain how to import sample_inquiries.csv, review drafts, approve, send to outbox, run a report, enable Telegram and back up the database.',
   },
+  {
+    id: 'spec-deployer',
+    agentId: 'office-deployer',
+    name: 'Deployer',
+    accent: 'orange',
+    soul: 'Methodical and rollback-first. Never pushes an unapproved build or skips a pre-deploy backup. Treats production like a live runway.',
+    jobDescription:
+      'Execute approved deployments across Local, Staging, and Production targets; run pre-deploy test and SQLite backup checks; publish deployment manifests; verify live health endpoints and rollback readiness.',
+    modelSettings: 'Default model, thinking high',
+    tools: 'coding profile; browser off; MCP denied; deploy runner',
+    skills: 'office-deployer',
+    memory: 'MEMORY.md and workspace/07_deploy_manifest.json: targets, checksums, rollbacks',
+    mcp: 'None (bundle-mcp denied)',
+    plugins: 'None',
+    integrations: 'Release ZIP bundle, SSH/HTTPS/Git/S3 targets, optional CI pipeline',
+    cli: 'openclaw agent --agent office-deployer; python3 -m unittest discover -v',
+    connectors: 'Deployment target endpoint (Local / Staging / Production)',
+    api: 'POST deploy webhook (Gate #8 gated for Production)',
+    permissions: 'Deploy to Local/Staging after tests pass; Production strictly requires Gate #8 human approval',
+    output: 'workspace/07_deploy_manifest.json',
+    successMeasure: 'Zero unapproved production deploys; verified health check and tested rollback on every release.',
+    never: 'Deploy to Production or enable live Telegram sends without explicit Gate #8 approval, commit secrets, or skip pre-deploy backup.',
+    firstAssignment:
+      'Validate target address, snapshot the SQLite database, run AC1–AC8 checks, stage the release ZIP bundle, await Gate #8 sign-off for Production, and verify health endpoint plus rollback command.',
+  },
 ];
 
 export const INITIAL_OPTIONAL_INTEGRATIONS: OptionalIntegration[] = [
@@ -278,7 +336,7 @@ export const INITIAL_OPTIONAL_INTEGRATIONS: OptionalIntegration[] = [
     compatibility: 'Verified',
     pricing: 'Freemium',
     priority: 'Recommended',
-    securityNotes: 'Denied to Director, Architect, Builder, and Publisher via bundle-mcp policy.',
+    securityNotes: 'Denied to Director, Architect, Builder, Publisher, and Deployer via bundle-mcp policy.',
     configuration: 'openclaw mcp probe context7',
     availability: 'Needs Setup',
     enabled: true,
@@ -358,7 +416,7 @@ export const INITIAL_OPTIONAL_INTEGRATIONS: OptionalIntegration[] = [
     description: 'Automated scheduled snapshot and integrity check for the Inquiry Desk database.',
     purpose: 'Protect customer inquiries and enable deterministic rollback steps.',
     recommendedUse: 'Recommended alongside Release Officer handover instructions.',
-    assignedAgents: ['office-assessor', 'office-publisher'],
+    assignedAgents: ['office-assessor', 'office-publisher', 'office-deployer'],
     technicalRequirements: 'Local cron or CI backup script using SQLite online backup API.',
     compatibility: 'Unverified',
     pricing: 'Free',
@@ -375,7 +433,7 @@ export const INITIAL_OPTIONAL_INTEGRATIONS: OptionalIntegration[] = [
     description: 'Automated remote build executing AC1–AC8 regression suites on pull requests.',
     purpose: 'Provide independent reproducible test evidence for Assessor verdicts.',
     recommendedUse: 'Enable when deploying Inquiry Desk beyond local sandboxes.',
-    assignedAgents: ['office-assessor', 'office-builder'],
+    assignedAgents: ['office-assessor', 'office-builder', 'office-deployer'],
     technicalRequirements: 'CI runner image with Python 3.10+ and isolated secret store.',
     compatibility: 'Unverified',
     pricing: 'Freemium',
@@ -463,10 +521,19 @@ export const INITIAL_WORKFLOW_GATES: WorkflowGate[] = [
   },
   {
     stage: 9,
+    title: 'Deployment Execution & Verification',
+    owner: 'office-deployer',
+    summary: 'Execute approved release deployment, snapshot SQLite backup, publish deploy manifest, and verify health & rollback.',
+    inputsRequired: 'Signed release approval record (Stage 8) & release ZIP',
+    expectedOutput: 'workspace/07_deploy_manifest.json',
+    status: 'Pending',
+  },
+  {
+    stage: 10,
     title: 'Final Overview & Consolidation',
     owner: 'Main Agent',
     summary: 'Generate verified final project description distinguishing proposed, tested, and verified items.',
-    inputsRequired: 'Human release approval (Stage 8)',
+    inputsRequired: 'Deployment manifest & verification logs (Stage 9)',
     expectedOutput: 'Verified Final Project Overview',
     status: 'Pending',
   },
@@ -672,6 +739,23 @@ export const INITIAL_MEMORY_LAYERS: MemoryLayer[] = [
       },
     ],
   },
+  {
+    id: 'mem-deploy',
+    name: 'Deployment Memory',
+    filePath: 'workspace/07_deploy_manifest.json',
+    scope: 'office-deployer',
+    summary: 'Approved release targets, deployment checksums, pre-deploy backups, health check logs, and rollback points.',
+    retention: 'Release archive',
+    entries: [
+      {
+        id: 'mdp-1',
+        title: 'Gate #8 Production Guardrail',
+        detail: 'Local and Staging checks run safely; Production deployment and live sends remain blocked without Gate #8 approval.',
+        verified: true,
+        date: '2026-12-26',
+      },
+    ],
+  },
 ];
 
 export const DEFAULT_RAW_INPUT = `build an inquiry desk app in python using csv and sqlite3.
@@ -681,7 +765,7 @@ default sender should be outbox sender, telegram sender mocked in tests.
 add ac1 to ac8 checks, edge case testing for duplicates and bad input, and a clean handover guide.`;
 
 export const MANDATORY_DIRECTIVES = [
-  'Implement the central Main Agent and all six specialist OpenClaw agents.',
+  'Implement the central Main Agent and all seven specialist OpenClaw agents.',
   'Automatically edit user input while preserving the original and version history.',
   'Use accepted enhanced input for every dependent plan and output.',
   'Recommend optional integrations with transparent details and user control.',

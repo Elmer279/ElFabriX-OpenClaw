@@ -4,6 +4,7 @@ import architectImg from '../assets/images/pixar_architect_agent_1798215286950.j
 import developerImg from '../assets/images/pixar_developer_agent_1798215287504.jpg';
 import assessorImg from '../assets/images/pixar_assessor_agent_1798215287649.jpg';
 import releaseOfficerImg from '../assets/images/pixar_release_officer_1798215287521.jpg';
+import deployerImg from '../assets/images/pixar_deployer_agent_1798295203115.jpg';
 
 export interface SpecialistAvatarMeta {
   img: string;
@@ -62,5 +63,13 @@ export const SPECIALIST_AVATARS: Record<string, SpecialistAvatarMeta> = {
     short: 'Release Officer',
     charDur: '4.5s',
     charDelay: '0.8s',
+  },
+  'office-deployer': {
+    img: deployerImg,
+    alt: 'Deployer full-body 3D character holding deployment tablet and glowing rocket module',
+    color: '#fb923c',
+    short: 'Deployer',
+    charDur: '4.3s',
+    charDelay: '1.3s',
   },
 };

@@ -4,6 +4,7 @@ import {
   Bot,
   Radar,
   ChevronRight,
+  Cloud,
   Coins,
   ExternalLink,
   FolderKanban,
@@ -101,6 +102,7 @@ export function Sidebar({
     { id: 'api', label: 'API', icon: Terminal },
     { id: 'logs', label: 'Reports & Logs', icon: ScrollText },
     { id: 'provider-discovery', label: 'Provider Discovery', icon: Radar },
+    { id: 'workspace', label: 'Google Workspace', icon: Cloud },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 

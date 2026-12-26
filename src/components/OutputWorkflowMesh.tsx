@@ -35,7 +35,7 @@ interface WorkflowNode {
 
 // 2-row serpentine workflow layout inside 980 x 500 viewBox:
 // Row 1 (left -> right): Stage 1 -> Stage 2 -> Stage 3 -> Stage 4 -> Stage 5
-// Row 2 (right -> left): Stage 6 -> Stage 7 -> Stage 8 -> Stage 9
+// Row 2 (right -> left): Stage 6 -> Stage 7 -> Stage 8 -> Stage 9 -> Stage 10
 const WORKFLOW_NODES: WorkflowNode[] = [
   { stage: 1, label: 'Intake & Enhance', agentId: 'main-agent', roleTitle: 'Main Agent', artifact: 'accepted_spec.md', x: 100, y: 120, color: '#38bdf8', kind: 'main' },
   { stage: 2, label: 'Plan & AC Matrix', agentId: 'office-director', roleTitle: 'Office Director', artifact: '01_plan.md', x: 295, y: 120, color: '#38bdf8', kind: 'specialist' },
@@ -44,9 +44,10 @@ const WORKFLOW_NODES: WorkflowNode[] = [
   { stage: 5, label: 'Build & Unit Tests', agentId: 'office-builder', roleTitle: 'Developer', artifact: '04_build_notes.md', x: 880, y: 120, color: '#34d399', kind: 'specialist' },
 
   { stage: 6, label: 'QA & AC1–AC8', agentId: 'office-assessor', roleTitle: 'Assessor', artifact: '05_verdict.json', x: 880, y: 368, color: '#fbbf24', kind: 'specialist' },
-  { stage: 7, label: 'Handover & ZIP', agentId: 'office-publisher', roleTitle: 'Release Officer', artifact: '06_handover.md', x: 642, y: 368, color: '#fb7185', kind: 'specialist' },
-  { stage: 8, label: 'Human Approval', agentId: 'human-gate', roleTitle: 'Authorized User', artifact: 'release_approval', x: 404, y: 368, color: '#f59e0b', kind: 'human' },
-  { stage: 9, label: 'Final Output', agentId: 'main-agent', roleTitle: 'Main Agent', artifact: 'final_output.zip', x: 166, y: 368, color: '#10b981', kind: 'main' },
+  { stage: 7, label: 'Handover & ZIP', agentId: 'office-publisher', roleTitle: 'Release Officer', artifact: '06_handover.md', x: 685, y: 368, color: '#fb7185', kind: 'specialist' },
+  { stage: 8, label: 'Human Approval', agentId: 'human-gate', roleTitle: 'Authorized User', artifact: 'release_approval', x: 490, y: 368, color: '#f59e0b', kind: 'human' },
+  { stage: 9, label: 'Deploy & Verify', agentId: 'office-deployer', roleTitle: 'Deployer', artifact: '07_deploy_manifest.json', x: 295, y: 368, color: '#fb923c', kind: 'specialist' },
+  { stage: 10, label: 'Final Output', agentId: 'main-agent', roleTitle: 'Main Agent', artifact: 'final_output.zip', x: 100, y: 368, color: '#10b981', kind: 'main' },
 ];
 
 interface WorkflowEdge {
@@ -67,11 +68,12 @@ const WORKFLOW_EDGES: WorkflowEdge[] = [
   // Serpentine connector down from Stage 5 to Stage 6
   { id: 's5-s6', fromStage: 5, toStage: 6, path: 'M 880 120 L 880 368', color: '#fbbf24' },
   // Row 2 right-to-left
-  { id: 's6-s7', fromStage: 6, toStage: 7, path: 'M 880 368 L 642 368', color: '#fb7185' },
-  { id: 's7-s8', fromStage: 7, toStage: 8, path: 'M 642 368 L 404 368', color: '#f59e0b' },
-  { id: 's8-s9', fromStage: 8, toStage: 9, path: 'M 404 368 L 166 368', color: '#10b981' },
+  { id: 's6-s7', fromStage: 6, toStage: 7, path: 'M 880 368 L 685 368', color: '#fb7185' },
+  { id: 's7-s8', fromStage: 7, toStage: 8, path: 'M 685 368 L 490 368', color: '#f59e0b' },
+  { id: 's8-s9', fromStage: 8, toStage: 9, path: 'M 490 368 L 295 368', color: '#fb923c' },
+  { id: 's9-s10', fromStage: 9, toStage: 10, path: 'M 295 368 L 100 368', color: '#10b981' },
   // Continuous supervisory feedback arc curving cleanly into Stage 2 (Office Director) center
-  { id: 'hub-return', fromStage: 9, toStage: 2, path: 'M 166 368 C 166 232, 295 256, 295 120', color: '#38bdf8' },
+  { id: 'hub-return', fromStage: 10, toStage: 2, path: 'M 100 368 C 100 222, 295 256, 295 120', color: '#38bdf8' },
 ];
 
 const STATUS_BADGE: Record<WorkflowGate['status'], { text: string; stroke: string }> = {
@@ -133,7 +135,7 @@ export function OutputWorkflowMesh({
     let step = 1;
     waveTimerRef.current = window.setInterval(() => {
       step += 1;
-      if (step > 9) {
+      if (step > 10) {
         if (waveTimerRef.current !== null) {
           window.clearInterval(waveTimerRef.current);
           waveTimerRef.current = null;
@@ -156,7 +158,7 @@ export function OutputWorkflowMesh({
             Agent &amp; Workflow Routing Mesh
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
-            End-to-end 9-stage delivery pipeline across Main Agent, all six 3D specialists, and Human Gate #8
+            End-to-end 10-stage delivery pipeline across Main Agent, all seven 3D specialists, and Human Gate #8
             <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
             <span className="tabular-nums text-emerald-300">{completedCount} / {gates.length} stages completed</span>
           </p>
@@ -182,7 +184,7 @@ export function OutputWorkflowMesh({
             }`}
           >
             <Send className="w-3.5 h-3.5" />
-            {runningWave ? `Tracing Stage ${selectedStage}/9` : 'Trace Workflow'}
+            {runningWave ? `Tracing Stage ${selectedStage}/10` : 'Trace Workflow'}
           </button>
         </div>
       </div>
@@ -202,7 +204,7 @@ export function OutputWorkflowMesh({
             viewBox="0 0 980 486"
             className="w-full h-auto block select-none"
             role="img"
-            aria-label="Nine-stage end-to-end OpenClaw agent and workflow routing mesh with animated connections"
+            aria-label="Ten-stage end-to-end OpenClaw agent and workflow routing mesh with animated connections"
           >
             <defs>
               <filter id="wf-glow" x="-60%" y="-60%" width="220%" height="220%">
@@ -225,7 +227,7 @@ export function OutputWorkflowMesh({
               stages 1 → 5 · intake, planning, research, design &amp; build
             </text>
             <text x="520" y="472" textAnchor="middle" fill="rgba(148, 178, 232, 0.55)" fontSize="10" fontFamily="JetBrains Mono, monospace">
-              stages 6 → 9 · qa verdict, handover, human gate &amp; verified output
+              stages 6 → 10 · qa verdict, handover, human gate, deploy &amp; verified output
             </text>
 
             {/* Continuous base rails */}
@@ -297,7 +299,7 @@ export function OutputWorkflowMesh({
                 );
               })}
 
-            {/* Workflow Nodes (All 6 Pixar 3D Specialists + Main Agent + Human Gate) */}
+            {/* Workflow Nodes (All 7 Pixar 3D Specialists + Main Agent + Human Gate) */}
             {WORKFLOW_NODES.map((node) => {
               const gate = gateByStage.get(node.stage);
               const status = gate?.status ?? 'Pending';
@@ -483,7 +485,7 @@ export function OutputWorkflowMesh({
           <div className="space-y-3">
             <div>
               <p className="text-[11px] font-medium text-sky-300">
-                Stage {selectedNode.stage} of 9
+                Stage {selectedNode.stage} of 10
               </p>
               <h4 className="text-sm font-semibold text-white mt-0.5 flex items-center gap-1.5">
                 <GitBranch className="w-3.5 h-3.5 text-sky-400 shrink-0" />

@@ -13,7 +13,8 @@ export type NavSection =
   | 'api'
   | 'logs'
   | 'settings'
-  | 'provider-discovery';
+  | 'provider-discovery'
+  | 'workspace';
 
 export type AgentRole =
   | 'Orchestrator'
@@ -207,4 +208,8 @@ export interface ProjectApplication {
   dueDate: string;
   lastRun: string;
   apiEndpoint: string;
+  suggestedBy?: string;
+  suggestionKind?: 'unique' | 'hybrid';
+  combinedFrom?: string[];
+  sourceUrls?: Array<{ title: string; url: string }>;
 }

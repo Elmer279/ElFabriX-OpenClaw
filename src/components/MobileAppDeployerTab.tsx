@@ -1,5 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  Bot,
   Check,
   CheckCircle2,
   Copy,
@@ -9,18 +11,50 @@ import {
   Link2,
   Loader2,
   Lock,
+  MessageSquare,
   Play,
   Rocket,
   RotateCcw,
+  Send,
   ShieldCheck,
   Smartphone,
+  Trash2,
   Workflow,
 } from 'lucide-react';
 import type { MobileAppConfig, MobileAppGate } from '../data/mobileAppSpecData';
 
+export interface DeployAgentMessage {
+  id: string;
+  role: 'user' | 'agent';
+  text: string;
+  timestamp: string;
+  implemented?: string[];
+  isError?: boolean;
+}
+
+interface DeployAgentActions {
+  target?: StoreTarget;
+  env?: 'internal' | 'production';
+  destination?: string;
+  autoDeployEnabled?: boolean;
+  branch?: string;
+  triggerMode?: TriggerMode;
+  autoBumpVersion?: boolean;
+  rolloutPct?: number;
+  appDomain?: string;
+  configTab?: ConfigTab;
+  runDryRun?: boolean;
+  openTab?: 'output' | 'quality' | 'gates';
+  appName?: string;
+  bundleId?: string;
+}
+
 interface MobileAppDeployerTabProps {
   config: MobileAppConfig;
   gates: MobileAppGate[];
+  messages: DeployAgentMessage[];
+  onUpdateMessages: (next: DeployAgentMessage[]) => void;
+  onUpdateConfig: (patch: Partial<MobileAppConfig>) => void;
   onApproveGate6: () => void;
   onNavigateTab: (tab: 'output' | 'quality' | 'gates') => void;
 }
@@ -83,6 +117,9 @@ function downloadFile(fileName: string, content: string) {
 export function MobileAppDeployerTab({
   config,
   gates,
+  messages,
+  onUpdateMessages,
+  onUpdateConfig,
   onApproveGate6,
   onNavigateTab,
 }: MobileAppDeployerTabProps) {
@@ -108,9 +145,31 @@ export function MobileAppDeployerTab({
     `[${config.bundleId}] Auto-deploy ready — configure branch, links, and trigger a dry-run.`,
   ]);
 
+  // Messaging Agent state
+  const [chatInput, setChatInput] = useState('');
+  const [chatSending, setChatSending] = useState(false);
+  const [pendingDryRun, setPendingDryRun] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
   const gate6 = gates.find((g) => g.stage === 6);
   const gate6Approved = gate6?.status === 'Completed';
   const cleanDomain = appDomain.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '') || 'app.example.com';
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, chatSending]);
+
+  useEffect(() => {
+    if (!pendingDryRun || deployRunning) return;
+    setPendingDryRun(false);
+    setDeployStatus('running');
+    setActiveStepIdx(0);
+    setDeployLog((prev) => [
+      `[AGENT] Auto-deploy dry-run started on branch "${branch}" (${env}, ${rolloutPct}% rollout).`,
+      ...prev.slice(0, 7),
+    ]);
+    setDeployRunning(true);
+  }, [pendingDryRun, deployRunning, branch, env, rolloutPct]);
 
   useEffect(() => {
     if (!deployRunning) return;
@@ -165,6 +224,186 @@ export function MobileAppDeployerTab({
       `[START] ${autoDeployEnabled ? 'Auto-deploy' : 'Manual run'} triggered on branch "${branch}" (${env}).`,
     ]);
     setDeployRunning(true);
+  };
+
+  const applyAgentActions = (actions: DeployAgentActions): string[] => {
+    const applied: string[] = [];
+
+    if (actions.target) {
+      setTarget(actions.target);
+      const matched = STORE_TARGETS.find((t) => t.id === actions.target);
+      if (matched && !actions.destination) {
+        setDestination(matched.defaultDest);
+      }
+      applied.push(`Target → ${matched?.title ?? actions.target}`);
+    }
+    if (actions.destination) {
+      setDestination(actions.destination);
+      applied.push(`Destination → ${actions.destination}`);
+    }
+    if (actions.env) {
+      setEnv(actions.env);
+      applied.push(`Environment → ${actions.env === 'production' ? 'Production Store Rollout' : 'Internal / TestFlight'}`);
+    }
+    if (typeof actions.autoDeployEnabled === 'boolean') {
+      setAutoDeployEnabled(actions.autoDeployEnabled);
+      applied.push(`Auto-Deploy → ${actions.autoDeployEnabled ? 'ON' : 'OFF'}`);
+    }
+    if (actions.branch) {
+      setBranch(actions.branch);
+      applied.push(`Branch → ${actions.branch}`);
+    }
+    if (actions.triggerMode) {
+      setTriggerMode(actions.triggerMode);
+      applied.push(`Trigger → ${actions.triggerMode}`);
+    }
+    if (typeof actions.autoBumpVersion === 'boolean') {
+      setAutoBumpVersion(actions.autoBumpVersion);
+      applied.push(`Version Auto-Bump → ${actions.autoBumpVersion ? 'ON' : 'OFF'}`);
+    }
+    if (typeof actions.rolloutPct === 'number' && [10, 25, 50, 100].includes(actions.rolloutPct)) {
+      setRolloutPct(actions.rolloutPct);
+      applied.push(`Rollout → ${actions.rolloutPct}%`);
+    }
+    if (actions.appDomain) {
+      setAppDomain(actions.appDomain);
+      applied.push(`Domain → ${actions.appDomain}`);
+    }
+    if (actions.configTab) {
+      setConfigTab(actions.configTab);
+      const tabLabel = actions.configTab === 'github' ? 'GitHub Actions' : actions.configTab === 'eas' ? 'eas.json' : 'Fastfile';
+      applied.push(`Config View → ${tabLabel}`);
+    }
+
+    const configPatch: Partial<MobileAppConfig> = {};
+    if (actions.appName) {
+      configPatch.appName = actions.appName;
+      applied.push(`App Name → ${actions.appName}`);
+    }
+    if (actions.bundleId) {
+      configPatch.bundleId = actions.bundleId;
+      applied.push(`Bundle ID → ${actions.bundleId}`);
+    }
+    if (Object.keys(configPatch).length > 0) {
+      onUpdateConfig(configPatch);
+    }
+
+    if (actions.runDryRun) {
+      setPendingDryRun(true);
+      applied.push('Started Auto-Deploy Dry-Run');
+    }
+
+    if (applied.length > 0) {
+      setDeployLog((prev) => [
+        `[AGENT] Applied: ${applied.join(' · ')}`,
+        ...prev.slice(0, 7),
+      ]);
+    }
+
+    if (actions.openTab) {
+      applied.push(`Navigated → ${actions.openTab}`);
+      window.setTimeout(() => onNavigateTab(actions.openTab!), 450);
+    }
+
+    return applied;
+  };
+
+  const handleSendMessage = async (overrideText?: string) => {
+    const text = (overrideText ?? chatInput).trim();
+    if (!text || chatSending) return;
+
+    const nowLabel = new Intl.DateTimeFormat('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date());
+
+    const userMsg: DeployAgentMessage = {
+      id: `msg-u-${Date.now()}`,
+      role: 'user',
+      text,
+      timestamp: nowLabel,
+    };
+
+    const nextHistory = [...messages, userMsg];
+    onUpdateMessages(nextHistory);
+    setChatInput('');
+    setChatSending(true);
+
+    try {
+      const response = await fetch('/api/mobile/deploy-agent/message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: text,
+          history: messages
+            .filter((m) => !m.isError)
+            .slice(-10)
+            .map((m) => ({ role: m.role, text: m.text })),
+          context: {
+            appName: config.appName,
+            bundleId: config.bundleId,
+            platformTarget: config.platformTarget,
+            techStack: config.techStack,
+            minAndroidApi: config.minAndroidApi,
+            minIosVersion: config.minIosVersion,
+            target,
+            env,
+            destination,
+            autoDeployEnabled,
+            branch,
+            triggerMode,
+            autoBumpVersion,
+            rolloutPct,
+            appDomain: cleanDomain,
+            configTab,
+            gate6Approved,
+            deployStatus,
+          },
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || `Request failed (${response.status})`);
+      }
+
+      const appliedList = data?.actions && typeof data.actions === 'object'
+        ? applyAgentActions(data.actions as DeployAgentActions)
+        : [];
+      const summaryList =
+        appliedList.length > 0
+          ? appliedList
+          : Array.isArray(data?.implementedSummary)
+          ? data.implementedSummary.filter((s: unknown): s is string => typeof s === 'string')
+          : [];
+
+      const agentMsg: DeployAgentMessage = {
+        id: `msg-a-${Date.now()}`,
+        role: 'agent',
+        text: typeof data?.reply === 'string' ? data.reply : 'Done — I processed your request.',
+        timestamp: new Intl.DateTimeFormat('en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }).format(new Date()),
+        implemented: summaryList.length > 0 ? summaryList : undefined,
+      };
+
+      onUpdateMessages([...nextHistory, agentMsg]);
+    } catch (err: any) {
+      const errorMsg: DeployAgentMessage = {
+        id: `msg-e-${Date.now()}`,
+        role: 'agent',
+        text: err?.message || 'Unable to reach the Store Deploy Agent right now. Please try again.',
+        timestamp: new Intl.DateTimeFormat('en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }).format(new Date()),
+        isError: true,
+      };
+      onUpdateMessages([...nextHistory, errorMsg]);
+    } finally {
+      setChatSending(false);
+    }
   };
 
   // Specific & detailed official console links + dynamic app/verification URLs
@@ -427,6 +666,179 @@ end
           );
         })}
       </div>
+
+      {/* Messaging — Direct Communication with the Store Deploy Agent */}
+      <section className="panel-surface rounded-2xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <MessageSquare className="w-4 h-4 text-sky-400" />
+              Messaging
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Ask the Store Deploy Agent any question about Android &amp; Apple releases — or tell it what to change and it will implement it live below.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
+              <span className="w-2 h-2 rounded-full bg-emerald-400" />
+              Agent Ready
+            </span>
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onUpdateMessages([])}
+                className="px-2.5 py-1 rounded-lg bg-[#07122a] border border-white/10 text-[11px] text-slate-400 hover:text-rose-300 hover:border-rose-400/35 inline-flex items-center gap-1 transition-colors"
+              >
+                <Trash2 className="w-3 h-3" /> Clear
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Conversation Thread */}
+        <div className="p-4 space-y-3 max-h-[340px] overflow-y-auto bg-[#060f23]/65">
+          {messages.length === 0 && (
+            <div className="flex items-start gap-2.5">
+              <div className="w-7 h-7 rounded-lg bg-sky-500/20 border border-sky-400/40 flex items-center justify-center shrink-0 mt-0.5">
+                <Bot className="w-4 h-4 text-sky-300" />
+              </div>
+              <div className="rounded-xl bg-[#0b1936] border border-white/10 px-3.5 py-2.5 text-xs text-slate-200 leading-relaxed max-w-2xl">
+                I&apos;m your Store Deploy Agent for <span className="font-semibold text-white">{config.appName}</span>{' '}
+                (<span className="font-mono text-sky-300">{config.bundleId}</span>). Ask me anything about Google Play Console, Apple TestFlight, signing, deep links, or compliance — or ask me to update your target, branch, rollout %, domain, CI/CD config, or trigger a dry-run.
+              </div>
+            </div>
+          )}
+
+          {messages.map((msg) => {
+            const isUser = msg.role === 'user';
+            return (
+              <div
+                key={msg.id}
+                className={`flex items-start gap-2.5 ${isUser ? 'justify-end' : 'justify-start'}`}
+              >
+                {!isUser && (
+                  <div
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 border ${
+                      msg.isError
+                        ? 'bg-rose-500/20 border-rose-400/45'
+                        : 'bg-sky-500/20 border-sky-400/40'
+                    }`}
+                  >
+                    {msg.isError ? (
+                      <AlertCircle className="w-4 h-4 text-rose-300" />
+                    ) : (
+                      <Bot className="w-4 h-4 text-sky-300" />
+                    )}
+                  </div>
+                )}
+
+                <div
+                  className={`rounded-xl px-3.5 py-2.5 text-xs leading-relaxed max-w-2xl space-y-2 ${
+                    isUser
+                      ? 'bg-gradient-to-r from-blue-600 to-sky-600 text-white'
+                      : msg.isError
+                      ? 'bg-rose-500/12 border border-rose-400/35 text-rose-100'
+                      : 'bg-[#0b1936] border border-white/10 text-slate-100'
+                  }`}
+                >
+                  <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+
+                  {msg.implemented && msg.implemented.length > 0 && (
+                    <div className="pt-2 border-t border-white/10 space-y-1">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+                        Implemented Changes
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {msg.implemented.map((item, idx) => (
+                          <span
+                            key={`${msg.id}-imp-${idx}`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/35 text-[10.5px] font-medium text-emerald-200"
+                          >
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
+                            {item}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <p className={`text-[10px] tabular-nums ${isUser ? 'text-sky-100/80 text-right' : 'text-slate-400'}`}>
+                    {msg.timestamp}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
+
+          {chatSending && (
+            <div className="flex items-start gap-2.5">
+              <div className="w-7 h-7 rounded-lg bg-sky-500/20 border border-sky-400/40 flex items-center justify-center shrink-0">
+                <Loader2 className="w-4 h-4 text-sky-300 animate-spin" />
+              </div>
+              <div className="rounded-xl bg-[#0b1936] border border-white/10 px-3.5 py-2.5 text-xs text-slate-300 inline-flex items-center gap-2">
+                Analyzing query and applying requested changes...
+              </div>
+            </div>
+          )}
+
+          <div ref={messagesEndRef} />
+        </div>
+
+        {/* Quick Prompts + Composer */}
+        <div className="p-4 border-t border-white/[0.08] space-y-2.5 bg-[#07122a]/75">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              'Set rollout to 25% on branch release/v2 and show Fastfile',
+              'Switch to Apple TestFlight & run a dry-run',
+              'Update domain to mobile.example.com and explain App Links',
+              'What must pass before Gate #6 production release?',
+            ].map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                disabled={chatSending}
+                onClick={() => handleSendMessage(prompt)}
+                className="px-2.5 py-1 rounded-md bg-[#0b1936] border border-white/10 text-[11px] text-slate-300 hover:border-sky-400/45 hover:text-sky-200 disabled:opacity-45 transition-colors text-left"
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSendMessage();
+            }}
+            className="flex items-end gap-2"
+          >
+            <textarea
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSendMessage();
+                }
+              }}
+              rows={2}
+              disabled={chatSending}
+              aria-label="Message the Store Deploy Agent"
+              placeholder="Ask a question or give a command (e.g., Switch to Google Play, set rollout to 50%, update domain, and run dry-run)..."
+              className="flex-1 rounded-xl bg-[#060f23] border border-white/15 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400 resize-none disabled:opacity-60"
+            />
+            <button
+              type="submit"
+              disabled={chatSending || !chatInput.trim()}
+              className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-45 inline-flex items-center gap-1.5 shrink-0 h-[42px]"
+            >
+              {chatSending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+              Send
+            </button>
+          </form>
+        </div>
+      </section>
 
       {/* Auto-Deployment Pipeline Controls + Live Dry-Run */}
       <section className="panel-surface rounded-2xl p-5 space-y-4">

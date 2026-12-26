@@ -64,7 +64,7 @@ export const BASELINE_INTEGRATION_SUGGESTIONS: SuggestedIntegrationItem[] = [
       'Customer inquiries and approval records are valuable operational data. Having verified point-in-time snapshots protects against accidental schema changes, corrupted writes, or mistaken batch updates.',
     functionality:
       'Captures a consistent zero-downtime DB copy daily, validates PRAGMA integrity_check, writes a checksum manifest, rotates old backups per retention policy, and ships with a one-command restore script.',
-    targetAgents: ['office-architect', 'office-assessor', 'office-publisher'],
+    targetAgents: ['office-architect', 'office-assessor', 'office-publisher', 'office-deployer'],
     setupHint: 'Zero external services required; optional encryption key supplied via environment variable.',
   },
   {

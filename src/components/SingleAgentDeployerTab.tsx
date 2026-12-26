@@ -4,15 +4,19 @@ import {
   CheckCircle2,
   Copy,
   Lock,
+  MessageSquareText,
   Rocket,
   ShieldCheck,
   Terminal,
+  Trash2,
 } from 'lucide-react';
 import type { SingleAgentConfig, SingleAgentGate } from '../data/singleAgentSpecData';
 
 interface SingleAgentDeployerTabProps {
   config: SingleAgentConfig;
   gates: SingleAgentGate[];
+  deploymentInstructions: string;
+  onUpdateDeploymentInstructions: (text: string) => void;
   onApproveGate6: () => void;
   onNavigateTab: (tab: 'output' | 'quality' | 'gates') => void;
 }
@@ -54,6 +58,8 @@ const RUNTIME_TARGETS: {
 export function SingleAgentDeployerTab({
   config,
   gates,
+  deploymentInstructions,
+  onUpdateDeploymentInstructions,
   onApproveGate6,
   onNavigateTab,
 }: SingleAgentDeployerTabProps) {
@@ -61,6 +67,7 @@ export function SingleAgentDeployerTab({
   const [env, setEnv] = useState<'dry-run' | 'production'>('dry-run');
   const [endpoint, setEndpoint] = useState(RUNTIME_TARGETS[0].defaultAddr);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
 
   const gate6 = gates.find((g) => g.stage === 6);
   const gate6Approved = gate6?.status === 'Completed';
@@ -69,6 +76,12 @@ export function SingleAgentDeployerTab({
     navigator.clipboard?.writeText(text).catch(() => undefined);
     setCopiedKey(key);
     window.setTimeout(() => setCopiedKey(null), 1800);
+  };
+
+  const handleSaveInstructions = () => {
+    onUpdateDeploymentInstructions(deploymentInstructions);
+    setSavedNotice(true);
+    window.setTimeout(() => setSavedNotice(false), 1800);
   };
 
   const launchCommand =
@@ -221,6 +234,103 @@ export function SingleAgentDeployerTab({
           </div>
         </section>
       </div>
+
+      {/* Users Instruction — Where to Deploy the Agent */}
+      <section className="panel-surface rounded-2xl p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <MessageSquareText className="w-4 h-4 text-sky-400" />
+              Users Instruction
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Add your instructions on where and how to deploy <span className="font-mono text-sky-300">{config.agentName}</span> (host, cloud region, server path, cluster, schedule, or handoff notes).
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={!deploymentInstructions.trim()}
+              onClick={() => handleCopy('instructions', deploymentInstructions)}
+              className="px-2.5 py-1.5 rounded-lg bg-[#0e1f44] border border-white/15 text-[11px] font-medium text-slate-200 hover:bg-white/10 disabled:opacity-40 inline-flex items-center gap-1"
+            >
+              {copiedKey === 'instructions' ? (
+                <>
+                  <Check className="w-3 h-3 text-emerald-300" /> Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3" /> Copy
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={!deploymentInstructions.length}
+              onClick={() => onUpdateDeploymentInstructions('')}
+              className="px-2.5 py-1.5 rounded-lg bg-[#07122a] border border-white/10 text-[11px] font-medium text-slate-400 hover:text-rose-300 hover:border-rose-400/35 disabled:opacity-40 inline-flex items-center gap-1 transition-colors"
+            >
+              <Trash2 className="w-3 h-3" /> Clear
+            </button>
+          </div>
+        </div>
+
+        <textarea
+          value={deploymentInstructions}
+          onChange={(e) => onUpdateDeploymentInstructions(e.target.value)}
+          rows={4}
+          aria-label="Users Instruction — where to deploy the agent"
+          placeholder="Example: Deploy to our AWS us-west-2 ECS cluster behind an internal VPC endpoint, mount /mnt/agent-workspace for episodic.db, run in dry-run mode for 24h before enabling Telegram sends..."
+          className="w-full rounded-xl bg-[#07122a] border border-white/15 px-3.5 py-3 text-xs text-white placeholder:text-slate-500 leading-relaxed focus:outline-none focus:border-sky-400 resize-y"
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              {
+                label: 'Local Server',
+                text: `Deploy ${config.agentName} on local office server (/opt/${config.agentId}) using Python 3.11 and persistent SQLite storage.`,
+              },
+              {
+                label: 'Cloud Container',
+                text: `Deploy ${config.agentName} container image to Cloud Run / ECS with persistent volume for workspace/episodic.db and dry-run mode first.`,
+              },
+              {
+                label: 'VPS / Cron',
+                text: `Deploy ${config.agentName} on Linux VPS under systemd/cron with daily backups of episodic.db and alerts routed to operations.`,
+              },
+            ].map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => onUpdateDeploymentInstructions(preset.text)}
+                className="px-2.5 py-1 rounded-md bg-[#07122a] border border-white/10 text-[11px] text-slate-300 hover:border-sky-400/45 hover:text-sky-200 transition-colors"
+              >
+                + {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-3">
+            <span className="text-[11px] text-slate-400 tabular-nums">
+              {deploymentInstructions.length} chars
+            </span>
+            <button
+              type="button"
+              onClick={handleSaveInstructions}
+              className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 inline-flex items-center gap-1.5 transition-all"
+            >
+              {savedNotice ? (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-200" /> Saved
+                </>
+              ) : (
+                'Save Instruction'
+              )}
+            </button>
+          </div>
+        </div>
+      </section>
 
       {/* Launch & Rollback Commands */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

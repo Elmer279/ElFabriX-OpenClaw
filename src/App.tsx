@@ -12,6 +12,7 @@ import {
   TriggerWorkflowModal,
 } from './components/AgentModals';
 import { ApiExplorerView } from './components/ApiExplorerView';
+import { GoogleWorkspaceView } from './components/GoogleWorkspaceView';
 import { HeaderBar } from './components/HeaderBar';
 import {
   AgentRegistryView,
@@ -544,6 +545,10 @@ export default function App() {
     workflowId: string;
     budgetUsd: number;
     dueDate: string;
+    suggestedBy?: string;
+    suggestionKind?: 'unique' | 'hybrid';
+    combinedFrom?: string[];
+    sourceUrls?: Array<{ title: string; url: string }>;
   }) => {
     try {
       const res = await fetch('/api/applications', {
@@ -576,6 +581,10 @@ export default function App() {
       budgetUsd: draft.budgetUsd,
       spentUsd: 0,
       dueDate: draft.dueDate,
+      ...(draft.suggestedBy ? { suggestedBy: draft.suggestedBy } : {}),
+      ...(draft.suggestionKind ? { suggestionKind: draft.suggestionKind } : {}),
+      ...(draft.combinedFrom ? { combinedFrom: draft.combinedFrom } : {}),
+      ...(draft.sourceUrls ? { sourceUrls: draft.sourceUrls } : {}),
       lastRun: 'Not run yet',
       apiEndpoint: wf ? `/api/workflows/${wf.id}/run` : '/api/workflows',
     };
@@ -815,6 +824,10 @@ export default function App() {
 
             {activeSection === 'provider-discovery' && (
               <ProviderDiscoveryView settings={settings} onRefresh={hydrateFromApi} />
+            )}
+
+            {activeSection === 'workspace' && (
+              <GoogleWorkspaceView onToast={showToast} />
             )}
 
             {activeSection === 'routing' && (

@@ -344,6 +344,859 @@ Strict rules:
     }
   });
 
+  // AI-Powered Store Deploy Messaging Agent for App Project Application (Tab G: Store Deploy)
+  app.post('/api/mobile/deploy-agent/message', async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server. Please check Settings > Secrets to attach a key.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      message?: unknown;
+      history?: unknown;
+      context?: Record<string, unknown>;
+    };
+
+    const userMessage = typeof body.message === 'string' ? body.message.trim() : '';
+    if (!userMessage || userMessage.length > 4000) {
+      res.status(400).json({ error: 'Please enter a message between 1 and 4,000 characters.' });
+      return;
+    }
+
+    const rawHistory = Array.isArray(body.history) ? body.history.slice(-12) : [];
+    const safeHistory = rawHistory
+      .filter((item): item is { role: string; text: string } => {
+        if (!item || typeof item !== 'object') return false;
+        const rec = item as Record<string, unknown>;
+        return (rec.role === 'user' || rec.role === 'agent') && typeof rec.text === 'string' && rec.text.trim().length > 0;
+      })
+      .map((item) => ({
+        role: item.role,
+        text: item.text.trim().slice(0, 1500),
+      }));
+
+    const ctx = body.context && typeof body.context === 'object' ? body.context : {};
+    const safeContext = {
+      appName: typeof ctx.appName === 'string' ? ctx.appName.slice(0, 100) : 'Mobile App',
+      bundleId: typeof ctx.bundleId === 'string' ? ctx.bundleId.slice(0, 120) : 'com.example.app',
+      platformTarget: typeof ctx.platformTarget === 'string' ? ctx.platformTarget.slice(0, 80) : 'Android + iOS',
+      techStack: typeof ctx.techStack === 'string' ? ctx.techStack.slice(0, 80) : 'React Native / Expo',
+      minAndroidApi: typeof ctx.minAndroidApi === 'number' ? ctx.minAndroidApi : 26,
+      minIosVersion: typeof ctx.minIosVersion === 'string' ? ctx.minIosVersion.slice(0, 20) : '15.0',
+      target: typeof ctx.target === 'string' ? ctx.target : 'eas-both',
+      env: typeof ctx.env === 'string' ? ctx.env : 'internal',
+      destination: typeof ctx.destination === 'string' ? ctx.destination.slice(0, 200) : 'eas://production-matrix',
+      autoDeployEnabled: typeof ctx.autoDeployEnabled === 'boolean' ? ctx.autoDeployEnabled : true,
+      branch: typeof ctx.branch === 'string' ? ctx.branch.slice(0, 100) : 'main',
+      triggerMode: typeof ctx.triggerMode === 'string' ? ctx.triggerMode : 'push',
+      autoBumpVersion: typeof ctx.autoBumpVersion === 'boolean' ? ctx.autoBumpVersion : true,
+      rolloutPct: typeof ctx.rolloutPct === 'number' ? ctx.rolloutPct : 10,
+      appDomain: typeof ctx.appDomain === 'string' ? ctx.appDomain.slice(0, 160) : 'app.elfabrix.io',
+      configTab: typeof ctx.configTab === 'string' ? ctx.configTab : 'github',
+      gate6Approved: typeof ctx.gate6Approved === 'boolean' ? ctx.gate6Approved : false,
+      deployStatus: typeof ctx.deployStatus === 'string' ? ctx.deployStatus : 'idle',
+    };
+
+    const systemInstruction = `You are the Store Deploy Release Agent inside the "App Project Application" (Android & Apple Mobile App Development Studio, Tab G: Store Deploy).
+
+Your responsibilities:
+1. Answer EVERY user query accurately, clearly, and thoroughly — including questions about Google Play Console, Apple App Store Connect, TestFlight, EAS Build/Submit, Fastlane, GitHub Actions CI/CD, app signing, deep links (assetlinks.json / apple-app-site-association), privacy/account deletion requirements, staged rollouts, Gate #6 approval, debugging, or general mobile release strategy.
+2. IMPLEMENT every requested deployment configuration change directly by returning structured fields in "actions". Only include action fields the user actually asked to change or that are directly implied by their command (omit unchanged fields).
+3. Available action fields (all optional):
+   - target: "google-play" | "apple-testflight" | "eas-both" | "simulator"
+   - env: "internal" | "production"
+   - destination: string (e.g., "play://production", "appstoreconnect://testflight")
+   - autoDeployEnabled: boolean
+   - branch: string (Git branch name, no spaces)
+   - triggerMode: "push" | "tag" | "schedule" | "manual"
+   - autoBumpVersion: boolean
+   - rolloutPct: 10 | 25 | 50 | 100
+   - appDomain: string (hostname only, e.g., "app.example.com")
+   - configTab: "github" | "eas" | "fastlane"
+   - runDryRun: boolean (set true only when user asks to run/start/trigger a deploy or dry-run)
+   - openTab: "output" | "quality" | "gates" (set only when user asks to jump to another tab)
+   - appName: string (only if user explicitly asks to rename the app)
+   - bundleId: string (only if user explicitly asks to change bundle/package ID)
+4. Safety rule: NEVER claim to have bypassed or approved Gate #6 human approval. If env is set to "production" and gate6Approved is false, remind the user to click the "Approve Gate #6" button to unlock live store submission.
+5. In "reply", clearly answer the user's question and confirm what you implemented. In "implementedSummary", list concise human-readable summaries of each change returned in "actions" (empty array if no config change was needed).
+6. Output strictly valid JSON matching the schema.`;
+
+    const conversationBlock = safeHistory.length
+      ? ['CONVERSATION HISTORY:', ...safeHistory.map((m) => `${m.role === 'user' ? 'USER' : 'AGENT'}: ${m.text}`)].join('\n')
+      : '';
+
+    const promptText = [
+      'CURRENT STORE DEPLOY CONFIGURATION:',
+      JSON.stringify(safeContext, null, 2),
+      conversationBlock,
+      'LATEST USER MESSAGE:',
+      userMessage,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const schema = {
+      type: 'object',
+      properties: {
+        reply: {
+          type: 'string',
+          description: 'Direct, helpful, thorough answer to the user query plus confirmation of any implemented changes.',
+        },
+        actions: {
+          type: 'object',
+          properties: {
+            target: { type: 'string', enum: ['google-play', 'apple-testflight', 'eas-both', 'simulator'] },
+            env: { type: 'string', enum: ['internal', 'production'] },
+            destination: { type: 'string' },
+            autoDeployEnabled: { type: 'boolean' },
+            branch: { type: 'string' },
+            triggerMode: { type: 'string', enum: ['push', 'tag', 'schedule', 'manual'] },
+            autoBumpVersion: { type: 'boolean' },
+            rolloutPct: { type: 'integer', enum: [10, 25, 50, 100] },
+            appDomain: { type: 'string' },
+            configTab: { type: 'string', enum: ['github', 'eas', 'fastlane'] },
+            runDryRun: { type: 'boolean' },
+            openTab: { type: 'string', enum: ['output', 'quality', 'gates'] },
+            appName: { type: 'string' },
+            bundleId: { type: 'string' },
+          },
+        },
+        implementedSummary: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Short bullet labels describing each action implemented in the UI.',
+        },
+      },
+      required: ['reply', 'actions', 'implementedSummary'],
+    };
+
+    const ai = getGeminiClient(apiKey);
+    const runCall = async () =>
+      ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        input: promptText,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
+        },
+      });
+
+    try {
+      let interaction;
+      try {
+        interaction = await runCall();
+      } catch (firstErr: any) {
+        const status = Number(firstErr?.status ?? firstErr?.code ?? 0);
+        if (status === 429 || (status >= 500 && status < 600)) {
+          await new Promise((resolve) => setTimeout(resolve, 900));
+          interaction = await runCall();
+        } else {
+          throw firstErr;
+        }
+      }
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'The agent returned an empty response. Please try again.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson) as {
+        reply?: unknown;
+        actions?: Record<string, unknown>;
+        implementedSummary?: unknown;
+      };
+
+      const reply = typeof parsed.reply === 'string' && parsed.reply.trim()
+        ? parsed.reply.trim()
+        : 'I reviewed your request.';
+
+      const rawActions = parsed.actions && typeof parsed.actions === 'object' ? parsed.actions : {};
+      const validTargets = new Set(['google-play', 'apple-testflight', 'eas-both', 'simulator']);
+      const validEnvs = new Set(['internal', 'production']);
+      const validTriggers = new Set(['push', 'tag', 'schedule', 'manual']);
+      const validRollouts = new Set([10, 25, 50, 100]);
+      const validConfigTabs = new Set(['github', 'eas', 'fastlane']);
+      const validOpenTabs = new Set(['output', 'quality', 'gates']);
+
+      const cleanActions: Record<string, unknown> = {};
+      if (typeof rawActions.target === 'string' && validTargets.has(rawActions.target)) {
+        cleanActions.target = rawActions.target;
+      }
+      if (typeof rawActions.env === 'string' && validEnvs.has(rawActions.env)) {
+        cleanActions.env = rawActions.env;
+      }
+      if (typeof rawActions.destination === 'string' && rawActions.destination.trim()) {
+        cleanActions.destination = rawActions.destination.trim().slice(0, 180);
+      }
+      if (typeof rawActions.autoDeployEnabled === 'boolean') {
+        cleanActions.autoDeployEnabled = rawActions.autoDeployEnabled;
+      }
+      if (typeof rawActions.branch === 'string' && rawActions.branch.trim()) {
+        cleanActions.branch = rawActions.branch.trim().replace(/\s+/g, '-').slice(0, 80);
+      }
+      if (typeof rawActions.triggerMode === 'string' && validTriggers.has(rawActions.triggerMode)) {
+        cleanActions.triggerMode = rawActions.triggerMode;
+      }
+      if (typeof rawActions.autoBumpVersion === 'boolean') {
+        cleanActions.autoBumpVersion = rawActions.autoBumpVersion;
+      }
+      if (typeof rawActions.rolloutPct === 'number' && validRollouts.has(rawActions.rolloutPct)) {
+        cleanActions.rolloutPct = rawActions.rolloutPct;
+      }
+      if (typeof rawActions.appDomain === 'string' && rawActions.appDomain.trim()) {
+        cleanActions.appDomain = rawActions.appDomain
+          .trim()
+          .replace(/^https?:\/\//i, '')
+          .replace(/\/+$/, '')
+          .slice(0, 140);
+      }
+      if (typeof rawActions.configTab === 'string' && validConfigTabs.has(rawActions.configTab)) {
+        cleanActions.configTab = rawActions.configTab;
+      }
+      if (rawActions.runDryRun === true) {
+        cleanActions.runDryRun = true;
+      }
+      if (typeof rawActions.openTab === 'string' && validOpenTabs.has(rawActions.openTab)) {
+        cleanActions.openTab = rawActions.openTab;
+      }
+      if (typeof rawActions.appName === 'string' && rawActions.appName.trim()) {
+        cleanActions.appName = rawActions.appName.trim().slice(0, 80);
+      }
+      if (typeof rawActions.bundleId === 'string' && /^[a-zA-Z0-9._-]+$/.test(rawActions.bundleId.trim())) {
+        cleanActions.bundleId = rawActions.bundleId.trim().slice(0, 120);
+      }
+
+      const implementedSummary = Array.isArray(parsed.implementedSummary)
+        ? parsed.implementedSummary
+            .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            .slice(0, 12)
+        : [];
+
+      if (Object.keys(cleanActions).length > 0) {
+        logActivity(
+          'Store Deploy Agent applied changes',
+          `${safeContext.bundleId} · ${implementedSummary.length || Object.keys(cleanActions).length} update(s)`,
+          'deploy',
+          'Store Deploy Agent'
+        );
+        persistState();
+      }
+
+      res.json({
+        reply,
+        actions: cleanActions,
+        implementedSummary,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to reach the Store Deploy Agent.';
+      const status = Number(err?.status ?? 502);
+      res.status(status >= 400 && status < 600 ? status : 502).json({
+        error: msg,
+      });
+    }
+  });
+
+  // AI-Powered Reference-Compliant Project Blueprint Generator for Multi-Agent Project Application
+  app.post('/api/multi-agent/generate-blueprint', async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server. Please check Settings > Secrets to attach a key.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      rawInput?: unknown;
+      enabledIntegrations?: unknown;
+    };
+
+    const rawInput = typeof body.rawInput === 'string' ? body.rawInput.trim() : '';
+    if (rawInput.length < 10 || rawInput.length > 12000) {
+      res.status(400).json({ error: 'Please provide a project brief between 10 and 12,000 characters.' });
+      return;
+    }
+
+    const enabledIntegrations = Array.isArray(body.enabledIntegrations)
+      ? body.enabledIntegrations.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 20)
+      : [];
+
+    const systemInstruction = `You are the OpenClaw Multi-Agent Project Application Architect inside ElFabriX.
+
+YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
+1. FOLLOW THE REFERENCE STRUCTURE: Replicate the exact OpenClaw Multi-Agent Project Application structure, sequence of sections, headings, subheadings, organization, and level of detail from beginning to end:
+   - Main Agent + 7 specialist agents: office-director, office-researcher, office-architect, office-builder, office-assessor, office-publisher, office-deployer.
+   - 10-stage workflow pipeline ending with Gate #8 Human Release Approval before Production deployment.
+   - AC1 through AC8 acceptance criteria with testable requirements, edge-case coverage, and assigned specialist owner.
+   - All 7 workspace artifacts: workspace/01_plan.md, workspace/02_research.md, workspace/03_design.md, workspace/04_build_notes.md, workspace/05_assessment.md, workspace/06_handover.md, workspace/07_deploy_manifest.json.
+   - Enhanced Specification MUST use these exact section headers in order:
+     "Title: <Project Title>"
+     "Executive Summary:"
+     "Standardized Requirements:"
+     "Technical Specifications (OpenClaw Context):"
+     "Acceptance Criteria & Guardrails:"
+     "AI Recommendations (Clearly Labeled — Optional):"
+2. MAINTAIN THE CONTENT STYLE: Crisp, authoritative, technical, testable sentences. Short operational steps, explicit safety guardrails, exact schemas/commands, zero hype, zero placeholders like "TBD".
+3. PRESERVE THE COMPLETE FRAMEWORK: Include all 8 ACs (AC1–AC8), all 7 workspace artifacts, and tailored first assignments for ALL 7 OpenClaw specialist agent IDs (office-director, office-researcher, office-architect, office-builder, office-assessor, office-publisher, office-deployer).
+4. ADAPT 100% TO THE USER'S PROJECT: Do NOT copy the reference "Inquiry Desk", "sample_inquiries.csv", "rules.json", "templates.json", "OutboxSender", or "TelegramSender" content unless the user's brief specifically asks for them! Independently develop original entities, schemas, workflow states, package layout, test cases, env variable placeholders (no real secrets!), rollback command, and operational instructions strictly tailored to the user's submitted project.
+5. CONSISTENCY FROM BEGINNING TO END: The projectTitle, primaryRuntime, dataModelSummary, workflowStates, packageLayout, AC1–AC8, artifacts, envTemplate, rollbackCommand, and all 7 specialist assignments must be mutually consistent and reference the exact same entities, module names, and terminology throughout.
+6. Output strictly valid JSON matching the schema.`;
+
+    const promptText = [
+      'USER SUBMITTED PROJECT BRIEF:',
+      rawInput,
+      '',
+      enabledIntegrations.length > 0
+        ? `CURRENTLY ENABLED OPTIONAL INTEGRATIONS:\n${enabledIntegrations.map((i) => `- ${i}`).join('\n')}`
+        : 'CURRENTLY ENABLED OPTIONAL INTEGRATIONS: Recommend appropriate project-specific options.',
+      '',
+      'Generate the complete, original, project-specific OpenClaw Multi-Agent Project Application blueprint mirroring the reference structure and technical writing style from start to finish.',
+    ].join('\n');
+
+    const schema = {
+      type: 'object',
+      properties: {
+        projectTitle: { type: 'string', description: 'Concise official project title matching the user brief' },
+        projectSlug: { type: 'string', description: 'Lowercase kebab-case slug derived from projectTitle' },
+        projectSummary: { type: 'string', description: 'One concise paragraph executive summary in reference style' },
+        primaryRuntime: { type: 'string', description: 'Recommended runtime/stack tailored to the user project' },
+        dataModelSummary: { type: 'string', description: 'Primary tables/entities/collections schema summary line' },
+        workflowStates: { type: 'string', description: 'Arrow-separated lifecycle state sequence, e.g. draft -> queued -> approved -> completed' },
+        packageLayout: { type: 'string', description: 'Concise source module layout tailored to the project' },
+        enhancedSpec: {
+          type: 'string',
+          description: 'Full multi-section specification using the exact headers: Title:, Executive Summary:, Standardized Requirements:, Technical Specifications (OpenClaw Context):, Acceptance Criteria & Guardrails:, AI Recommendations (Clearly Labeled — Optional):',
+        },
+        acceptanceCriteria: {
+          type: 'array',
+          description: 'Exactly 8 acceptance criteria (AC1 through AC8)',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: 'AC1..AC8' },
+              category: { type: 'string' },
+              requirement: { type: 'string' },
+              testCoverage: { type: 'string', description: 'Concrete edge cases and negative tests' },
+              owner: {
+                type: 'string',
+                enum: [
+                  'office-director',
+                  'office-researcher',
+                  'office-architect',
+                  'office-builder',
+                  'office-assessor',
+                  'office-publisher',
+                  'office-deployer',
+                ],
+              },
+            },
+            required: ['id', 'category', 'requirement', 'testCoverage', 'owner'],
+          },
+        },
+        artifacts: {
+          type: 'object',
+          properties: {
+            planMd: { type: 'string', description: 'Full markdown body for workspace/01_plan.md' },
+            researchMd: { type: 'string', description: 'Full markdown body for workspace/02_research.md' },
+            designMd: { type: 'string', description: 'Full markdown body for workspace/03_design.md' },
+            buildNotesMd: { type: 'string', description: 'Full markdown body for workspace/04_build_notes.md' },
+            assessmentMd: { type: 'string', description: 'Full markdown body for workspace/05_assessment.md' },
+            handoverMd: { type: 'string', description: 'Full markdown body for workspace/06_handover.md' },
+            deployManifestNote: { type: 'string', description: 'Concise operational note for workspace/07_deploy_manifest.json' },
+          },
+          required: ['planMd', 'researchMd', 'designMd', 'buildNotesMd', 'assessmentMd', 'handoverMd', 'deployManifestNote'],
+        },
+        rollbackCommand: { type: 'string', description: 'Concrete rollback CLI command tailored to the project stack' },
+        envTemplate: { type: 'string', description: 'Clean .env.example template with empty secret placeholders only' },
+        specialistAssignments: {
+          type: 'object',
+          properties: {
+            'office-director': { type: 'string' },
+            'office-researcher': { type: 'string' },
+            'office-architect': { type: 'string' },
+            'office-builder': { type: 'string' },
+            'office-assessor': { type: 'string' },
+            'office-publisher': { type: 'string' },
+            'office-deployer': { type: 'string' },
+          },
+          required: [
+            'office-director',
+            'office-researcher',
+            'office-architect',
+            'office-builder',
+            'office-assessor',
+            'office-publisher',
+            'office-deployer',
+          ],
+        },
+      },
+      required: [
+        'projectTitle',
+        'projectSlug',
+        'projectSummary',
+        'primaryRuntime',
+        'dataModelSummary',
+        'workflowStates',
+        'packageLayout',
+        'enhancedSpec',
+        'acceptanceCriteria',
+        'artifacts',
+        'rollbackCommand',
+        'envTemplate',
+        'specialistAssignments',
+      ],
+    };
+
+    const ai = getGeminiClient(apiKey);
+    const runCall = async () =>
+      ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        input: promptText,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
+        },
+      });
+
+    try {
+      let interaction;
+      try {
+        interaction = await runCall();
+      } catch (firstErr: any) {
+        const status = Number(firstErr?.status ?? firstErr?.code ?? 0);
+        if (status === 429 || (status >= 500 && status < 600)) {
+          await new Promise((resolve) => setTimeout(resolve, 900));
+          interaction = await runCall();
+        } else {
+          throw firstErr;
+        }
+      }
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'The AI returned an empty blueprint response. Please try again.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson);
+      if (!parsed || typeof parsed !== 'object' || !parsed.projectTitle || !parsed.enhancedSpec) {
+        res.status(502).json({ error: 'The AI response did not match the expected Multi-Agent blueprint structure.' });
+        return;
+      }
+
+      logActivity(
+        'Tailored Multi-Agent blueprint generated',
+        `${String(parsed.projectTitle).slice(0, 60)} · ${Array.isArray(parsed.acceptanceCriteria) ? parsed.acceptanceCriteria.length : 8} ACs`,
+        'route',
+        'Main Agent'
+      );
+      persistState();
+
+      res.json({
+        source: 'gemini',
+        model: 'gemini-helium',
+        generatedAt: new Date().toISOString(),
+        ...parsed,
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to generate tailored project blueprint.';
+      const status = Number(err?.status ?? 502);
+      res.status(status >= 400 && status < 600 ? status : 502).json({
+        error: msg,
+      });
+    }
+  });
+
+  // Helper: validate public http/https URLs before passing to url_context or storing citations
+  const toSafePublicHttpUrl = (raw: string): string | null => {
+    try {
+      const parsed = new URL(raw.trim());
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        /^127\./.test(host) ||
+        /^10\./.test(host) ||
+        /^192\.168\./.test(host) ||
+        /^169\.254\./.test(host) ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+      ) {
+        return null;
+      }
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  };
+
+  // Dedicated Project Scout Agent: searches & scrapes the web for unique or hybrid Multi-Agent projects
+  app.post('/api/multi-agent/scout-projects', async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server. Please check Settings > Secrets to attach a key.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      query?: unknown;
+      mode?: unknown;
+      count?: unknown;
+      targetUrls?: unknown;
+      existingNames?: unknown;
+    };
+
+    const query = typeof body.query === 'string' ? body.query.trim().slice(0, 300) : '';
+    const mode: 'mixed' | 'unique' | 'hybrid' =
+      body.mode === 'unique' || body.mode === 'hybrid' ? body.mode : 'mixed';
+    const rawCount = typeof body.count === 'number' ? Math.round(body.count) : 3;
+    const count = Math.min(5, Math.max(1, Number.isFinite(rawCount) ? rawCount : 3));
+
+    const safeTargetUrls = Array.isArray(body.targetUrls)
+      ? Array.from(
+          new Set(
+            body.targetUrls
+              .filter((u): u is string => typeof u === 'string')
+              .map(toSafePublicHttpUrl)
+              .filter((u): u is string => Boolean(u))
+          )
+        ).slice(0, 8)
+      : [];
+
+    const existingNames = Array.isArray(body.existingNames)
+      ? body.existingNames
+          .filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+          .map((n) => n.trim().slice(0, 100))
+          .slice(0, 60)
+      : [];
+
+    const ai = getGeminiClient(apiKey);
+
+    const retryOnTransient = async <T,>(fn: () => Promise<T>): Promise<T> => {
+      try {
+        return await fn();
+      } catch (firstErr: any) {
+        const status = Number(firstErr?.status ?? firstErr?.code ?? 0);
+        if (status === 429 || (status >= 500 && status < 600)) {
+          await new Promise((resolve) => setTimeout(resolve, 900));
+          return await fn();
+        }
+        throw firstErr;
+      }
+    };
+
+    try {
+      // Step 1: Search the live web & scrape any target URLs using Google Search + URL Context
+      const researchTools: Array<{ type: 'google_search' } | { type: 'url_context' }> = [
+        { type: 'google_search' },
+        ...(safeTargetUrls.length > 0 ? [{ type: 'url_context' as const }] : []),
+      ];
+
+      const searchTopic =
+        query ||
+        'innovative real-world multi-agent AI applications, autonomous agent workflows, open-source multi-agent systems GitHub CrewAI AutoGen LangGraph OpenClaw';
+
+      const researchPrompt = [
+        `Search the web thoroughly for real, current multi-agent AI projects, architectures, open-source repositories, and workflow patterns related to: ${searchTopic}.`,
+        safeTargetUrls.length > 0
+          ? `\nAlso read and scrape key project ideas, features, and multi-agent architectures from these specific web pages:\n${safeTargetUrls.map((u) => `- ${u}`).join('\n')}`
+          : '',
+        `\nFocus on extracting concrete project concepts, multi-agent roles, real-world problems solved, data sources, orchestration patterns, and hybrid combinations that could unite two or more distinct multi-agent systems.`,
+        `Summarize at least ${Math.max(4, count + 2)} distinct findings with specific technical details and source references.`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const researchInteraction = await retryOnTransient(() =>
+        ai.interactions.create({
+          model: 'gemini-helium',
+          system_instruction:
+            'You are the Project Scout Web Researcher. Search the live web and extract concrete, verifiable details about multi-agent AI applications, open-source projects, workflows, and integration patterns. Cite sources accurately and focus on distinctive, buildable ideas.',
+          input: researchPrompt,
+          tools: researchTools,
+          store: false,
+        })
+      );
+
+      const researchSummary = researchInteraction.output_text?.trim() || '';
+      const sourcesByUrl = new Map<string, { title: string; url: string }>();
+
+      for (const step of researchInteraction.steps ?? []) {
+        if (step.type === 'model_output') {
+          for (const block of step.content ?? []) {
+            if (block.type === 'text') {
+              for (const ann of block.annotations ?? []) {
+                if (ann.type === 'url_citation' && ann.url) {
+                  const safeUrl = toSafePublicHttpUrl(ann.url);
+                  if (safeUrl && !sourcesByUrl.has(safeUrl)) {
+                    const hostFallback = (() => {
+                      try {
+                        return new URL(safeUrl).hostname.replace(/^www\./, '');
+                      } catch {
+                        return 'Web Source';
+                      }
+                    })();
+                    sourcesByUrl.set(safeUrl, {
+                      url: safeUrl,
+                      title: (ann.title || hostFallback).trim().slice(0, 100),
+                    });
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Ensure user-provided URLs that were scraped appear if citations missed them
+      for (const u of safeTargetUrls) {
+        if (!sourcesByUrl.has(u)) {
+          try {
+            sourcesByUrl.set(u, { url: u, title: new URL(u).hostname.replace(/^www\./, '') });
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      const webSources = Array.from(sourcesByUrl.values()).slice(0, 16);
+
+      if (!researchSummary && webSources.length === 0) {
+        res.status(502).json({
+          error: 'Web search returned no usable multi-agent project findings. Try broadening your topic.',
+        });
+        return;
+      }
+
+      // Step 2: Synthesize unique projects and/or hybrid combinations into strict JSON with rich descriptions
+      const modeRule =
+        mode === 'unique'
+          ? `Every single suggested project MUST have kind: "unique" — a standalone, original multi-agent application concept.`
+          : mode === 'hybrid'
+          ? `Every single suggested project MUST have kind: "hybrid" — a creative combination merging 2 or 3 distinct multi-agent applications into one cohesive platform (populate combinedFrom with the exact source application concepts combined).`
+          : `Include a smart mix of both kind: "unique" standalone innovations AND kind: "hybrid" combinations uniting 2 or 3 different multi-agent applications (populate combinedFrom whenever kind is "hybrid").`;
+
+      const synthesisSchema = {
+        type: 'object',
+        properties: {
+          searchSummary: {
+            type: 'string',
+            description: 'One concise sentence summarizing what trends/sources were scraped from the web.',
+          },
+          projects: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string', description: 'Crisp, memorable project name (3-60 chars)' },
+                kind: { type: 'string', enum: ['unique', 'hybrid'] },
+                description: {
+                  type: 'string',
+                  description:
+                    'Detailed 2-4 sentence description explaining the problem solved, how the multi-agent team collaborates, key workflow, and real-world value.',
+                },
+                combinedFrom: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: 'For hybrid projects, list 2-3 source multi-agent application patterns combined. Empty array for unique projects.',
+                },
+                workflowName: { type: 'string', description: 'Concise orchestration pipeline name (e.g. Triage -> Verify -> Escalate)' },
+                suggestedAgents: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: '3-5 concise specialist agent roles involved in this project',
+                },
+                estimatedBudgetUsd: {
+                  type: 'integer',
+                  description: 'Realistic monthly operational budget in USD (between 400 and 5000)',
+                },
+                sourceUrls: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: '1-3 relevant URLs copied verbatim from the provided WEB SOURCES list.',
+                },
+              },
+              required: [
+                'name',
+                'kind',
+                'description',
+                'combinedFrom',
+                'workflowName',
+                'suggestedAgents',
+                'estimatedBudgetUsd',
+                'sourceUrls',
+              ],
+            },
+          },
+        },
+        required: ['searchSummary', 'projects'],
+      };
+
+      const synthesisInput = [
+        `USER SEARCH FOCUS: ${query || 'Open discovery across emerging multi-agent AI applications'}`,
+        `REQUESTED PROJECT COUNT: Exactly ${count} projects`,
+        `MODE RULE: ${modeRule}`,
+        existingNames.length > 0
+          ? `EXISTING PROJECTS IN PORTFOLIO (DO NOT DUPLICATE OR CLOSELY REPHRASE):\n${existingNames.map((n) => `- ${n}`).join('\n')}`
+          : '',
+        '',
+        'LIVE WEB RESEARCH & SCRAPED FINDINGS:',
+        researchSummary.slice(0, 14000),
+        '',
+        webSources.length > 0
+          ? `VERIFIED WEB SOURCES (copy relevant URLs verbatim into sourceUrls):\n${webSources.map((s) => `- ${s.title}: ${s.url}`).join('\n')}`
+          : 'VERIFIED WEB SOURCES: None attached.',
+        '',
+        `Return strictly valid JSON with exactly ${count} projects. Every project MUST include a clear, substantive description (2-4 sentences).`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const synthesisInteraction = await retryOnTransient(() =>
+        ai.interactions.create({
+          model: 'gemini-helium',
+          system_instruction:
+            'You are the Project Scout Agent for an OpenClaw Multi-Agent Project Application studio. Synthesize live web research into buildable, distinctive multi-agent project proposals. Never duplicate existing portfolio projects. Never invent fake URLs—only cite URLs present in the VERIFIED WEB SOURCES list.',
+          input: synthesisInput,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: synthesisSchema,
+          },
+        })
+      );
+
+      const rawJson = synthesisInteraction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'Project Scout returned an empty synthesis response. Please try again.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson) as {
+        searchSummary?: string;
+        projects?: Array<{
+          name?: string;
+          kind?: string;
+          description?: string;
+          combinedFrom?: string[];
+          workflowName?: string;
+          suggestedAgents?: string[];
+          estimatedBudgetUsd?: number;
+          sourceUrls?: string[];
+        }>;
+      };
+
+      const validSourceMap = new Map(webSources.map((s) => [s.url, s]));
+      const existingLower = new Set(existingNames.map((n) => n.toLowerCase()));
+
+      const sanitizedProjects = (Array.isArray(parsed.projects) ? parsed.projects : [])
+        .map((p, idx) => {
+          const name = typeof p.name === 'string' ? p.name.trim().slice(0, 80) : '';
+          const description = typeof p.description === 'string' ? p.description.trim() : '';
+          if (!name || !description || existingLower.has(name.toLowerCase())) return null;
+          existingLower.add(name.toLowerCase());
+
+          const kind: 'unique' | 'hybrid' =
+            mode === 'unique'
+              ? 'unique'
+              : mode === 'hybrid'
+              ? 'hybrid'
+              : p.kind === 'hybrid'
+              ? 'hybrid'
+              : 'unique';
+
+          const combinedFrom = Array.isArray(p.combinedFrom)
+            ? p.combinedFrom.filter((c): c is string => typeof c === 'string' && c.trim().length > 0).slice(0, 4)
+            : [];
+
+          const suggestedAgents = Array.isArray(p.suggestedAgents)
+            ? p.suggestedAgents.filter((a): a is string => typeof a === 'string' && a.trim().length > 0).slice(0, 6)
+            : [];
+
+          const citedSources = (Array.isArray(p.sourceUrls) ? p.sourceUrls : [])
+            .map((u) => (typeof u === 'string' ? toSafePublicHttpUrl(u) : null))
+            .filter((u): u is string => Boolean(u && validSourceMap.has(u)))
+            .map((u) => validSourceMap.get(u!)!)
+            .slice(0, 3);
+
+          const fallbackSources =
+            citedSources.length > 0 ? citedSources : webSources.slice(0, 2);
+
+          const budget =
+            typeof p.estimatedBudgetUsd === 'number' && Number.isFinite(p.estimatedBudgetUsd)
+              ? Math.min(8000, Math.max(400, Math.round(p.estimatedBudgetUsd / 50) * 50))
+              : 1400;
+
+          return {
+            id: `scout-${Date.now()}-${idx}`,
+            name,
+            kind,
+            description,
+            combinedFrom,
+            workflowName:
+              typeof p.workflowName === 'string' && p.workflowName.trim()
+                ? p.workflowName.trim().slice(0, 80)
+                : 'Scout -> Orchestrate -> Verify',
+            suggestedAgents,
+            estimatedBudgetUsd: budget,
+            sourceUrls: fallbackSources,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+        .slice(0, count);
+
+      if (sanitizedProjects.length === 0) {
+        res.status(502).json({
+          error: 'Could not generate new unique projects outside your current list. Try a different topic.',
+        });
+        return;
+      }
+
+      logActivity(
+        'Project Scout scraped & suggested projects',
+        `${sanitizedProjects.length} ${mode} suggestion(s) from ${webSources.length} web source(s)`,
+        'route',
+        'Project Scout'
+      );
+      persistState();
+
+      res.json({
+        searchedAt: new Date().toISOString(),
+        query: query || 'Open multi-agent project discovery',
+        mode,
+        searchSummary:
+          typeof parsed.searchSummary === 'string' && parsed.searchSummary.trim()
+            ? parsed.searchSummary.trim()
+            : `Scraped ${webSources.length} live web source(s) to synthesize ${sanitizedProjects.length} multi-agent project suggestions.`,
+        webSources,
+        projects: sanitizedProjects,
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'Project Scout failed to search and synthesize projects.';
+      const status = Number(err?.status ?? 502);
+      res.status(status >= 400 && status < 600 ? status : 502).json({
+        error: msg,
+      });
+    }
+  });
+
   app.get('/api/provider-discovery/status', (_req: Request, res: Response) => {
     let registry: any = { providers: [], updatedAt: null, changes: [] };
     try { if (fs.existsSync(REGISTRY_FILE)) registry = JSON.parse(fs.readFileSync(REGISTRY_FILE, 'utf-8')); } catch { /* report empty registry */ }
@@ -716,6 +1569,37 @@ Strict rules:
         typeof body.dueDate === 'string' && body.dueDate.trim() ? body.dueDate.trim() : 'TBD',
       lastRun: 'Not run yet',
       apiEndpoint: workflow ? `/api/workflows/${workflow.id}/run` : '/api/workflows',
+      ...(typeof body.suggestedBy === 'string' && body.suggestedBy.trim()
+        ? { suggestedBy: body.suggestedBy.trim().slice(0, 80) }
+        : {}),
+      ...(body.suggestionKind === 'unique' || body.suggestionKind === 'hybrid'
+        ? { suggestionKind: body.suggestionKind }
+        : {}),
+      ...(Array.isArray(body.combinedFrom)
+        ? {
+            combinedFrom: body.combinedFrom
+              .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+              .map((x) => x.trim().slice(0, 80))
+              .slice(0, 5),
+          }
+        : {}),
+      ...(Array.isArray(body.sourceUrls)
+        ? {
+            sourceUrls: body.sourceUrls
+              .filter(
+                (s): s is { title: string; url: string } =>
+                  Boolean(s && typeof s.url === 'string' && toSafePublicHttpUrl(s.url))
+              )
+              .map((s) => ({
+                title:
+                  typeof s.title === 'string' && s.title.trim()
+                    ? s.title.trim().slice(0, 100)
+                    : 'Web Source',
+                url: toSafePublicHttpUrl(s.url)!,
+              }))
+              .slice(0, 5),
+          }
+        : {}),
     };
     state.applications = [created, ...state.applications];
     logActivity('Project application created', `${created.name} · ${created.code}`, 'deploy');

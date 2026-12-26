@@ -101,6 +101,7 @@ const STORAGE_KEY = 'elfabrix-single-autonomous-agent-workspace-v1';
 interface CachedSingleAgentState {
   config?: SingleAgentConfig;
   acceptedInput?: string;
+  deploymentInstructions?: string;
   integrations?: SingleAgentIntegration[];
   gates?: SingleAgentGate[];
   acs?: SingleAgentAC[];
@@ -143,6 +144,9 @@ export function AgentProjectApplicationView({
       : DEFAULT_AGENTIC_SKILL_IDS,
   }));
   const [acceptedInput, setAcceptedInput] = useState(cached?.acceptedInput ?? '');
+  const [deploymentInstructions, setDeploymentInstructions] = useState(
+    cached?.deploymentInstructions ?? ''
+  );
   const [integrations, setIntegrations] = useState<SingleAgentIntegration[]>(
     cached?.integrations ?? SINGLE_AGENT_INTEGRATIONS
   );
@@ -177,6 +181,7 @@ export function AgentProjectApplicationView({
       const next: CachedSingleAgentState = {
         config,
         acceptedInput,
+        deploymentInstructions,
         integrations,
         gates,
         acs,
@@ -812,6 +817,11 @@ export function AgentProjectApplicationView({
         <SingleAgentDeployerTab
           config={config}
           gates={gates}
+          deploymentInstructions={deploymentInstructions}
+          onUpdateDeploymentInstructions={(text) => {
+            setDeploymentInstructions(text);
+            persistWorkspace({ deploymentInstructions: text });
+          }}
           onApproveGate6={() => advanceGate(6)}
           onNavigateTab={(target) => setTab(target)}
         />

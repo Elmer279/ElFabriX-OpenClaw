@@ -1,10 +1,14 @@
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
 import { jsPDF } from 'jspdf';
 import JSZip from 'jszip';
-import type {
-  AcceptanceCriterion,
-  OptionalIntegration,
-  WorkflowGate,
+import {
+  INITIAL_MEMORY_LAYERS,
+  OPENCLAW_SPECIALISTS,
+  type AcceptanceCriterion,
+  type GeneratedProjectBlueprint,
+  type OpenClawSpecialist,
+  type OptionalIntegration,
+  type WorkflowGate,
 } from '../data/openClawSpecData';
 
 export const AUTO_ZIP_THRESHOLD_OPTIONS = [
@@ -47,6 +51,7 @@ export interface ReleasePayload {
   envTemplate: string;
   runCommands: string;
   rollbackCommand: string;
+  blueprint?: GeneratedProjectBlueprint | null;
 }
 
 export interface AddressValidation {
@@ -165,10 +170,10 @@ export function buildPlacementGuide(p: ReleasePayload): string {
     '',
     '3. RECOMMENDED DEPLOYMENT ORDER',
     '   a) Copy release files and workspace/ into the Destination Path above.',
-    '   b) Confirm openclaw.json and OpenClaw_Agent_Specs.md match the six specialist agents.',
+    '   b) Confirm openclaw.json and OpenClaw_Agent_Specs.md match the seven specialist agents.',
     '   c) Populate .env from .env.example on the host (never commit secrets).',
     '   d) Run pre-deploy AC1–AC8 checks (python3 -m unittest discover -v) and backup snapshot.',
-    '   e) Launch via OpenClaw CLI (python3 office/office.py; openclaw agent --agent office-publisher).',
+    '   e) Launch via OpenClaw CLI (python3 office/office.py; openclaw agent --agent office-deployer).',
     '   f) Publish or upload the bundle to the Deployment Address after Gate #8 approval.',
     '   g) Verify health endpoint at the Live Hosting URL.',
   ].join('\n');
@@ -184,6 +189,7 @@ const OPENCLAW_RUNTIME_CONTEXT = {
     'office-builder',
     'office-assessor',
     'office-publisher',
+    'office-deployer',
   ],
   specReference: 'OpenClaw_Agent_Specs.md',
   memoryFile: 'MEMORY.md',
@@ -196,6 +202,7 @@ const OPENCLAW_RUNTIME_CONTEXT = {
     'workspace/04_build_notes.md',
     'workspace/05_assessment.md',
     'workspace/06_handover.md',
+    'workspace/07_deploy_manifest.json',
   ],
 };
 
@@ -285,7 +292,7 @@ export function generateMarkdownString(p: ReleasePayload): string {
       ? enabled.map((i) => `- **${i.name}** (${i.category} · ${i.priority}) — ${i.description}`)
       : ['- _None enabled._']),
     '',
-    '## Live Staging Gates (1–9)',
+    '## Live Staging Gates (1–10)',
     ...p.gates.map(
       (g) => `- **Stage ${g.stage}: ${g.title}** — ${g.status} (\`${g.owner}\`) · Output: \`${g.expectedOutput}\``
     ),
@@ -385,7 +392,7 @@ export function generateHtmlString(p: ReleasePayload): string {
     <h2>Project User Input</h2>
     <pre>${escapeHtml(p.acceptedUserInput || p.originalUserInput || 'No user input recorded.')}</pre>
 
-    <h2>Live Staging Gates (1–9)</h2>
+    <h2>Live Staging Gates (1–10)</h2>
     <table><thead><tr><th>#</th><th>Stage</th><th>Owner</th><th>Status</th></tr></thead><tbody>${gatesRows}</tbody></table>
 
     <h2>QA Acceptance Criteria (AC1–AC8)</h2>
@@ -573,7 +580,7 @@ export function generatePdfBlob(p: ReleasePayload): Blob {
   addHeading('3. Project User Input');
   addText(p.acceptedUserInput || p.originalUserInput || 'No user input recorded.');
 
-  addHeading('4. Live Staging Gates (1–9)');
+  addHeading('4. Live Staging Gates (1–10)');
   for (const g of p.gates) {
     addText(`Stage ${g.stage}: ${g.title} [${g.status}] (${g.owner}) — ${g.expectedOutput}`);
   }
@@ -665,7 +672,7 @@ export async function generateWordBlob(p: ReleasePayload): Promise<Blob> {
             spacing: { after: 160 },
           }),
 
-          new Paragraph({ text: '4. Live Staging Gates (1–9)', heading: HeadingLevel.HEADING_1 }),
+          new Paragraph({ text: '4. Live Staging Gates (1–10)', heading: HeadingLevel.HEADING_1 }),
           ...makeBullets(
             p.gates.map(
               (g) => `Stage ${g.stage}: ${g.title} [${g.status}] (${g.owner}) — ${g.expectedOutput}`
@@ -785,6 +792,254 @@ export async function downloadWithAutoZip(
   return { filename, sizeBytes: blob.size, zipped: false };
 }
 
+function buildOpenClawConfigJson(p: ReleasePayload): string {
+  return JSON.stringify(
+    {
+      schema: 'openclaw/v1',
+      project: p.projectName,
+      version: p.version,
+      exportedAt: p.exportedAt,
+      target: p.target,
+      gate8HumanApprovalRequired: true,
+      gate8Approved: p.gate8Approved,
+      orchestrator: {
+        id: 'main-agent',
+        dispatchTarget: 'office-director',
+        memoryFile: 'MEMORY.md',
+        specsFile: 'OpenClaw_Agent_Specs.md',
+      },
+      agents: OPENCLAW_SPECIALISTS.map((sp) => ({
+        id: sp.agentId,
+        name: sp.name,
+        skill: `skills/${sp.agentId}/SKILL.md`,
+        output: sp.output,
+        mcp: sp.mcp,
+        permissions: sp.permissions,
+        modelSettings: sp.modelSettings,
+      })),
+      enabledIntegrations: p.integrations
+        .filter((i) => i.enabled)
+        .map((i) => ({ id: i.id, name: i.name, category: i.category, priority: i.priority })),
+      safeguards: p.safeguards,
+    },
+    null,
+    2
+  );
+}
+
+function buildOpenClawAgentSpecsMd(blueprint?: GeneratedProjectBlueprint | null): string {
+  const sections = OPENCLAW_SPECIALISTS.map((sp) => {
+    const firstAssignment = blueprint?.specialistAssignments?.[sp.agentId] || sp.firstAssignment;
+    return [
+      `## ${sp.name} (\`${sp.agentId}\`)`,
+      `- **Soul:** ${sp.soul}`,
+      `- **Job description:** ${sp.jobDescription}`,
+      `- **Model & settings:** ${sp.modelSettings}`,
+      `- **Tools:** ${sp.tools}`,
+      `- **Skills:** ${sp.skills}`,
+      `- **Memory:** ${sp.memory}`,
+      `- **MCP:** ${sp.mcp}`,
+      `- **Plugins:** ${sp.plugins}`,
+      `- **Integrations:** ${sp.integrations}`,
+      `- **CLI:** ${sp.cli}`,
+      `- **Connectors:** ${sp.connectors}`,
+      `- **API:** ${sp.api}`,
+      `- **Permissions:** ${sp.permissions}`,
+      `- **Output:** ${sp.output}`,
+      `- **Success measure:** ${sp.successMeasure}`,
+      `- **Never:** ${sp.never}`,
+      `- **First assignment:** ${firstAssignment}`,
+    ].join('\n');
+  });
+  const header = blueprint
+    ? [`# OpenClaw_Agent_Specs.md`, '', `Project: ${blueprint.projectTitle} (Adapted from OpenClaw Multi-Agent reference structure)`, `Total specialists: ${OPENCLAW_SPECIALISTS.length}`]
+    : ['# OpenClaw_Agent_Specs.md', '', `Total specialists: ${OPENCLAW_SPECIALISTS.length}`];
+  return [...header, '', ...sections].join('\n\n');
+}
+
+function buildMemoryMd(p: ReleasePayload): string {
+  return [
+    '# MEMORY.md',
+    '',
+    `Project: ${p.projectName} (${p.version})`,
+    `Target: ${p.targetLabel}`,
+    `Gate #8 Approved: ${p.gate8Approved ? 'Yes' : 'Pending Human Approval'}`,
+    '',
+    ...INITIAL_MEMORY_LAYERS.flatMap((layer) => [
+      `## ${layer.name} (\`${layer.filePath}\`)`,
+      `Scope: ${layer.scope} | Retention: ${layer.retention}`,
+      layer.summary,
+      ...layer.entries.map((e) => `- [${e.verified ? 'Verified' : 'Draft'}] **${e.title}** (${e.date}): ${e.detail}`),
+      '',
+    ]),
+  ].join('\n');
+}
+
+function buildSpecialistSkillMd(sp: OpenClawSpecialist, blueprint?: GeneratedProjectBlueprint | null): string {
+  const firstAssignment = blueprint?.specialistAssignments?.[sp.agentId] || sp.firstAssignment;
+  return [
+    '---',
+    `name: ${sp.agentId}`,
+    `description: "${sp.name} — ${sp.jobDescription.replace(/"/g, "'")}"`,
+    '---',
+    '',
+    `# ${sp.name} (\`${sp.agentId}\`)`,
+    '',
+    `## Soul`,
+    sp.soul,
+    '',
+    `## Job Description`,
+    sp.jobDescription,
+    '',
+    `## Configuration & Permissions`,
+    `- **Tools:** ${sp.tools}`,
+    `- **MCP:** ${sp.mcp}`,
+    `- **CLI:** ${sp.cli}`,
+    `- **Permissions:** ${sp.permissions}`,
+    `- **Expected Output:** ${sp.output}`,
+    `- **Success Measure:** ${sp.successMeasure}`,
+    '',
+    `## Hard Restrictions (Never)`,
+    sp.never,
+    '',
+    `## First Assignment${blueprint ? ` (${blueprint.projectTitle})` : ''}`,
+    firstAssignment,
+    '',
+  ].join('\n');
+}
+
+function buildWorkspaceFiles(p: ReleasePayload): Array<{ path: string; content: string }> {
+  const bp = p.blueprint;
+  const enabled = p.integrations.filter((i) => i.enabled);
+  const passedAcs = p.acs.filter((a) => a.verdict === 'Pass').length;
+  const completedGates = p.gates.filter((g) => g.status === 'Completed').length;
+
+  return [
+    {
+      path: 'workspace/01_plan.md',
+      content:
+        bp?.artifacts?.planMd?.trim() ||
+        [
+          '# workspace/01_plan.md',
+          '',
+          `Owner: \`office-director\` | Completed Gates: ${completedGates}/${p.gates.length}`,
+          '',
+          '## Accepted Requirements',
+          p.acceptedUserInput || p.originalUserInput || 'No accepted brief provided.',
+          '',
+          '## Acceptance Criteria',
+          ...p.acs.map((a) => `- **${a.id}** (${a.category}) [${a.verdict}]: ${a.requirement}`),
+        ].join('\n'),
+    },
+    {
+      path: 'workspace/02_research.md',
+      content:
+        bp?.artifacts?.researchMd?.trim() ||
+        [
+          '# workspace/02_research.md',
+          '',
+          'Owner: `office-researcher`',
+          '',
+          '## Enabled Integrations',
+          ...(enabled.length > 0
+            ? enabled.map((i) => `- **${i.name}** (${i.category} · ${i.pricing}): ${i.purpose} — Security: ${i.securityNotes}`)
+            : ['- None enabled.']),
+        ].join('\n'),
+    },
+    {
+      path: 'workspace/03_design.md',
+      content:
+        bp?.artifacts?.designMd?.trim() ||
+        [
+          '# workspace/03_design.md',
+          '',
+          'Owner: `office-architect`',
+          '',
+          '## Reference Data Model',
+          '`inquiries(id PRIMARY KEY, received_at, name, contact, message, category, draft, status, sent_at)`',
+          '',
+          '## Workflow State Machine',
+          '`new -> drafted -> approved -> sent`',
+          '',
+          '## Contracts',
+          '- `rules.json` — editable classification rules',
+          '- `templates.json` — editable draft reply templates',
+          '- `Sender` interface — `OutboxSender` (default) / `TelegramSender` (approval-gated)',
+        ].join('\n'),
+    },
+    {
+      path: 'workspace/04_build_notes.md',
+      content:
+        bp?.artifacts?.buildNotesMd?.trim() ||
+        [
+          '# workspace/04_build_notes.md',
+          '',
+          'Owner: `office-builder`',
+          '',
+          '## Package Layout',
+          '`inquiry_desk/{__main__,cli,store,importer,classify,drafts,sender,report}.py`',
+          '',
+          '## Build Safeguards',
+          '- Parameterized SQLite queries only',
+          '- Telegram Bot API mocked during automated tests',
+          '- Isolated temporary database per test run',
+          '- Secrets excluded from source control (`.env.example` only)',
+        ].join('\n'),
+    },
+    {
+      path: 'workspace/05_assessment.md',
+      content:
+        bp?.artifacts?.assessmentMd?.trim() ||
+        [
+          '# workspace/05_assessment.md',
+          '',
+          `Owner: \`office-assessor\` | Passed ACs: ${passedAcs}/${p.acs.length}`,
+          '',
+          ...p.acs.map((a) => `- **${a.id}** [${a.verdict} · ${a.label}] (${a.owner}): ${a.evidence}`),
+        ].join('\n'),
+    },
+    {
+      path: 'workspace/06_handover.md',
+      content:
+        bp?.artifacts?.handoverMd?.trim() ||
+        [
+          '# workspace/06_handover.md',
+          '',
+          `Owner: \`office-publisher\` | Gate #8: ${p.gate8Approved ? 'Approved' : 'Pending Human Approval'}`,
+          '',
+          '## Operator Handover Checklist',
+          '1. Populate `.env` from `.env.example` on the host only.',
+          '2. Verify `python3 -m unittest discover -v` passes.',
+          '3. Import sample CSV into SQLite store and review drafts.',
+          '4. Approve selected drafts before any live Telegram send.',
+          '5. Verify daily SQLite backup and `rollback.sh` command.',
+        ].join('\n'),
+    },
+    {
+      path: 'workspace/07_deploy_manifest.json',
+      content: JSON.stringify(
+        {
+          owner: 'office-deployer',
+          project: p.projectName,
+          version: p.version,
+          target: p.target,
+          deployAddress: p.deployAddress,
+          destination: p.destination,
+          gate8Approved: p.gate8Approved,
+          qaPassed: `${passedAcs}/${p.acs.length}`,
+          completedGates: `${completedGates}/${p.gates.length}`,
+          safeguards: p.safeguards,
+          deploymentNote: bp?.artifacts?.deployManifestNote ?? 'Standard OpenClaw Gate #8 gated deployment manifest.',
+          rollbackCommand: p.rollbackCommand,
+          exportedAt: p.exportedAt,
+        },
+        null,
+        2
+      ),
+    },
+  ];
+}
+
 export async function downloadFullProjectZip(
   payload: ReleasePayload
 ): Promise<{ filename: string; sizeBytes: number; fileCount: number }> {
@@ -795,6 +1050,7 @@ export async function downloadFullProjectZip(
   const pdfBlob = generatePdfBlob(payload);
   const docxBlob = await generateWordBlob(payload);
 
+  // Release dossier & deployment helpers
   folder.file('index.html', generateHtmlString(payload));
   folder.file('manifest.json', generateJsonString(payload));
   folder.file('release-report.pdf', pdfBlob);
@@ -806,6 +1062,16 @@ export async function downloadFullProjectZip(
   folder.file('rollback.sh', `#!/usr/bin/env bash\nset -euo pipefail\n${payload.rollbackCommand}\n`);
   folder.file('README_PLACEMENT.txt', buildPlacementGuide(payload));
 
+  // Standard OpenClaw runtime configuration, specs, memory, workspace artifacts & per-agent skills
+  folder.file('openclaw.json', buildOpenClawConfigJson(payload));
+  folder.file('OpenClaw_Agent_Specs.md', buildOpenClawAgentSpecsMd(payload.blueprint));
+  folder.file('MEMORY.md', buildMemoryMd(payload));
+  buildWorkspaceFiles(payload).forEach((wf) => folder.file(wf.path, wf.content));
+  OPENCLAW_SPECIALISTS.forEach((sp) => {
+    folder.file(`skills/${sp.agentId}/SKILL.md`, buildSpecialistSkillMd(sp, payload.blueprint));
+  });
+
+  const fileCount = Object.values(zip.files).filter((f) => !f.dir).length;
   const zipBlob = await zip.generateAsync({
     type: 'blob',
     compression: 'DEFLATE',
@@ -813,5 +1079,5 @@ export async function downloadFullProjectZip(
   });
   const zipName = `${folderName}-bundle.zip`;
   downloadBlob(zipName, zipBlob);
-  return { filename: zipName, sizeBytes: zipBlob.size, fileCount: 10 };
+  return { filename: zipName, sizeBytes: zipBlob.size, fileCount };
 }

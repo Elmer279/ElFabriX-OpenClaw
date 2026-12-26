@@ -25,6 +25,7 @@ import {
 import {
   DEFAULT_RAW_INPUT,
   type AcceptanceCriterion,
+  type GeneratedProjectBlueprint,
   type OptionalIntegration,
   type WorkflowGate,
 } from '../data/openClawSpecData';
@@ -50,6 +51,7 @@ interface DeployerTabProps {
   integrations: OptionalIntegration[];
   gates: WorkflowGate[];
   acs: AcceptanceCriterion[];
+  blueprint?: GeneratedProjectBlueprint | null;
   onApproveGate8: () => void;
   onNavigateTab: (tab: 'input' | 'gates' | 'quality' | 'output') => void;
 }
@@ -131,7 +133,7 @@ const DEFAULT_DESTINATION: OutputDestination = {
   repoBranch: 'github.com/openclaw/inquiry-desk#main',
   runtime: 'OpenClaw Agent Runtime (Python)',
   placementNotes:
-    'Place the OpenClaw release archive inside the destination folder, keep workspace/01_plan.md → 06_handover.md and MEMORY.md intact, populate .env from .env.example on the host only, keep SQLite DB inside ./data/, and verify backups before switching traffic.',
+    'Place the OpenClaw release archive inside the destination folder, keep workspace/01_plan.md → 07_deploy_manifest.json, openclaw.json, skills/, and MEMORY.md intact, populate .env from .env.example on the host only, keep SQLite DB inside ./data/, and verify backups before switching traffic.',
 };
 
 function loadHistory(): DeploymentRecord[] {
@@ -182,6 +184,7 @@ export function DeployerTab({
   integrations,
   gates,
   acs,
+  blueprint = null,
   onApproveGate8,
   onNavigateTab,
 }: DeployerTabProps) {
@@ -232,6 +235,12 @@ export function DeployerTab({
     (g) => g.stage < 8 && g.status === 'Completed'
   ).length;
   const passedAcs = acs.filter((a) => a.verdict === 'Pass').length;
+  const blockedAcs = acs.filter((a) => a.verdict === 'Blocked').length;
+  const gate8Ready =
+    completedStagesBeforeGate8 === 7 &&
+    acs.length > 0 &&
+    passedAcs === acs.length &&
+    blockedAcs === 0;
   const enabledIntegrations = integrations.filter((i) => i.enabled);
   const hasAcceptedInput = acceptedInput.trim().length > 0;
 
@@ -451,11 +460,14 @@ export function DeployerTab({
   const releasePayload: ReleasePayload = useMemo(
     () => ({
       exportedAt: new Date().toISOString(),
-      projectName: 'OpenClaw Multi-Agent Inquiry Desk',
+      projectName: blueprint?.projectTitle || 'OpenClaw Multi-Agent Inquiry Desk',
       target,
       targetLabel: targetMeta.label,
       version: version.trim() || 'v1.0.0',
-      releaseNote: releaseNote.trim() || 'Standard OpenClaw multi-agent Inquiry Desk release package.',
+      releaseNote:
+        releaseNote.trim() ||
+        blueprint?.projectSummary ||
+        'Standard OpenClaw multi-agent Inquiry Desk release package.',
       deployAddress: addressValidation.normalized || deployAddress.trim(),
       destination,
       acceptedUserInput: acceptedInput,
@@ -469,15 +481,17 @@ export function DeployerTab({
       integrations,
       gates,
       acs,
-      envTemplate,
+      envTemplate: blueprint?.envTemplate?.trim() || envTemplate,
       runCommands,
-      rollbackCommand,
+      rollbackCommand: blueprint?.rollbackCommand?.trim() || rollbackCommand,
+      blueprint,
     }),
     [
       acceptedInput,
       acs,
       addressValidation.normalized,
       backupBeforeDeploy,
+      blueprint,
       deployAddress,
       destination,
       envTemplate,
@@ -716,11 +730,14 @@ export function DeployerTab({
       <div className="panel-surface rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h2 className="text-base font-semibold text-white flex items-center gap-2">
-            <Rocket className="w-4 h-4 text-sky-400" />
+            <Rocket className="w-4 h-4 text-orange-400" />
             Deployer
+            <span className="text-[11px] font-mono font-medium text-orange-300 bg-orange-500/15 border border-orange-400/35 px-2 py-0.5 rounded-md">
+              office-deployer
+            </span>
           </h2>
           <p className="text-xs text-slate-400 mt-1">
-            Export to a deployment address, specify where to place the finished output, and download in PDF, Word, HTML, JSON, code formats, or a full ZIP folder.
+            Managed by the Deployer specialist agent (Gate #8 required for Production). Export to a deployment address, specify output placement, and download store-ready formats or a full ZIP folder.
           </p>
         </div>
 
@@ -1183,16 +1200,46 @@ export function DeployerTab({
               <div className="flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
                 <span>
-                  Production release is locked until <strong>Gate #8 (Human Release Approval)</strong> is signed off.
+                  {gate8Ready ? (
+                    <>
+                      All pre-release checks passed. Sign off <strong>Gate #8 (Human Release Approval)</strong> to unlock Production release.
+                    </>
+                  ) : (
+                    <>
+                      Production release and <strong>Gate #8 approval</strong> are locked until Stages 1–7 are completed ({completedStagesBeforeGate8}/7) and all AC1–AC8 verdicts pass ({passedAcs}/{acs.length}
+                      {blockedAcs > 0 ? `, ${blockedAcs} blocked` : ''}).
+                    </>
+                  )}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={onApproveGate8}
-                className="px-3 py-1.5 rounded-lg bg-amber-500/25 border border-amber-400/50 text-amber-100 font-semibold hover:bg-amber-500/35 whitespace-nowrap"
-              >
-                Approve Gate #8
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {!gate8Ready && completedStagesBeforeGate8 < 7 && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('gates')}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#07122a] border border-sky-400/40 text-sky-200 font-medium hover:bg-[#0d224c] whitespace-nowrap"
+                  >
+                    Open Live Staging
+                  </button>
+                )}
+                {!gate8Ready && (passedAcs < acs.length || blockedAcs > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('quality')}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#07122a] border border-sky-400/40 text-sky-200 font-medium hover:bg-[#0d224c] whitespace-nowrap"
+                  >
+                    Open QA &amp; AC1–AC8
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={!gate8Ready}
+                  onClick={onApproveGate8}
+                  className="px-3 py-1.5 rounded-lg bg-amber-500/25 border border-amber-400/50 text-amber-100 font-semibold hover:bg-amber-500/35 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                >
+                  Approve Gate #8
+                </button>
+              </div>
             </div>
           )}
         </section>

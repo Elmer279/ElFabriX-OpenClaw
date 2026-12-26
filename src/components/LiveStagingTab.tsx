@@ -1,22 +1,25 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   CheckCircle2,
   Clock,
+  Gauge,
   Lock,
   Pause,
   Play,
   Radio,
   ShieldCheck,
 } from 'lucide-react';
-import type { WorkflowGate } from '../data/openClawSpecData';
+import type { AcceptanceCriterion, WorkflowGate } from '../data/openClawSpecData';
 
 interface LiveStagingTabProps {
   gates: WorkflowGate[];
+  acs?: AcceptanceCriterion[];
   onAdvanceGate: (stage: number) => void;
 }
 
-export function LiveStagingTab({ gates, onAdvanceGate }: LiveStagingTabProps) {
+export function LiveStagingTab({ gates, acs = [], onAdvanceGate }: LiveStagingTabProps) {
   const [liveMotion, setLiveMotion] = useState(true);
   const [focusedStage, setFocusedStage] = useState<number | null>(null);
   const [pulseTick, setPulseTick] = useState(0);
@@ -49,6 +52,32 @@ export function LiveStagingTab({ gates, onAdvanceGate }: LiveStagingTabProps) {
     [gates]
   );
 
+  const passedAcs = useMemo(() => acs.filter((a) => a.verdict === 'Pass').length, [acs]);
+  const blockedAcs = useMemo(() => acs.filter((a) => a.verdict === 'Blocked').length, [acs]);
+  const allAcsPassed = acs.length === 0 || (passedAcs === acs.length && blockedAcs === 0);
+  const preGates = useMemo(() => gates.filter((g) => g.stage < 8), [gates]);
+  const completedPreGates = useMemo(
+    () => preGates.filter((g) => g.status === 'Completed').length,
+    [preGates]
+  );
+  const allPreGatesComplete =
+    preGates.length > 0 && completedPreGates === preGates.length;
+
+  const releaseGates = useMemo(() => gates.filter((g) => g.stage >= 8), [gates]);
+  const completedReleaseGates = useMemo(
+    () => releaseGates.filter((g) => g.status === 'Completed').length,
+    [releaseGates]
+  );
+
+  const inProgressCount = useMemo(
+    () => gates.filter((g) => g.status === 'In Progress').length,
+    [gates]
+  );
+  const awaitingCount = useMemo(
+    () => gates.filter((g) => g.status === 'Awaiting Approval').length,
+    [gates]
+  );
+
   const activeGate = useMemo(
     () =>
       gates.find((g) => g.status === 'Awaiting Approval') ??
@@ -59,6 +88,47 @@ export function LiveStagingTab({ gates, onAdvanceGate }: LiveStagingTabProps) {
   );
 
   const progressPct = Math.round((completedCount / Math.max(1, gates.length)) * 100);
+  const preReleasePct = Math.round(
+    (completedPreGates / Math.max(1, preGates.length)) * 100
+  );
+  const acPct =
+    acs.length > 0 ? Math.round((passedAcs / acs.length) * 100) : progressPct;
+  const releasePct = Math.round(
+    (completedReleaseGates / Math.max(1, releaseGates.length)) * 100
+  );
+
+  const totalCheckpoints = gates.length + acs.length;
+  const completedCheckpoints = completedCount + passedAcs;
+  const overallCompletionPct = Math.round(
+    (completedCheckpoints / Math.max(1, totalCheckpoints)) * 100
+  );
+  const remainingGates = Math.max(0, gates.length - completedCount);
+  const remainingAcs = Math.max(0, acs.length - passedAcs);
+
+  const ringRadius = 50;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringDashOffset =
+    ringCircumference - (overallCompletionPct / 100) * ringCircumference;
+
+  const readinessLabel =
+    overallCompletionPct === 100
+      ? 'Complete'
+      : blockedAcs > 0
+      ? 'Blocked'
+      : allPreGatesComplete && allAcsPassed
+      ? 'Ready for Release'
+      : inProgressCount > 0 || awaitingCount > 0
+      ? 'In Progress'
+      : 'Pending';
+
+  const readinessStyle =
+    overallCompletionPct === 100
+      ? 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35'
+      : blockedAcs > 0
+      ? 'text-rose-300 bg-rose-500/15 border-rose-400/35'
+      : allPreGatesComplete && allAcsPassed
+      ? 'text-sky-200 bg-sky-500/15 border-sky-400/35'
+      : 'text-amber-300 bg-amber-500/15 border-amber-400/35';
   const activeStageIndex = Math.max(
     0,
     gates.findIndex((g) => g.stage === activeGate?.stage)
@@ -93,7 +163,7 @@ export function LiveStagingTab({ gates, onAdvanceGate }: LiveStagingTabProps) {
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2.5">
               <h2 className="text-base font-semibold text-white">
-                Live Staging — Workflow and Acceptance Gates (Stages 1–9)
+                Live Staging — Workflow and Acceptance Gates (Stages 1–10)
               </h2>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
                 <span
@@ -166,7 +236,7 @@ export function LiveStagingTab({ gates, onAdvanceGate }: LiveStagingTabProps) {
           </div>
         </div>
 
-        {/* Animated Stage Rail (Stages 1–9) */}
+        {/* Animated Stage Rail (Stages 1–10) */}
         <div className="overflow-x-auto pb-1">
           <div className="relative min-w-[740px] px-5 pt-3 pb-2">
             {/* Background SVG conduit rail */}
@@ -252,7 +322,7 @@ export function LiveStagingTab({ gates, onAdvanceGate }: LiveStagingTabProps) {
             </svg>
 
             {/* Stage Nodes */}
-            <div className="relative z-10 grid grid-cols-9 gap-2">
+            <div className="relative z-10 grid grid-cols-10 gap-2">
               {gates.map((gate) => {
                 const isCompleted = gate.status === 'Completed';
                 const isAwaiting = gate.status === 'Awaiting Approval';
@@ -343,19 +413,13 @@ export function LiveStagingTab({ gates, onAdvanceGate }: LiveStagingTabProps) {
               }`}
             />
             <span className="tabular-nums">
-              <strong className="text-white">
-                {gates.filter((g) => g.status === 'In Progress').length}
-              </strong>{' '}
-              in progress
+              <strong className="text-white">{inProgressCount}</strong> in progress
             </span>
           </div>
           <div className="flex items-center gap-2 text-slate-300">
             <Lock className="w-4 h-4 text-amber-300 shrink-0" />
             <span className="tabular-nums">
-              <strong className="text-white">
-                {gates.filter((g) => g.status === 'Awaiting Approval').length}
-              </strong>{' '}
-              awaiting approval
+              <strong className="text-white">{awaitingCount}</strong> awaiting approval
             </span>
           </div>
           <div className="flex items-center gap-2 text-slate-300">
@@ -363,6 +427,169 @@ export function LiveStagingTab({ gates, onAdvanceGate }: LiveStagingTabProps) {
             <span className="tabular-nums font-mono text-[11px]">
               Pulse #{pulseTick + 1} · {liveMotion ? 'active' : 'paused'}
             </span>
+          </div>
+        </div>
+      </section>
+
+      {/* Metrics of Completion */}
+      <section className="panel-surface rounded-2xl p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.07]">
+          <div className="flex items-center gap-2">
+            <Gauge className="w-4 h-4 text-sky-400" />
+            <h3 className="text-sm font-semibold text-white">Metrics of Completion</h3>
+          </div>
+          <span
+            className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold border ${readinessStyle}`}
+          >
+            {readinessLabel}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+          {/* Primary Percentage Ring */}
+          <div className="lg:col-span-4 flex flex-col sm:flex-row lg:flex-col items-center justify-center gap-4 p-4 rounded-xl bg-[#07122a]/85 border border-white/[0.07]">
+            <div className="relative w-32 h-32 flex items-center justify-center shrink-0">
+              <svg
+                className="w-32 h-32 -rotate-90"
+                viewBox="0 0 120 120"
+                aria-label={`Overall completion ${overallCompletionPct}%`}
+              >
+                <defs>
+                  <linearGradient id="completionRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#34d399" />
+                    <stop offset="55%" stopColor="#38bdf8" />
+                    <stop offset="100%" stopColor="#60a5fa" />
+                  </linearGradient>
+                </defs>
+                <circle
+                  cx="60"
+                  cy="60"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="rgba(148,178,232,0.14)"
+                  strokeWidth="10"
+                />
+                <circle
+                  cx="60"
+                  cy="60"
+                  r={ringRadius}
+                  fill="none"
+                  stroke="url(#completionRingGrad)"
+                  strokeWidth="10"
+                  strokeLinecap="round"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={ringDashOffset}
+                  style={{ transition: 'stroke-dashoffset 650ms cubic-bezier(0.16, 1, 0.3, 1)' }}
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center tabular-nums">
+                <span className="text-3xl font-bold text-white leading-none">
+                  {overallCompletionPct}%
+                </span>
+                <span className="text-[10.5px] font-medium text-sky-300 mt-1">
+                  Completed
+                </span>
+              </div>
+            </div>
+            <div className="text-center sm:text-left lg:text-center space-y-1">
+              <p className="text-xs font-semibold text-white tabular-nums">
+                {completedCheckpoints} / {totalCheckpoints} Total Checkpoints
+              </p>
+              <p className="text-[11px] text-slate-400">
+                Combines {gates.length} workflow stage gates
+                {acs.length > 0 ? ` and ${acs.length} acceptance criteria (AC1–AC${acs.length})` : ''}.
+              </p>
+            </div>
+          </div>
+
+          {/* Detailed Breakdown Bars */}
+          <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            {[
+              {
+                label: 'Workflow Stages (1–10)',
+                pct: progressPct,
+                detail: `${completedCount} of ${gates.length} gates passed`,
+                bar: 'from-emerald-400 via-sky-400 to-blue-500',
+                text: 'text-sky-300',
+              },
+              {
+                label: 'Pre-Release Build (Stages 1–7)',
+                pct: preReleasePct,
+                detail: `${completedPreGates} of ${preGates.length} stages completed`,
+                bar: 'from-cyan-400 to-sky-500',
+                text: 'text-cyan-300',
+              },
+              {
+                label: 'Acceptance Criteria (AC1–AC8)',
+                pct: acPct,
+                detail:
+                  acs.length > 0
+                    ? `${passedAcs} of ${acs.length} passed${blockedAcs > 0 ? ` · ${blockedAcs} blocked` : ''}`
+                    : 'Synced with workflow gates',
+                bar:
+                  blockedAcs > 0
+                    ? 'from-rose-500 to-amber-400'
+                    : 'from-emerald-400 to-teal-400',
+                text: blockedAcs > 0 ? 'text-rose-300' : 'text-emerald-300',
+              },
+              {
+                label: 'Release & Deploy (Stages 8–10)',
+                pct: releasePct,
+                detail: `${completedReleaseGates} of ${releaseGates.length} release stages passed`,
+                bar: 'from-amber-400 to-orange-400',
+                text: 'text-amber-300',
+              },
+            ].map((metric) => (
+              <div
+                key={metric.label}
+                className="p-3.5 rounded-xl bg-[#07122a]/70 border border-white/[0.07] space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-white truncate">
+                      {metric.label}
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                      {metric.detail}
+                    </p>
+                  </div>
+                  <span className={`text-lg font-bold tabular-nums shrink-0 ${metric.text}`}>
+                    {metric.pct}%
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-white/[0.08] overflow-hidden">
+                  <div
+                    className={`h-full rounded-full bg-gradient-to-r ${metric.bar} transition-all duration-700 ease-out`}
+                    style={{ width: `${metric.pct}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+
+            {/* Remaining Work Summary */}
+            <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06] text-[11.5px] text-slate-300">
+              <div className="flex items-center gap-2">
+                {blockedAcs > 0 ? (
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+                ) : overallCompletionPct === 100 ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                ) : (
+                  <Clock className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                )}
+                <span className="tabular-nums">
+                  {overallCompletionPct === 100
+                    ? 'All workflow stages and acceptance criteria are complete (100%).'
+                    : `Remaining to 100%: ${remainingGates} stage gate${remainingGates === 1 ? '' : 's'}${
+                        acs.length > 0
+                          ? ` · ${remainingAcs} AC check${remainingAcs === 1 ? '' : 's'}`
+                          : ''
+                      }${blockedAcs > 0 ? ` (${blockedAcs} blocked)` : ''}`}
+                </span>
+              </div>
+              <span className="font-mono text-sky-300 tabular-nums">
+                {100 - overallCompletionPct}% left
+              </span>
+            </div>
           </div>
         </div>
       </section>
@@ -493,18 +720,31 @@ export function LiveStagingTab({ gates, onAdvanceGate }: LiveStagingTabProps) {
                   </span>
 
                   {!isCompleted && (
-                    <button
-                      type="button"
-                      disabled={!prevComplete}
-                      onClick={() => handleAdvance(gate.stage)}
-                      className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-40 whitespace-nowrap ${
-                        isAwaiting
-                          ? 'bg-amber-500/20 border-amber-400/50 text-amber-100 hover:bg-amber-500/30'
-                          : 'bg-sky-500/20 border-sky-400/40 text-sky-200 hover:bg-sky-500/30'
-                      }`}
-                    >
-                      {gate.requiresHumanApproval ? 'Approve Release' : 'Mark Complete'}
-                    </button>
+                    <div className="flex flex-col items-end gap-1">
+                      <button
+                        type="button"
+                        disabled={
+                          gate.requiresHumanApproval
+                            ? !prevComplete || !allPreGatesComplete || !allAcsPassed
+                            : !prevComplete
+                        }
+                        onClick={() => handleAdvance(gate.stage)}
+                        className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap ${
+                          isAwaiting
+                            ? 'bg-amber-500/20 border-amber-400/50 text-amber-100 hover:bg-amber-500/30'
+                            : 'bg-sky-500/20 border-sky-400/40 text-sky-200 hover:bg-sky-500/30'
+                        }`}
+                      >
+                        {gate.requiresHumanApproval ? 'Approve Release' : 'Mark Complete'}
+                      </button>
+                      {gate.requiresHumanApproval && (!allPreGatesComplete || !allAcsPassed) && (
+                        <span className="text-[10px] text-amber-300/90 whitespace-nowrap">
+                          {!allPreGatesComplete
+                            ? `Finish Stages 1–7 (${completedPreGates}/7)`
+                            : `Pass AC1–AC8 (${passedAcs}/${acs.length}${blockedAcs > 0 ? `, ${blockedAcs} blocked` : ''})`}
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
