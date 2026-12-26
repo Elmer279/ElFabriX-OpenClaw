@@ -36,8 +36,9 @@ const ACCENT_STYLES: Record<SingleAgentCapability['accent'], string> = {
 };
 
 const MODEL_CHOICES = [
-  'gemini-2.5-pro',
-  'gemini-2.5-flash',
+  'gemini-helium',
+  'gemini-4-neon',
+  'gemini-4-carbon',
   'claude-sonnet-4',
   'gpt-4.1',
   'llama-3.3-70b',
@@ -56,6 +57,16 @@ export function SingleAgentLoopTab({
   const [traceLog, setTraceLog] = useState<string[]>([
     `[${config.agentId}] Standby — ready to simulate one bounded autonomous cycle.`,
   ]);
+
+  useEffect(() => {
+    if (!simRunning) {
+      setTraceLog((prev) =>
+        prev.length === 1 && prev[0].includes('Standby — ready')
+          ? [`[${config.agentId}] Standby — ready to simulate one bounded autonomous cycle.`]
+          : prev
+      );
+    }
+  }, [config.agentId, simRunning]);
 
   useEffect(() => {
     if (!simRunning) return;
@@ -390,26 +401,35 @@ export function SingleAgentLoopTab({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-          {SINGLE_AGENT_CAPABILITY_MODULES.map((mod) => (
-            <button
-              key={mod.id}
-              type="button"
-              onClick={() => onInspectModule(mod)}
-              className="text-left rounded-xl bg-[#07122a] border border-white/[0.08] hover:border-sky-400/45 p-4 transition-colors space-y-2"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[11px]" style={{ color: ACCENT_STYLES[mod.accent] }}>
-                  {mod.moduleId}
-                </span>
-                <span className="text-[10.5px] text-slate-400">{mod.role}</span>
-              </div>
-              <h4 className="text-sm font-bold text-white">{mod.name}</h4>
-              <p className="text-[11.5px] text-slate-400 leading-relaxed">{mod.description}</p>
-              <p className="text-[10.5px] text-amber-200/90">
-                Guardrail: {mod.guardrail}
-              </p>
-            </button>
-          ))}
+          {SINGLE_AGENT_CAPABILITY_MODULES.map((mod) => {
+            const isModuleActive = activeStep.moduleId === mod.moduleId;
+            return (
+              <button
+                key={mod.id}
+                type="button"
+                onClick={() => onInspectModule(mod)}
+                className={`text-left rounded-xl p-4 transition-all space-y-2 border ${
+                  isModuleActive
+                    ? 'bg-sky-500/12 border-sky-400/60 ring-1 ring-sky-400/40'
+                    : 'bg-[#07122a] border-white/[0.08] hover:border-sky-400/45'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px]" style={{ color: ACCENT_STYLES[mod.accent] }}>
+                    {mod.moduleId}
+                  </span>
+                  <span className="text-[10.5px] text-slate-400">
+                    {isModuleActive ? `Active · Step ${activeStep.step}` : mod.role}
+                  </span>
+                </div>
+                <h4 className="text-sm font-bold text-white">{mod.name}</h4>
+                <p className="text-[11.5px] text-slate-400 leading-relaxed">{mod.description}</p>
+                <p className="text-[10.5px] text-amber-200/90">
+                  Guardrail: {mod.guardrail}
+                </p>
+              </button>
+            );
+          })}
         </div>
       </section>
 

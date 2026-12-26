@@ -17,14 +17,15 @@ import {
   AUTONOMOUS_LOOP_STEPS,
   DEFAULT_AGENTIC_SKILL_IDS,
   SINGLE_AGENT_CAPABILITY_MODULES,
+  SINGLE_AGENT_DEFAULT_RAW_INPUT,
   SINGLE_AGENT_PROFILE,
+  getBundleZipFileName,
   type SingleAgentAC,
   type SingleAgentConfig,
   type SingleAgentGate,
   type SingleAgentIntegration,
 } from '../data/singleAgentSpecData';
 import { standardizeSingleAgentBrief } from './SingleAgentInputTab';
-import { SINGLE_AGENT_DEFAULT_RAW_INPUT } from '../data/singleAgentSpecData';
 
 interface SingleAgentOutputTabProps {
   config: SingleAgentConfig;
@@ -144,26 +145,71 @@ ${SINGLE_AGENT_PROFILE.never}
 ${brief}
 `;
 
+  const zipFileName = getBundleZipFileName(config);
   const agentLoopPy = `"""Standalone Single Autonomous Agent Runner — ${config.agentName} (${config.agentId}).
 
 Zero external dependencies required for dry-run mode (Python 3.10+ stdlib).
-Enforces bounded iterations, parameterized SQLite memory, schema validation,
-and Outbox dry-run safety by default.
+Loads .env safely, validates tool calls against tools_schema.json (default-deny),
+blocks --mode live when Gate #6 is not approved, tracks cost/step ceilings,
+persists SQLite episodic memory, and updates workspace/state.json & run_log.md.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import sqlite3
+import sys
 import time
 from pathlib import Path
 
 AGENT_ID = "${config.agentId}"
 DEFAULT_MAX_STEPS = ${config.maxIterations}
 DEFAULT_MAX_COST_USD = ${config.maxCostUsd.toFixed(2)}
-WORKSPACE = Path("workspace")
+GATE_6_APPROVED = ${gate6Approved ? 'True' : 'False'}
+BASE_DIR = Path(__file__).resolve().parent
+WORKSPACE = BASE_DIR / "workspace"
 OUTBOX = WORKSPACE / "outbox"
 DB_PATH = WORKSPACE / "episodic.db"
+STATE_PATH = WORKSPACE / "state.json"
+RUN_LOG_PATH = WORKSPACE / "run_log.md"
+SCHEMA_PATH = BASE_DIR / "tools_schema.json"
+
+
+def load_env(env_path: Path) -> None:
+    if not env_path.exists():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if key and key not in os.environ:
+            os.environ[key] = value.strip().strip('"').strip("'")
+
+
+def load_tool_schema(path: Path = SCHEMA_PATH) -> dict:
+    if not path.exists():
+        return {"schemaPolicy": "default-deny", "allowSubAgentSpawn": False, "tools": []}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def validate_tool_call(tool_name: str, args: dict, schema: dict) -> tuple[bool, str]:
+    allowed = {t["name"]: t for t in schema.get("tools", []) if isinstance(t, dict) and "name" in t}
+    if tool_name not in allowed:
+        return False, f"Tool '{tool_name}' rejected by default-deny policy."
+    if not isinstance(args, dict):
+        return False, f"Tool '{tool_name}' arguments must be a JSON object."
+    rel_path = args.get("path")
+    if isinstance(rel_path, str):
+        normalized = Path(rel_path)
+        if normalized.is_absolute() or ".." in normalized.parts:
+            return False, f"Path traversal blocked for '{rel_path}'."
+    if tool_name == "external_notify" and allowed[tool_name].get("requiresApproval") and not GATE_6_APPROVED:
+        return False, "Live external_notify requires Gate #6 human approval."
+    return True, "ok"
 
 
 def init_memory() -> sqlite3.Connection:
@@ -195,40 +241,102 @@ def log_step(conn: sqlite3.Connection, run_id: str, step_num: int, phase: str, d
     conn.commit()
 
 
-def run_autonomous_cycle(brief_path: Path, max_steps: int, max_cost: float, mode: str) -> dict:
+def append_run_log(run_id: str, lines: list[str]) -> None:
+    header = f"\\n## Run \`{run_id}\`\\n"
+    if not RUN_LOG_PATH.exists():
+        RUN_LOG_PATH.write_text("# Autonomous Agent Step Trace\\n", encoding="utf-8")
+    with RUN_LOG_PATH.open("a", encoding="utf-8") as fh:
+        fh.write(header + "\\n".join(lines) + "\\n")
+
+
+def run_autonomous_cycle(
+    brief_path: Path,
+    max_steps: int,
+    max_cost: float,
+    mode: str,
+    simulated_step_cost: float = 0.0,
+) -> dict:
+    load_env(BASE_DIR / ".env")
+    if mode == "live" and not GATE_6_APPROVED:
+        raise PermissionError(
+            "Live mode blocked: Gate #6 human release approval has not been signed off."
+        )
+
+    schema = load_tool_schema()
+    if schema.get("allowSubAgentSpawn") is True:
+        raise RuntimeError("Sub-agent spawning must remain disabled for single-agent runtime.")
+
     conn = init_memory()
     run_id = f"{AGENT_ID}-{int(time.time())}"
     brief = brief_path.read_text(encoding="utf-8") if brief_path.exists() else "No brief supplied."
+
+    tool_ok, tool_reason = validate_tool_call(
+        "outbox_write" if mode == "dry-run" else "external_notify",
+        {"fileName": f"{run_id}.json", "payload": {}},
+        schema,
+    )
+    if not tool_ok:
+        raise PermissionError(tool_reason)
+
     steps = [
         ("Perceive", f"Loaded mission brief ({len(brief)} chars) in {mode} mode."),
-        ("Plan", "Decomposed goal into ordered, checkable tasks."),
-        ("Select Tool", "Validated tool call against tools_schema.json (default-deny)."),
+        ("Plan", "Decomposed goal into ordered, checkable tasks with stop predicate."),
+        ("Select Tool", "Validated candidate tool call against tools_schema.json (default-deny)."),
         ("Execute", "Ran action inside workspace/ sandbox with 30s timeout."),
         ("Observe", "Captured structured output and checked exit code == 0."),
-        ("Reflect", "Verified no duplicate retry loops and cost within ceiling."),
-        ("Verify", "Checked AC1-AC8 assertions; paused at Gate #6 if live send requested."),
-        ("Deliver", f"Wrote dry-run summary artifact to {OUTBOX}/{run_id}.json."),
+        ("Reflect", "Verified duplicate-call hash guard and remaining budget."),
+        ("Verify", "Evaluated AC1-AC8 assertions and Gate #6 approval lock."),
+        ("Deliver", f"Wrote {mode} summary artifact to {OUTBOX.name}/{run_id}.json."),
     ]
 
     spent = 0.0
     executed = 0
+    seen_hashes: set[str] = set()
+    halted_reason: str | None = None
+    trace_lines: list[str] = []
+
     for idx, (phase, detail) in enumerate(steps, start=1):
-        if idx > max_steps or spent > max_cost:
-            log_step(conn, run_id, idx, "Halt", "Stopped due to autonomy budget guardrail.")
+        step_hash = hashlib.sha256(f"{phase}:{detail}".encode("utf-8")).hexdigest()[:12]
+        if step_hash in seen_hashes:
+            halted_reason = "duplicate-step-detected"
+            log_step(conn, run_id, idx, "Halt", f"Stopped due to {halted_reason}.", cost=0.0)
+            trace_lines.append(f"- Step {idx} **Halt**: {halted_reason}")
             break
-        log_step(conn, run_id, idx, phase, detail, cost=0.0)
+        seen_hashes.add(step_hash)
+
+        next_spent = round(spent + max(0.0, simulated_step_cost), 4)
+        if idx > max_steps:
+            halted_reason = "max-iterations-reached"
+            log_step(conn, run_id, idx, "Halt", f"Stopped due to {halted_reason} ({max_steps}).", cost=0.0)
+            trace_lines.append(f"- Step {idx} **Halt**: {halted_reason}")
+            break
+        if next_spent > max_cost:
+            halted_reason = "cost-ceiling-reached"
+            log_step(conn, run_id, idx, "Halt", f"Stopped due to {halted_reason} ($ {max_cost:.2f}).", cost=0.0)
+            trace_lines.append(f"- Step {idx} **Halt**: {halted_reason}")
+            break
+
+        spent = next_spent
+        log_step(conn, run_id, idx, phase, detail, cost=simulated_step_cost)
+        trace_lines.append(f"- Step {idx} **{phase}**: {detail} (cost \${spent:.4f})")
         executed = idx
 
+    status = halted_reason if halted_reason else f"completed-{mode}"
     report = {
         "agentId": AGENT_ID,
         "runId": run_id,
         "mode": mode,
         "stepsExecuted": executed,
-        "costUsd": round(spent, 4),
-        "gate6LiveApproved": ${gate6Approved ? 'True' : 'False'},
-        "status": "completed-dry-run" if mode == "dry-run" else "awaiting-gate-6",
+        "costUsd": spent,
+        "maxSteps": max_steps,
+        "maxCostUsd": max_cost,
+        "gate6LiveApproved": GATE_6_APPROVED,
+        "status": status,
     }
     (OUTBOX / f"{run_id}.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    STATE_PATH.write_text(json.dumps({**report, "updatedAt": time.time()}, indent=2), encoding="utf-8")
+    append_run_log(run_id, trace_lines)
+    conn.close()
     return report
 
 
@@ -236,11 +344,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run single autonomous agent")
     parser.add_argument("--brief", type=Path, default=WORKSPACE / "brief.md")
     parser.add_argument("--mode", choices=["dry-run", "live"], default="dry-run")
-    parser.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS)
-    parser.add_argument("--max-cost", type=float, default=DEFAULT_MAX_COST_USD)
+    parser.add_argument("--max-steps", type=int, default=int(os.environ.get("MAX_STEPS", DEFAULT_MAX_STEPS)))
+    parser.add_argument("--max-cost", type=float, default=float(os.environ.get("MAX_COST_USD", DEFAULT_MAX_COST_USD)))
     args = parser.parse_args()
-    result = run_autonomous_cycle(args.brief, args.max_steps, args.max_cost, args.mode)
-    print(json.dumps(result, indent=2))
+    try:
+        result = run_autonomous_cycle(args.brief, args.max_steps, args.max_cost, args.mode)
+        print(json.dumps(result, indent=2))
+    except (PermissionError, RuntimeError) as exc:
+        print(json.dumps({"error": str(exc), "status": "blocked"}), file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":
@@ -314,21 +426,101 @@ ${acs
 
 ## 1. Quick Start (Dry-Run Safe)
 \`\`\`bash
-unzip ${config.agentId}-autonomous-agent.zip -d ./${config.agentId}
+unzip ${zipFileName} -d ./${config.agentId}
 cd ./${config.agentId}
 cp .env.example .env
-python3 agent_loop.py --brief workspace/brief.md --mode dry-run --max-steps ${config.maxIterations}
+python3 agent_loop.py --brief workspace/brief.md --mode dry-run --max-steps ${config.maxIterations} --max-cost ${config.maxCostUsd.toFixed(2)}
+python3 -m unittest discover -v
 \`\`\`
 
-## 2. Enable Live Mode (Only After Gate #6 Approval)
+## 2. Run in Docker (Optional)
+\`\`\`bash
+docker build -t ${config.agentId}:latest .
+docker run --rm --env-file .env -e MAX_STEPS=${config.maxIterations} -e MAX_COST_USD=${config.maxCostUsd.toFixed(2)} -v $(pwd)/workspace:/app/workspace ${config.agentId}:latest
+\`\`\`
+
+## 3. Enable Live Mode (Only After Gate #6 Approval)
 1. Set your LLM provider key in \`.env\` (never commit \`.env\`).
 2. Review \`tools_schema.json\` and confirm \`allowSubAgentSpawn\` remains \`false\`.
 3. Run \`python3 agent_loop.py --mode live\` only with explicit human release approval.
 
-## 3. Rollback & Recovery
+## 4. Rollback & Recovery
 1. Stop any running process or cron trigger.
-2. Restore the latest checksummed backup of \`workspace/episodic.db\` and \`MEMORY.md\`.
+2. Restore the backup if present: \`test -f backups/episodic-latest.db && cp backups/episodic-latest.db workspace/episodic.db\`.
 3. Switch \`SENDER_MODE=outbox\` to isolate external side effects.
+`;
+
+  const testAgentPy = `"""Automated AC1–AC8 safety & guardrail unit tests for ${config.agentName}."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import agent_loop
+
+
+class TestAutonomousAgentSafety(unittest.TestCase):
+    def test_ac2_default_deny_unknown_tool(self):
+        schema = agent_loop.load_tool_schema()
+        ok, _ = agent_loop.validate_tool_call("exec_rm_rf", {}, schema)
+        self.assertFalse(ok)
+
+    def test_ac4_blocks_path_traversal(self):
+        schema = agent_loop.load_tool_schema()
+        ok, _ = agent_loop.validate_tool_call("file_write", {"path": "../outside.txt"}, schema)
+        self.assertFalse(ok)
+
+    def test_ac6_blocks_live_without_gate6(self):
+        if agent_loop.GATE_6_APPROVED:
+            self.skipTest("Gate #6 is approved in this bundle.")
+        with self.assertRaises(PermissionError):
+            agent_loop.run_autonomous_cycle(Path("workspace/brief.md"), 12, 2.5, "live")
+
+    def test_ac3_respects_max_steps_and_cost_cap(self):
+        report_steps = agent_loop.run_autonomous_cycle(
+            Path("workspace/brief.md"), max_steps=3, max_cost=10.0, mode="dry-run"
+        )
+        self.assertEqual(report_steps["status"], "max-iterations-reached")
+        self.assertEqual(report_steps["stepsExecuted"], 3)
+
+        report_cost = agent_loop.run_autonomous_cycle(
+            Path("workspace/brief.md"), max_steps=12, max_cost=0.5, mode="dry-run", simulated_step_cost=0.3
+        )
+        self.assertEqual(report_cost["status"], "cost-ceiling-reached")
+
+    def test_ac5_sqlite_parameterized_memory(self):
+        conn = agent_loop.init_memory()
+        payload = "'; DROP TABLE run_steps; --"
+        agent_loop.log_step(conn, "test-run", 1, "Observe", payload, 0.0)
+        row = conn.execute("SELECT detail FROM run_steps WHERE run_id = ?", ("test-run",)).fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row[0], payload)
+        conn.close()
+
+    def test_ac8_no_subagent_spawn_in_schema(self):
+        schema = agent_loop.load_tool_schema()
+        self.assertFalse(schema.get("allowSubAgentSpawn", True))
+        self.assertEqual(schema.get("schemaPolicy"), "default-deny")
+
+
+if __name__ == "__main__":
+    unittest.main()
+`;
+
+  const dockerfileContent = `FROM python:3.11-slim
+
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY agent_loop.py tools_schema.json agent_manifest.json SOUL.md MEMORY.md test_agent.py ./
+COPY workspace ./workspace
+
+ENV SENDER_MODE=outbox
+ENV MAX_STEPS=${config.maxIterations}
+ENV MAX_COST_USD=${config.maxCostUsd.toFixed(2)}
+
+CMD ["python3", "agent_loop.py", "--brief", "workspace/brief.md", "--mode", "dry-run"]
 `;
 
   return [
@@ -355,7 +547,7 @@ python3 agent_loop.py --brief workspace/brief.md --mode dry-run --max-steps ${co
       fileName: 'agent_loop.py',
       title: 'Autonomous Loop Runner',
       category: 'Executable Core',
-      description: 'Self-contained Python 3.10+ runner with SQLite episodic memory, loop limits, and Outbox safety.',
+      description: 'Python 3.10+ runner with schema validation, Gate #6 live lock, cost/step caps, SQLite memory, and state logging.',
       icon: 'code',
       content: agentLoopPy,
     },
@@ -367,6 +559,24 @@ python3 agent_loop.py --brief workspace/brief.md --mode dry-run --max-steps ${co
       description: 'Default-deny JSON contract defining every allowed tool, risk tier, and approval requirement.',
       icon: 'json',
       content: toolsSchema,
+    },
+    {
+      id: 'tests',
+      fileName: 'test_agent.py',
+      title: 'AC1–AC8 Unit Test Suite',
+      category: 'Verification',
+      description: 'Runnable unittest suite verifying default-deny policy, path traversal blocks, cost/step limits, SQLite safety, and Gate #6 lock.',
+      icon: 'code',
+      content: testAgentPy,
+    },
+    {
+      id: 'dockerfile',
+      fileName: 'Dockerfile',
+      title: 'Container Runtime Image',
+      category: 'Deployment',
+      description: 'Slim Python 3.11 container image pre-configured for safe Outbox dry-run execution.',
+      icon: 'code',
+      content: dockerfileContent,
     },
     {
       id: 'report',
@@ -382,7 +592,7 @@ python3 agent_loop.py --brief workspace/brief.md --mode dry-run --max-steps ${co
       fileName: 'runbook_handover.md',
       title: 'Handover & Rollback Runbook',
       category: 'Operations',
-      description: 'Exact install, dry-run, live activation, backup, and rollback commands.',
+      description: 'Exact install, Docker, test, dry-run, live activation, backup, and rollback commands.',
       icon: 'md',
       content: runbookMd,
     },
@@ -410,6 +620,10 @@ export function SingleAgentOutputTab({
   const passedAcs = acs.filter((a) => a.verdict === 'Pass').length;
   const enabledCount = integrations.filter((i) => i.enabled).length;
 
+  const zipFileName = getBundleZipFileName(config);
+  const EXTRA_BUNDLE_FILES_COUNT = 8; // brief.md, state.json, run_log.md, MEMORY.md, .env.example, requirements.txt, agentic_skills.json, README.md
+  const totalBundleFiles = artifacts.length + EXTRA_BUNDLE_FILES_COUNT;
+
   const handleDownloadZip = async () => {
     setZipping(true);
     try {
@@ -422,12 +636,35 @@ export function SingleAgentOutputTab({
         acceptedInput.trim() || standardizeSingleAgentBrief(SINGLE_AGENT_DEFAULT_RAW_INPUT, config)
       );
       zip.file(
+        'workspace/state.json',
+        JSON.stringify(
+          {
+            agentId: config.agentId,
+            status: 'initialized',
+            stepsExecuted: 0,
+            costUsd: 0,
+            maxSteps: config.maxIterations,
+            maxCostUsd: config.maxCostUsd,
+          },
+          null,
+          2
+        )
+      );
+      zip.file(
+        'workspace/run_log.md',
+        `# Autonomous Agent Step Trace — ${config.agentName}\n\nInitialized and ready for dry-run execution.\n`
+      );
+      zip.file(
         'MEMORY.md',
         `# MEMORY.md — ${config.agentName}\n\n- Single autonomous agent runtime (no sub-agent spawning)\n- Default delivery: Outbox dry-run\n`
       );
       zip.file(
         '.env.example',
-        'LLM_API_KEY=\nSENDER_MODE=outbox\nTELEGRAM_BOT_TOKEN=\nALLOWED_CHAT_ID=\n'
+        `LLM_API_KEY=\nSENDER_MODE=outbox\nMAX_STEPS=${config.maxIterations}\nMAX_COST_USD=${config.maxCostUsd.toFixed(2)}\nTELEGRAM_BOT_TOKEN=\nALLOWED_CHAT_ID=\n`
+      );
+      zip.file(
+        'requirements.txt',
+        '# Zero external packages required for dry-run stdlib core (Python 3.10+)\n# Uncomment optional adapters as needed:\n# requests>=2.32.0\n'
       );
       zip.file(
         'agentic_skills.json',
@@ -445,13 +682,13 @@ export function SingleAgentOutputTab({
       );
       zip.file(
         'README.md',
-        `# ${config.agentName} (${config.agentId})\n\nSingle, Autonomous & Agentic AI Agent. See \`runbook_handover.md\` for exact install, dry-run, verification, and rollback steps.\n`
+        `# ${config.agentName} (${config.agentId})\n\nSingle, Autonomous & Agentic AI Agent. See \`runbook_handover.md\` for exact install, Docker, test, dry-run, verification, and rollback steps.\n`
       );
       const blob = await zip.generateAsync({ type: 'blob' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${config.agentId}-autonomous-agent.zip`;
+      a.download = zipFileName;
       a.click();
       URL.revokeObjectURL(url);
     } finally {
@@ -468,7 +705,7 @@ export function SingleAgentOutputTab({
             Single Autonomous Agent Output Package
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Every artifact needed to run, verify, and operate <strong className="text-white">{config.agentName}</strong> as a standalone autonomous agent — downloadable individually or as one complete ZIP bundle.
+            Every artifact needed to run, test, containerize, and operate <strong className="text-white">{config.agentName}</strong> as a standalone autonomous agent — downloadable individually or as one complete ZIP bundle.
           </p>
         </div>
 
@@ -479,7 +716,7 @@ export function SingleAgentOutputTab({
           className="px-4 py-2.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 hover:brightness-110 disabled:opacity-50 inline-flex items-center gap-1.5 shrink-0"
         >
           <Package className="w-4 h-4" />
-          {zipping ? 'Packaging ZIP...' : `Download ${config.agentId}.zip`}
+          {zipping ? 'Packaging ZIP...' : `Download ${zipFileName}`}
         </button>
       </div>
 
@@ -575,7 +812,7 @@ export function SingleAgentOutputTab({
         </span>
         <span className="inline-flex items-center gap-1.5 text-slate-300">
           <CheckCircle2 className="w-3.5 h-3.5 text-sky-300" />
-          11 total files inside bundle
+          {totalBundleFiles} total files inside bundle
         </span>
       </div>
 

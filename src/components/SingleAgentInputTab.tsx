@@ -164,6 +164,8 @@ function computeChangedLines(original: string, enhanced: string) {
 
 interface SingleAgentInputTabProps {
   config: SingleAgentConfig;
+  rawInput: string;
+  onChangeRawInput: (text: string) => void;
   onUpdateConfig: (patch: Partial<SingleAgentConfig>) => void;
   acceptedText: string;
   onAccepted: (text: string) => void;
@@ -186,6 +188,8 @@ function loadVersions(): SingleAgentInputVersion[] {
 
 export function SingleAgentInputTab({
   config,
+  rawInput,
+  onChangeRawInput,
   onUpdateConfig,
   acceptedText,
   onAccepted,
@@ -197,30 +201,41 @@ export function SingleAgentInputTab({
     [config.enabledSkills]
   );
 
-  const [rawInput, setRawInput] = useState(SINGLE_AGENT_DEFAULT_RAW_INPUT);
   const [analysis, setAnalysis] = useState<AgenticInputAnalysis>(() =>
-    runAgenticInputSkills(SINGLE_AGENT_DEFAULT_RAW_INPUT, config, activeSkills)
+    runAgenticInputSkills(rawInput, config, activeSkills)
   );
   const [enhancedDraft, setEnhancedDraft] = useState(() => {
     if (acceptedText) return acceptedText;
-    const initAnalysis = runAgenticInputSkills(SINGLE_AGENT_DEFAULT_RAW_INPUT, config, activeSkills);
-    return standardizeSingleAgentBrief(SINGLE_AGENT_DEFAULT_RAW_INPUT, config, initAnalysis);
+    const initAnalysis = runAgenticInputSkills(rawInput, config, activeSkills);
+    return standardizeSingleAgentBrief(rawInput, config, initAnalysis);
   });
 
   // Animated agentic skills execution state
   const [pipelineRunning, setPipelineRunning] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
   const [runningSkillIdx, setRunningSkillIdx] = useState<number>(-1);
   const [completedSkillIds, setCompletedSkillIds] = useState<string[]>(activeSkills);
 
   const [isEditing, setIsEditing] = useState(false);
   const [showDiff, setShowDiff] = useState(true);
   const [versions, setVersions] = useState<SingleAgentInputVersion[]>(() => loadVersions());
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; tone: 'success' | 'info' } | null>(null);
 
-  const flashNotice = (msg: string) => {
-    setNotice(msg);
-    window.setTimeout(() => setNotice(null), 2800);
+  const flashNotice = (text: string, tone: 'success' | 'info' = 'success') => {
+    setNotice({ text, tone });
+    window.setTimeout(() => setNotice(null), 3600);
   };
+
+  // Keep draft & analysis aligned when user changes core config parameters (unless actively editing)
+  useEffect(() => {
+    if (pipelineRunning || aiLoading || isEditing) return;
+    const nextAnalysis = runAgenticInputSkills(rawInput, config, activeSkills);
+    setAnalysis((prev) => (prev.source === 'gemini' ? prev : nextAnalysis));
+    if (!acceptedText) {
+      setEnhancedDraft(standardizeSingleAgentBrief(rawInput, config, nextAnalysis));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config.agentName, config.agentId, config.autonomyMode, config.maxIterations, config.maxCostUsd, config.approvalPolicy]);
 
   // Sequentially execute active agentic skills for visible feedback
   useEffect(() => {
@@ -241,7 +256,7 @@ export function SingleAgentInputTab({
       setPipelineRunning(false);
       setRunningSkillIdx(-1);
       flashNotice(
-        `Applied ${orderedIds.length} agentic skills — Readiness score ${nextAnalysis.score.overall}%.`
+        `Applied ${orderedIds.length} local heuristic skills — Readiness score ${nextAnalysis.score.overall}%.`
       );
       return;
     }
@@ -250,7 +265,7 @@ export function SingleAgentInputTab({
     const timer = window.setTimeout(() => {
       setCompletedSkillIds((prev) => (prev.includes(currentId) ? prev : [...prev, currentId]));
       setRunningSkillIdx((idx) => idx + 1);
-    }, 340);
+    }, 300);
     return () => window.clearTimeout(timer);
   }, [pipelineRunning, runningSkillIdx, activeSkills, rawInput, config]);
 
@@ -260,12 +275,13 @@ export function SingleAgentInputTab({
       ? activeSkills.filter((x) => x !== id)
       : [...activeSkills, id];
     if (next.length === 0) {
-      flashNotice('Keep at least one agentic skill active.');
+      flashNotice('Keep at least one agentic skill active.', 'info');
       return;
     }
     onUpdateConfig({ enabledSkills: next });
     const nextAnalysis = runAgenticInputSkills(rawInput, { ...config, enabledSkills: next }, next);
     setAnalysis(nextAnalysis);
+    setEnhancedDraft(standardizeSingleAgentBrief(rawInput, { ...config, enabledSkills: next }, nextAnalysis));
     setCompletedSkillIds(next);
   };
 
@@ -273,6 +289,116 @@ export function SingleAgentInputTab({
     setCompletedSkillIds([]);
     setRunningSkillIdx(0);
     setPipelineRunning(true);
+  };
+
+  const handleEnhanceWithAi = async () => {
+    if (!rawInput.trim()) {
+      flashNotice('Enter a mission brief first before running AI analysis.', 'info');
+      return;
+    }
+    setAiLoading(true);
+    try {
+      const res = await fetch('/api/single-agent/enhance-brief', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rawInput,
+          config: {
+            agentName: config.agentName,
+            agentId: config.agentId,
+            autonomyMode: config.autonomyMode,
+            maxIterations: config.maxIterations,
+            maxCostUsd: config.maxCostUsd,
+            approvalPolicy: config.approvalPolicy,
+          },
+          enabledSkills: activeSkills,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const fallback = runAgenticInputSkills(rawInput, config, activeSkills);
+        setAnalysis(fallback);
+        setEnhancedDraft(standardizeSingleAgentBrief(rawInput, config, fallback));
+        setCompletedSkillIds(activeSkills);
+        flashNotice(
+          `${data?.error || 'AI unavailable'} Applied local heuristics instead (${fallback.score.overall}%).`,
+          'info'
+        );
+        return;
+      }
+
+      const aiFindings = [
+        {
+          skillId: 'intent-decomposer',
+          skillName: 'Goal & Intent Decomposer',
+          status: (data.objectives?.length ? 'applied' : 'warning') as 'applied' | 'warning',
+          summary: `Gemini decomposed ${data.objectives?.length || 0} ordered sub-goals.`,
+          items: data.objectives || [],
+        },
+        {
+          skillId: 'constraint-extractor',
+          skillName: 'Constraint & Guardrail Extractor',
+          status: 'applied' as const,
+          summary: `Extracted ${data.constraints?.length || 0} enforceable guardrails.`,
+          items: data.constraints || [],
+        },
+        {
+          skillId: 'ambiguity-resolver',
+          skillName: 'Ambiguity & Gap Detector',
+          status: (data.ambiguities?.length ? 'warning' : 'applied') as 'applied' | 'warning',
+          summary: data.ambiguities?.length
+            ? `Identified ${data.ambiguities.length} gap(s) with resolutions.`
+            : 'No major ambiguities found.',
+          items: data.ambiguities?.length ? data.ambiguities : ['Brief is specific and unambiguous.'],
+        },
+        {
+          skillId: 'tool-skill-mapper',
+          skillName: 'Tool & Capability Mapper',
+          status: 'applied' as const,
+          summary: `Mapped ${data.detectedTools?.length || 0} least-privilege tool(s).`,
+          items: data.detectedTools || [],
+        },
+        {
+          skillId: 'acceptance-synthesizer',
+          skillName: 'AC & Test Criteria Synthesizer',
+          status: 'applied' as const,
+          summary: `Synthesized ${data.synthesizedAcs?.length || 0} acceptance criteria (AC1–AC8).`,
+          items: data.synthesizedAcs || [],
+        },
+        {
+          skillId: 'self-critique-refiner',
+          skillName: 'Self-Critique & Refinement Loop',
+          status: (data.score?.overall >= 80 ? 'applied' : 'warning') as 'applied' | 'warning',
+          summary: `Gemini readiness score: ${data.score?.overall ?? 0}%.`,
+          items: data.critiqueNotes || [],
+        },
+      ].filter((f) => activeSkills.includes(f.skillId));
+
+      setAnalysis({
+        score: data.score,
+        findings: aiFindings,
+        objectives: data.objectives || [],
+        constraints: data.constraints || [],
+        ambiguities: data.ambiguities || [],
+        detectedTools: data.detectedTools || [],
+        synthesizedAcs: data.synthesizedAcs || [],
+        critiqueNotes: data.critiqueNotes || [],
+        ranAt: data.ranAt || new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        source: 'gemini',
+      });
+      setEnhancedDraft(data.enhancedSpec);
+      setCompletedSkillIds(activeSkills);
+      setIsEditing(false);
+      flashNotice(`Enhanced with Gemini AI (${data.model || 'gemini-helium'}) — Readiness ${data.score.overall}%.`);
+    } catch {
+      const fallback = runAgenticInputSkills(rawInput, config, activeSkills);
+      setAnalysis(fallback);
+      setEnhancedDraft(standardizeSingleAgentBrief(rawInput, config, fallback));
+      setCompletedSkillIds(activeSkills);
+      flashNotice(`Could not reach AI endpoint. Applied local heuristics (${fallback.score.overall}%).`, 'info');
+    } finally {
+      setAiLoading(false);
+    }
   };
 
   const diffRows = useMemo(
@@ -455,24 +581,44 @@ export function SingleAgentInputTab({
             </p>
           </div>
 
-          <button
-            type="button"
-            disabled={pipelineRunning}
-            onClick={handleRunAgenticSkills}
-            className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-violet-600 via-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-60 inline-flex items-center gap-1.5 shrink-0"
-          >
-            {pipelineRunning ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                Applying Skills ({Math.min(runningSkillIdx + 1, orderedActiveIds.length)}/{orderedActiveIds.length})...
-              </>
-            ) : (
-              <>
-                <Play className="w-3.5 h-3.5" />
-                Run Agentic Skills on Input
-              </>
-            )}
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={pipelineRunning || aiLoading}
+              onClick={handleEnhanceWithAi}
+              className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-violet-600 via-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-60 inline-flex items-center gap-1.5"
+            >
+              {aiLoading ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Enhancing with AI...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Enhance with AI
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={pipelineRunning || aiLoading}
+              onClick={handleRunAgenticSkills}
+              className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#0e1f44] border border-sky-400/35 text-sky-100 hover:bg-[#132d63] disabled:opacity-60 inline-flex items-center gap-1.5"
+            >
+              {pipelineRunning ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Scanning ({Math.min(runningSkillIdx + 1, orderedActiveIds.length)}/{orderedActiveIds.length})...
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5" />
+                  Quick Heuristic Scan
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -563,15 +709,23 @@ export function SingleAgentInputTab({
             <p className="text-2xl font-bold text-emerald-300 tabular-nums leading-tight">
               {analysis.score.overall}%
             </p>
-            <p className="text-[10px] font-mono text-slate-500">Ran {analysis.ranAt}</p>
+            <p className="text-[10px] font-mono text-slate-400">
+              {analysis.source === 'gemini' ? 'Gemini AI' : 'Local Heuristics'} · {analysis.ranAt}
+            </p>
           </div>
         </div>
       </section>
 
       {notice && (
-        <div className="rounded-xl bg-emerald-500/15 border border-emerald-400/35 px-4 py-2.5 text-xs text-emerald-200 flex items-center gap-2">
+        <div
+          className={`rounded-xl px-4 py-2.5 text-xs flex items-center gap-2 border ${
+            notice.tone === 'info'
+              ? 'bg-sky-500/15 border-sky-400/35 text-sky-200'
+              : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+          }`}
+        >
           <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{notice}</span>
+          <span>{notice.text}</span>
         </div>
       )}
 
@@ -587,7 +741,15 @@ export function SingleAgentInputTab({
             </div>
             <button
               type="button"
-              onClick={() => setRawInput(SINGLE_AGENT_DEFAULT_RAW_INPUT)}
+              onClick={() => {
+                onChangeRawInput(SINGLE_AGENT_DEFAULT_RAW_INPUT);
+                const nextAnalysis = runAgenticInputSkills(SINGLE_AGENT_DEFAULT_RAW_INPUT, config, activeSkills);
+                setAnalysis(nextAnalysis);
+                setEnhancedDraft(standardizeSingleAgentBrief(SINGLE_AGENT_DEFAULT_RAW_INPUT, config, nextAnalysis));
+                setCompletedSkillIds(activeSkills);
+                setIsEditing(false);
+                flashNotice('Restored default mission brief and refreshed analysis.', 'info');
+              }}
               className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1 shrink-0"
             >
               <RotateCcw className="w-3 h-3" /> Reset Sample
@@ -597,19 +759,19 @@ export function SingleAgentInputTab({
           <textarea
             rows={13}
             value={rawInput}
-            onChange={(e) => setRawInput(e.target.value)}
+            onChange={(e) => onChangeRawInput(e.target.value)}
             placeholder="Describe the single, autonomous & agentic AI agent you want to build..."
             className="w-full flex-1 rounded-xl bg-[#07122a] border border-white/15 p-3.5 text-xs font-mono leading-relaxed text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <span className="text-[11px] text-slate-400 tabular-nums">
-              {rawInput.trim().split(/\s+/).filter(Boolean).length} words · immutable source record
+              {rawInput.trim().split(/\s+/).filter(Boolean).length} words · persisted locally
             </span>
             <button
               type="button"
-              disabled={pipelineRunning}
-              onClick={handleRunAgenticSkills}
+              disabled={pipelineRunning || aiLoading}
+              onClick={handleEnhanceWithAi}
               className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-50 inline-flex items-center gap-1.5"
             >
               <Sparkles className="w-3.5 h-3.5" />
@@ -834,10 +996,12 @@ export function SingleAgentInputTab({
                 key={v.id}
                 type="button"
                 onClick={() => {
-                  setRawInput(v.original);
+                  onChangeRawInput(v.original);
                   setEnhancedDraft(v.enhanced);
+                  setAnalysis(runAgenticInputSkills(v.original, config, activeSkills));
+                  setCompletedSkillIds(activeSkills);
                   setIsEditing(false);
-                  flashNotice(`Restored ${v.label} (${v.timestamp}).`);
+                  flashNotice(`Restored ${v.label} (${v.timestamp}) and refreshed scorecard.`, 'info');
                 }}
                 className="text-left rounded-xl bg-[#07122a] border border-white/[0.08] hover:border-sky-400/40 p-3 transition-colors"
               >

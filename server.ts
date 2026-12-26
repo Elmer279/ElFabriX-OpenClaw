@@ -344,6 +344,173 @@ Strict rules:
     }
   });
 
+  // AI-Powered Single Autonomous Agent Brief Enhancer (Tab A: Agent Brief)
+  app.post('/api/single-agent/enhance-brief', async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server. Using local heuristics instead.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      rawInput?: unknown;
+      config?: Record<string, unknown>;
+      enabledSkills?: unknown;
+    };
+
+    const rawInput = typeof body.rawInput === 'string' ? body.rawInput.trim() : '';
+    if (!rawInput || rawInput.length > 8000) {
+      res.status(400).json({ error: 'Please provide between 1 and 8,000 characters for the agent brief.' });
+      return;
+    }
+
+    const cfg = body.config && typeof body.config === 'object' ? body.config : {};
+    const agentName = typeof cfg.agentName === 'string' ? cfg.agentName.slice(0, 100) : 'Autonomous Desk Agent';
+    const agentId = typeof cfg.agentId === 'string' ? cfg.agentId.slice(0, 100) : 'autonomous-desk-agent';
+    const autonomyMode = typeof cfg.autonomyMode === 'string' ? cfg.autonomyMode.slice(0, 60) : 'Autonomous w/ Guardrails';
+    const maxIterations = typeof cfg.maxIterations === 'number' && Number.isFinite(cfg.maxIterations) ? Math.min(50, Math.max(3, Math.round(cfg.maxIterations))) : 12;
+    const maxCostUsd = typeof cfg.maxCostUsd === 'number' && Number.isFinite(cfg.maxCostUsd) ? Math.min(100, Math.max(0.25, cfg.maxCostUsd)) : 2.5;
+    const approvalPolicy = typeof cfg.approvalPolicy === 'string' ? cfg.approvalPolicy.slice(0, 80) : 'Always Ask Before Side Effects';
+    const enabledSkills = Array.isArray(body.enabledSkills)
+      ? body.enabledSkills.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 10)
+      : [];
+
+    const systemInstruction = `You are a Principal AI Agent Architect specializing in SINGLE, self-contained autonomous agents (strictly zero sub-agent spawning).
+Analyze the user's raw brief and configuration, apply the enabled agentic input skills, and return a concrete, testable, security-hardened specification.
+Rules:
+1. Never propose spawning peer or child sub-agents.
+2. Map detected tools exclusively to the 6 internal modules: core.planner, core.memory, core.tool_router, core.executor, core.self_critic, core.reporter.
+3. Synthesize ALL 8 acceptance criteria (AC1 through AC8): AC1 Goal Plan, AC2 Schema Gate, AC3 Loop/Cost Cap, AC4 Sandbox, AC5 Persistent Memory, AC6 Approval Gate, AC7 Error Recovery, AC8 Standalone Output Bundle.
+4. Score clarity, testability, safety, readiness, and overall honestly from 0 to 100 based on the brief's real specificity.
+5. Format enhancedSpec cleanly in plain text sections: Title, Executive Summary, Standardized Mission Requirements, Decomposed Sub-Goals, Enforceable Guardrails, Mapped Least-Privilege Tools, Acceptance Criteria (AC1–AC8), Ambiguity Resolutions, and AI Recommendations (Optional).
+6. Output strictly valid JSON matching the schema.`;
+
+    const promptText = [
+      `AGENT CONFIGURATION:`,
+      `- Name: ${agentName} (${agentId})`,
+      `- Autonomy Mode: ${autonomyMode}`,
+      `- Max Iterations: ${maxIterations}`,
+      `- Cost Cap: $${maxCostUsd.toFixed(2)} USD`,
+      `- Approval Policy: ${approvalPolicy}`,
+      `- Enabled Skills: ${enabledSkills.join(', ') || 'all 6 default skills'}`,
+      ``,
+      `RAW MISSION BRIEF:`,
+      rawInput,
+    ].join('\n');
+
+    const schema = {
+      type: 'object',
+      properties: {
+        score: {
+          type: 'object',
+          properties: {
+            clarity: { type: 'integer' },
+            testability: { type: 'integer' },
+            safety: { type: 'integer' },
+            readiness: { type: 'integer' },
+            overall: { type: 'integer' },
+          },
+          required: ['clarity', 'testability', 'safety', 'readiness', 'overall'],
+        },
+        objectives: { type: 'array', items: { type: 'string' } },
+        constraints: { type: 'array', items: { type: 'string' } },
+        ambiguities: { type: 'array', items: { type: 'string' } },
+        detectedTools: { type: 'array', items: { type: 'string' } },
+        synthesizedAcs: { type: 'array', items: { type: 'string' } },
+        critiqueNotes: { type: 'array', items: { type: 'string' } },
+        enhancedSpec: { type: 'string' },
+      },
+      required: [
+        'score',
+        'objectives',
+        'constraints',
+        'ambiguities',
+        'detectedTools',
+        'synthesizedAcs',
+        'critiqueNotes',
+        'enhancedSpec',
+      ],
+    };
+
+    const ai = getGeminiClient(apiKey);
+    const runCall = async () =>
+      ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        input: promptText,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
+        },
+      });
+
+    try {
+      let interaction;
+      try {
+        interaction = await runCall();
+      } catch (firstErr: any) {
+        const status = Number(firstErr?.status ?? firstErr?.code ?? 0);
+        if (status === 429 || (status >= 500 && status < 600)) {
+          await new Promise((resolve) => setTimeout(resolve, 900));
+          interaction = await runCall();
+        } else {
+          throw firstErr;
+        }
+      }
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'The AI returned an empty brief analysis. Please try again.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson) as Record<string, any>;
+      if (!parsed || typeof parsed.enhancedSpec !== 'string' || !parsed.score) {
+        res.status(502).json({ error: 'The AI response did not match the expected schema.' });
+        return;
+      }
+
+      const clampScore = (v: unknown) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
+      const cleanList = (arr: unknown, limit = 10) =>
+        Array.isArray(arr)
+          ? arr.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim().slice(0, 400)).slice(0, limit)
+          : [];
+
+      const score = {
+        clarity: clampScore(parsed.score.clarity),
+        testability: clampScore(parsed.score.testability),
+        safety: clampScore(parsed.score.safety),
+        readiness: clampScore(parsed.score.readiness),
+        overall: clampScore(parsed.score.overall),
+      };
+
+      logActivity('Single-agent brief enhanced', `${agentId} · ${score.overall}% readiness`, 'route', 'Gemini AI');
+      persistState();
+
+      res.json({
+        source: 'gemini',
+        model: 'gemini-helium',
+        score,
+        objectives: cleanList(parsed.objectives, 8),
+        constraints: cleanList(parsed.constraints, 10),
+        ambiguities: cleanList(parsed.ambiguities, 10),
+        detectedTools: cleanList(parsed.detectedTools, 12),
+        synthesizedAcs: cleanList(parsed.synthesizedAcs, 8),
+        critiqueNotes: cleanList(parsed.critiqueNotes, 8),
+        enhancedSpec: parsed.enhancedSpec.trim().slice(0, 16000),
+        ranAt: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to enhance single-agent brief.';
+      const status = Number(err?.status ?? 502);
+      res.status(status >= 400 && status < 600 ? status : 502).json({ error: msg });
+    }
+  });
+
   // AI-Powered Store Deploy Messaging Agent for App Project Application (Tab G: Store Deploy)
   app.post('/api/mobile/deploy-agent/message', async (req: Request, res: Response) => {
     const apiKey = process.env.GEMINI_API_KEY;
@@ -823,6 +990,7 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
     try {
       const parsed = new URL(raw.trim());
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+      if (parsed.username || parsed.password) return null;
       const host = parsed.hostname.toLowerCase();
       if (
         host === 'localhost' ||
@@ -834,7 +1002,8 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
         /^10\./.test(host) ||
         /^192\.168\./.test(host) ||
         /^169\.254\./.test(host) ||
-        /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+        /^\[?(fe80:|fc|fd|::)/i.test(host)
       ) {
         return null;
       }
@@ -1190,6 +1359,398 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
       });
     } catch (err: any) {
       const msg = err?.message || 'Project Scout failed to search and synthesize projects.';
+      const status = Number(err?.status ?? 502);
+      res.status(status >= 400 && status < 600 ? status : 502).json({
+        error: msg,
+      });
+    }
+  });
+
+  // Separate Single-Agent Discovery Scout: searches & scrapes the live web for unique autonomous agents
+  // or hybrid combinations of multiple multi-agent apps consolidated into ONE cohesive Agent
+  app.post('/api/single-agent/scout-agents', async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY2 || process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({
+        error:
+          'No Gemini API key is configured on the server. Please add GEMINI_API_KEY or GEMINI_API_KEY2 in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      query?: unknown;
+      mode?: unknown;
+      focus?: unknown;
+      count?: unknown;
+      targetUrls?: unknown;
+      existingNames?: unknown;
+    };
+
+    const query = typeof body.query === 'string' ? body.query.trim().slice(0, 300) : '';
+    const focus = typeof body.focus === 'string' ? body.focus.trim().slice(0, 80) : '';
+    const mode: 'mixed' | 'unique' | 'hybrid' =
+      body.mode === 'unique' || body.mode === 'hybrid' ? body.mode : 'mixed';
+    const rawCount = typeof body.count === 'number' ? Math.round(body.count) : 3;
+    const count = Math.min(5, Math.max(1, Number.isFinite(rawCount) ? rawCount : 3));
+
+    const safeTargetUrls = Array.isArray(body.targetUrls)
+      ? Array.from(
+          new Set(
+            body.targetUrls
+              .filter((u): u is string => typeof u === 'string')
+              .map(toSafePublicHttpUrl)
+              .filter((u): u is string => Boolean(u))
+          )
+        ).slice(0, 8)
+      : [];
+
+    const existingNames = Array.isArray(body.existingNames)
+      ? body.existingNames
+          .filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+          .map((n) => n.trim().slice(0, 100))
+          .slice(0, 60)
+      : [];
+
+    const ai = getGeminiClient(apiKey);
+
+    const retryOnTransient = async <T,>(fn: () => Promise<T>): Promise<T> => {
+      try {
+        return await fn();
+      } catch (firstErr: any) {
+        const status = Number(firstErr?.status ?? firstErr?.code ?? 0);
+        if (status === 429 || (status >= 500 && status < 600)) {
+          await new Promise((resolve) => setTimeout(resolve, 900));
+          return await fn();
+        }
+        throw firstErr;
+      }
+    };
+
+    try {
+      const researchTools: Array<{ type: 'google_search' } | { type: 'url_context' }> = [
+        { type: 'google_search' },
+        ...(safeTargetUrls.length > 0 ? [{ type: 'url_context' as const }] : []),
+      ];
+
+      const topicParts = [
+        query ||
+          'autonomous single-agent AI tools, open-source agent projects GitHub, and multi-agent AI apps that can be consolidated into one unified autonomous agent',
+        focus ? `focus area: ${focus}` : '',
+      ].filter(Boolean);
+
+      const researchPrompt = [
+        `Search the live web thoroughly for real, current autonomous AI agent projects, open-source repositories, and multi-agent workflow systems related to: ${topicParts.join(' | ')}.`,
+        safeTargetUrls.length > 0
+          ? `\nAlso read and scrape concrete capabilities, tools, memory patterns, and workflows from these specific web pages:\n${safeTargetUrls.map((u) => `- ${u}`).join('\n')}`
+          : '',
+        `\nEvaluate BOTH:`,
+        `1. Unique standalone single-agent projects worth running as one autonomous runtime.`,
+        `2. Hybrid combinations of 2–3 distinct multi-agent apps whose roles can be unified and integrated inside ONE cohesive single Agent (shared memory, single tool-calling loop, internal planner/critic pass).`,
+        `Summarize at least ${Math.max(4, count + 2)} distinct findings with concrete technical details and source links.`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const researchInteraction = await retryOnTransient(() =>
+        ai.interactions.create({
+          model: 'gemini-helium',
+          system_instruction:
+            'You are the Agent Discovery Scout Web Researcher. Search and scrape the live web for autonomous AI agent projects and multi-agent systems that can be integrated into a single cohesive Agent runtime. Cite sources accurately and focus on practical, buildable ideas.',
+          input: researchPrompt,
+          tools: researchTools,
+          store: false,
+        })
+      );
+
+      const researchSummary = researchInteraction.output_text?.trim() || '';
+      const sourcesByUrl = new Map<string, { title: string; url: string }>();
+
+      for (const step of researchInteraction.steps ?? []) {
+        if (step.type === 'model_output') {
+          for (const block of step.content ?? []) {
+            if (block.type === 'text') {
+              for (const ann of block.annotations ?? []) {
+                if (ann.type === 'url_citation' && ann.url) {
+                  const safeUrl = toSafePublicHttpUrl(ann.url);
+                  if (safeUrl && !sourcesByUrl.has(safeUrl)) {
+                    const hostFallback = (() => {
+                      try {
+                        return new URL(safeUrl).hostname.replace(/^www\./, '');
+                      } catch {
+                        return 'Web Source';
+                      }
+                    })();
+                    sourcesByUrl.set(safeUrl, {
+                      url: safeUrl,
+                      title: (ann.title || hostFallback).trim().slice(0, 100),
+                    });
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      for (const u of safeTargetUrls) {
+        if (!sourcesByUrl.has(u)) {
+          try {
+            sourcesByUrl.set(u, { url: u, title: new URL(u).hostname.replace(/^www\./, '') });
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      const webSources = Array.from(sourcesByUrl.values()).slice(0, 16);
+
+      if (!researchSummary && webSources.length === 0) {
+        res.status(502).json({
+          error:
+            'Web search returned no usable autonomous agent findings. Try broadening your topic or adding a target URL.',
+        });
+        return;
+      }
+
+      const modeRule =
+        mode === 'unique'
+          ? `Every proposal MUST have kind: "unique" — a standalone, original single autonomous Agent project.`
+          : mode === 'hybrid'
+          ? `Every proposal MUST have kind: "hybrid" — a hybrid combination merging 2 or 3 multi-agent apps into ONE single cohesive Agent (populate combinedFrom with the exact source multi-agent apps being unified).`
+          : `Include a smart mix of BOTH kind: "unique" standalone single-agent innovations AND kind: "hybrid" combinations unifying 2 or 3 multi-agent apps into ONE cohesive Agent.`;
+
+      const synthesisSchema = {
+        type: 'object',
+        properties: {
+          searchSummary: {
+            type: 'string',
+            description:
+              'One concise sentence summarizing what live web sources and consolidation patterns were scraped.',
+          },
+          agents: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                name: {
+                  type: 'string',
+                  description: 'Crisp single-agent application name (3-60 chars)',
+                },
+                kind: { type: 'string', enum: ['unique', 'hybrid'] },
+                description: {
+                  type: 'string',
+                  description:
+                    'Clear 2-4 sentence description explaining the problem solved, how the single autonomous Agent runs end-to-end, its tool loop, and real-world value.',
+                },
+                combinedFrom: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description:
+                    'For hybrid proposals, list 2-3 source multi-agent apps/patterns being unified into one Agent. Empty array for unique proposals.',
+                },
+                consolidationStrategy: {
+                  type: 'string',
+                  description:
+                    'One concise sentence describing how multiple multi-agent roles collapse into one unified Agent (single loop, shared episodic memory, internal self-check).',
+                },
+                workflowName: {
+                  type: 'string',
+                  description:
+                    'Concise single-agent loop label (e.g. Observe -> Plan -> Act -> Verify)',
+                },
+                suggestedCapabilities: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: '3-5 unified internal tools/skills absorbed by this single Agent',
+                },
+                estimatedBudgetUsd: {
+                  type: 'integer',
+                  description: 'Realistic monthly operational budget in USD (between 300 and 4500)',
+                },
+                sourceUrls: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description:
+                    '1-3 relevant URLs copied verbatim from the provided WEB SOURCES list.',
+                },
+              },
+              required: [
+                'name',
+                'kind',
+                'description',
+                'combinedFrom',
+                'consolidationStrategy',
+                'workflowName',
+                'suggestedCapabilities',
+                'estimatedBudgetUsd',
+                'sourceUrls',
+              ],
+            },
+          },
+        },
+        required: ['searchSummary', 'agents'],
+      };
+
+      const synthesisInput = [
+        `USER SEARCH FOCUS: ${query || 'Open discovery for unique single agents and multi-agent apps unified into one Agent'}`,
+        focus ? `DOMAIN LENS: ${focus}` : '',
+        `REQUESTED COUNT: Exactly ${count} proposals`,
+        `MODE RULE: ${modeRule}`,
+        existingNames.length > 0
+          ? `EXISTING APPLICATIONS IN LIST (DO NOT DUPLICATE OR CLOSELY REPHRASE):\n${existingNames.map((n) => `- ${n}`).join('\n')}`
+          : '',
+        '',
+        'LIVE WEB RESEARCH & SCRAPED FINDINGS:',
+        researchSummary.slice(0, 14000),
+        '',
+        webSources.length > 0
+          ? `VERIFIED WEB SOURCES (copy relevant URLs verbatim into sourceUrls):\n${webSources.map((s) => `- ${s.title}: ${s.url}`).join('\n')}`
+          : 'VERIFIED WEB SOURCES: None attached.',
+        '',
+        `Return strictly valid JSON with exactly ${count} proposals designed to run as ONE integrated Agent. Every proposal MUST include a clear 2-4 sentence description and a concise consolidationStrategy.`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const synthesisInteraction = await retryOnTransient(() =>
+        ai.interactions.create({
+          model: 'gemini-helium',
+          system_instruction:
+            'You are the Agent Discovery Scout for the Single Autonomous Agent studio. Synthesize live web research into buildable, distinctive single-agent applications—including hybrid combinations that unify multiple multi-agent apps into ONE cohesive Agent. Never duplicate existing portfolio items. Never invent fake URLs—only cite URLs present in the VERIFIED WEB SOURCES list.',
+          input: synthesisInput,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: synthesisSchema,
+          },
+        })
+      );
+
+      const rawJson = synthesisInteraction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({
+          error: 'Agent Discovery Scout returned an empty synthesis response. Please try again.',
+        });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson) as {
+        searchSummary?: string;
+        agents?: Array<{
+          name?: string;
+          kind?: string;
+          description?: string;
+          combinedFrom?: string[];
+          consolidationStrategy?: string;
+          workflowName?: string;
+          suggestedCapabilities?: string[];
+          estimatedBudgetUsd?: number;
+          sourceUrls?: string[];
+        }>;
+      };
+
+      const validSourceMap = new Map(webSources.map((s) => [s.url, s]));
+      const existingLower = new Set(existingNames.map((n) => n.toLowerCase()));
+
+      const sanitizedAgents = (Array.isArray(parsed.agents) ? parsed.agents : [])
+        .map((p, idx) => {
+          const name = typeof p.name === 'string' ? p.name.trim().slice(0, 80) : '';
+          const description = typeof p.description === 'string' ? p.description.trim() : '';
+          if (!name || !description || existingLower.has(name.toLowerCase())) return null;
+          existingLower.add(name.toLowerCase());
+
+          const kind: 'unique' | 'hybrid' =
+            mode === 'unique'
+              ? 'unique'
+              : mode === 'hybrid'
+              ? 'hybrid'
+              : p.kind === 'hybrid'
+              ? 'hybrid'
+              : 'unique';
+
+          const combinedFrom = Array.isArray(p.combinedFrom)
+            ? p.combinedFrom
+                .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+                .map((c) => c.trim().slice(0, 80))
+                .slice(0, 4)
+            : [];
+
+          const suggestedCapabilities = Array.isArray(p.suggestedCapabilities)
+            ? p.suggestedCapabilities
+                .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+                .map((c) => c.trim().slice(0, 60))
+                .slice(0, 6)
+            : [];
+
+          const citedSources = (Array.isArray(p.sourceUrls) ? p.sourceUrls : [])
+            .map((u) => (typeof u === 'string' ? toSafePublicHttpUrl(u) : null))
+            .filter((u): u is string => Boolean(u && validSourceMap.has(u)))
+            .map((u) => validSourceMap.get(u!)!)
+            .slice(0, 3);
+
+          const fallbackSources =
+            citedSources.length > 0 ? citedSources : webSources.slice(0, 2);
+
+          const budget =
+            typeof p.estimatedBudgetUsd === 'number' && Number.isFinite(p.estimatedBudgetUsd)
+              ? Math.min(4500, Math.max(300, Math.round(p.estimatedBudgetUsd / 50) * 50))
+              : 750;
+
+          return {
+            id: `agent-scout-${Date.now()}-${idx}`,
+            name,
+            kind,
+            description,
+            combinedFrom,
+            consolidationStrategy:
+              typeof p.consolidationStrategy === 'string' && p.consolidationStrategy.trim()
+                ? p.consolidationStrategy.trim().slice(0, 260)
+                : 'Consolidates planning, tool execution, memory, and self-verification inside one autonomous runtime loop.',
+            workflowName:
+              typeof p.workflowName === 'string' && p.workflowName.trim()
+                ? p.workflowName.trim().slice(0, 80)
+                : 'Observe -> Plan -> Execute -> Verify',
+            suggestedCapabilities,
+            estimatedBudgetUsd: budget,
+            sourceUrls: fallbackSources,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+        .slice(0, count);
+
+      if (sanitizedAgents.length === 0) {
+        res.status(502).json({
+          error:
+            'Could not generate new unified agents outside your current list. Try a different topic or lens.',
+        });
+        return;
+      }
+
+      logActivity(
+        'Agent Discovery Scout scraped & discovered agents',
+        `${sanitizedAgents.length} ${mode} single-agent proposal(s) from ${webSources.length} web source(s)`,
+        'route',
+        'Agent Discovery Scout'
+      );
+      persistState();
+
+      res.json({
+        searchedAt: new Date().toISOString(),
+        query: query || 'Autonomous single-agent discovery',
+        mode,
+        focus: focus || 'All Domains',
+        searchSummary:
+          typeof parsed.searchSummary === 'string' && parsed.searchSummary.trim()
+            ? parsed.searchSummary.trim()
+            : `Scraped ${webSources.length} live web source(s) to synthesize ${sanitizedAgents.length} unified single-agent proposal(s).`,
+        webSources,
+        agents: sanitizedAgents,
+      });
+    } catch (err: any) {
+      const msg =
+        err?.message || 'Agent Discovery Scout failed to search and synthesize single agents.';
       const status = Number(err?.status ?? 502);
       res.status(status >= 400 && status < 600 ? status : 502).json({
         error: msg,
@@ -1582,6 +2143,11 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
               .map((x) => x.trim().slice(0, 80))
               .slice(0, 5),
           }
+        : {}),
+      ...(body.applicationType === 'single' ||
+      body.applicationType === 'multi' ||
+      body.applicationType === 'mobile'
+        ? { applicationType: body.applicationType }
         : {}),
       ...(Array.isArray(body.sourceUrls)
         ? {

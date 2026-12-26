@@ -15,9 +15,11 @@ import type { SingleAgentConfig, SingleAgentGate } from '../data/singleAgentSpec
 interface SingleAgentDeployerTabProps {
   config: SingleAgentConfig;
   gates: SingleAgentGate[];
+  passedAcs: number;
+  totalAcs: number;
   deploymentInstructions: string;
   onUpdateDeploymentInstructions: (text: string) => void;
-  onApproveGate6: () => void;
+  onApproveGate6: (options?: { override?: boolean }) => void;
   onNavigateTab: (tab: 'output' | 'quality' | 'gates') => void;
 }
 
@@ -58,6 +60,8 @@ const RUNTIME_TARGETS: {
 export function SingleAgentDeployerTab({
   config,
   gates,
+  passedAcs,
+  totalAcs,
   deploymentInstructions,
   onUpdateDeploymentInstructions,
   onApproveGate6,
@@ -68,9 +72,12 @@ export function SingleAgentDeployerTab({
   const [endpoint, setEndpoint] = useState(RUNTIME_TARGETS[0].defaultAddr);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [confirmOverride, setConfirmOverride] = useState(false);
 
   const gate6 = gates.find((g) => g.stage === 6);
   const gate6Approved = gate6?.status === 'Completed';
+  const incompletePrereqs = gates.filter((g) => g.stage < 6 && g.status !== 'Completed');
+  const hasOpenItems = incompletePrereqs.length > 0 || passedAcs < totalAcs;
 
   const handleCopy = (key: string, text: string) => {
     navigator.clipboard?.writeText(text).catch(() => undefined);
@@ -88,12 +95,12 @@ export function SingleAgentDeployerTab({
     target === 'local-cli'
       ? `python3 agent_loop.py --brief workspace/brief.md --mode ${env === 'production' ? 'live' : 'dry-run'} --max-steps ${config.maxIterations} --max-cost ${config.maxCostUsd.toFixed(2)}`
       : target === 'docker'
-      ? `docker run --rm -e SENDER_MODE=${env === 'production' ? 'telegram' : 'outbox'} -v $(pwd)/workspace:/app/workspace ${config.agentId}:latest`
+      ? `docker run --rm --env-file .env -e SENDER_MODE=${env === 'production' ? 'telegram' : 'outbox'} -e MAX_STEPS=${config.maxIterations} -e MAX_COST_USD=${config.maxCostUsd.toFixed(2)} -v $(pwd)/workspace:/app/workspace ${config.agentId}:latest`
       : target === 'cron-worker'
-      ? `0 8 * * * cd /opt/${config.agentId} && python3 agent_loop.py --mode ${env === 'production' ? 'live' : 'dry-run'} >> workspace/run_log.md 2>&1`
-      : `curl -X POST ${endpoint} -H "X-Agent-Id: ${config.agentId}" -H "Content-Type: application/json" -d '{"mode":"${env === 'production' ? 'live' : 'dry-run'}"}'`;
+      ? `0 8 * * * cd /opt/${config.agentId} && python3 agent_loop.py --mode ${env === 'production' ? 'live' : 'dry-run'} --max-steps ${config.maxIterations} --max-cost ${config.maxCostUsd.toFixed(2)} >> workspace/cron.log 2>&1`
+      : `curl -X POST ${endpoint} -H "X-Agent-Id: ${config.agentId}" -H "X-Signature-256: sha256=<hmac-sha256-hex>" -H "Content-Type: application/json" -d '{"mode":"${env === 'production' ? 'live' : 'dry-run'}","maxSteps":${config.maxIterations}}'`;
 
-  const rollbackCommand = `cp backups/episodic-latest.db workspace/episodic.db && export SENDER_MODE=outbox`;
+  const rollbackCommand = `test -f backups/episodic-latest.db && cp backups/episodic-latest.db workspace/episodic.db && export SENDER_MODE=outbox`;
 
   return (
     <div className="space-y-4">
@@ -204,17 +211,45 @@ export function SingleAgentDeployerTab({
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
               {gate6Approved
-                ? 'Gate #6 is approved. You may proceed to run the single autonomous agent in production with configured safety caps.'
+                ? `Gate #6 approved${gate6?.approvedAt ? ` at ${gate6.approvedAt}` : ''}. You may proceed to run the single autonomous agent in production with configured safety caps.`
                 : 'Dry-run deployments are always safe. Switching to live Autonomous Production requires explicit human approval at Gate #6.'}
             </p>
+            {!gate6Approved && hasOpenItems && (
+              <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 p-3 text-[11.5px] text-amber-100 space-y-1.5">
+                {incompletePrereqs.length > 0 && (
+                  <p>
+                    Open prerequisite gates:{' '}
+                    <strong className="font-mono">{incompletePrereqs.map((g) => `#${g.stage}`).join(', ')}</strong>
+                  </p>
+                )}
+                {passedAcs < totalAcs && (
+                  <p>
+                    Passing ACs: <strong className="tabular-nums">{passedAcs} / {totalAcs}</strong>
+                  </p>
+                )}
+                <label className="flex items-center gap-2 pt-0.5 cursor-pointer select-none text-amber-200">
+                  <input
+                    type="checkbox"
+                    checked={confirmOverride}
+                    onChange={(e) => setConfirmOverride(e.target.checked)}
+                    className="rounded border-amber-400/50 bg-[#07122a]"
+                  />
+                  <span>Override open checks and sign off Gate #6 early.</span>
+                </label>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {!gate6Approved ? (
               <button
                 type="button"
-                onClick={onApproveGate6}
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 hover:brightness-110 inline-flex items-center gap-1.5"
+                disabled={hasOpenItems && !confirmOverride}
+                onClick={() => {
+                  onApproveGate6({ override: confirmOverride });
+                  setConfirmOverride(false);
+                }}
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
                 Approve Gate #6

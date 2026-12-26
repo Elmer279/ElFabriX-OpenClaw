@@ -57,6 +57,7 @@ export interface AgenticInputAnalysis {
   synthesizedAcs: string[];
   critiqueNotes: string[];
   ranAt: string;
+  source?: 'local' | 'gemini';
 }
 
 export interface SingleAgentIntegration {
@@ -85,6 +86,8 @@ export interface SingleAgentGate {
   inputsRequired: string;
   expectedOutput: string;
   requiresHumanApproval?: boolean;
+  approvedBy?: string;
+  approvedAt?: string;
   status: 'Completed' | 'In Progress' | 'Pending' | 'Awaiting Approval';
 }
 
@@ -132,7 +135,7 @@ export const DEFAULT_AGENTIC_SKILL_IDS = [
 ];
 
 export const DEFAULT_SINGLE_AGENT_CONFIG: SingleAgentConfig = {
-  agentName: 'Autonome Desk Agent',
+  agentName: 'Autonomous Desk Agent',
   agentId: 'autonomous-desk-agent',
   autonomyMode: 'Autonomous w/ Guardrails',
   maxIterations: 12,
@@ -141,24 +144,29 @@ export const DEFAULT_SINGLE_AGENT_CONFIG: SingleAgentConfig = {
   enabledSkills: DEFAULT_AGENTIC_SKILL_IDS,
 };
 
+export function getBundleZipFileName(config: Pick<SingleAgentConfig, 'agentId'>): string {
+  const safeId = (config.agentId || 'autonomous-agent').replace(/[^a-z0-9-_]+/gi, '-');
+  return `${safeId}-autonomous-agent.zip`;
+}
+
 export const SINGLE_AGENT_CORE_OBJECTIVES = [
   'Single self-contained autonomous agent with no peer-to-peer agent spawning overhead.',
   'AI-standardized mission brief preserving the original user input and full revision history.',
   'Deterministic Perceive → Plan → Act → Observe → Reflect → Verify → Deliver execution loop.',
   'Bounded autonomy with hard iteration caps, cost ceilings, and explicit human approval gates.',
   'Persistent single-agent episodic, working, and preference memory stored safely on disk.',
-  'Standalone deployable output package (manifest, SOUL.md, Python loop runner, tool schemas, runbook).',
+  'Standalone deployable output package (manifest, SOUL.md, Python loop runner, tool schemas, tests, Dockerfile, runbook).',
 ];
 
 export const AUTONOMOUS_LOOP_STEPS = [
-  { step: 1, key: 'perceive', label: 'Perceive', desc: 'Read goal, trigger payload, and active memory context.' },
-  { step: 2, key: 'plan', label: 'Plan', desc: 'Break the objective into small, checkable next actions.' },
-  { step: 3, key: 'select', label: 'Select Tool', desc: 'Choose one schema-validated tool call within permissions.' },
-  { step: 4, key: 'execute', label: 'Execute', desc: 'Run the tool inside a bounded timeout and sandbox.' },
-  { step: 5, key: 'observe', label: 'Observe', desc: 'Capture stdout, exit codes, API errors, and state diffs.' },
-  { step: 6, key: 'reflect', label: 'Reflect', desc: 'Self-critique progress, detect loops, and adjust the plan.' },
-  { step: 7, key: 'verify', label: 'Verify', desc: 'Check AC1–AC8 assertions and approval policy gates.' },
-  { step: 8, key: 'deliver', label: 'Deliver', desc: 'Emit structured final output, evidence log, and memory update.' },
+  { step: 1, key: 'perceive', label: 'Perceive', moduleId: 'core.memory', desc: 'Read goal, trigger payload, and active memory context.' },
+  { step: 2, key: 'plan', label: 'Plan', moduleId: 'core.planner', desc: 'Break the objective into small, checkable next actions.' },
+  { step: 3, key: 'select', label: 'Select Tool', moduleId: 'core.tool_router', desc: 'Choose one schema-validated tool call within permissions.' },
+  { step: 4, key: 'execute', label: 'Execute', moduleId: 'core.executor', desc: 'Run the tool inside a bounded timeout and sandbox.' },
+  { step: 5, key: 'observe', label: 'Observe', moduleId: 'core.executor', desc: 'Capture stdout, exit codes, API errors, and state diffs.' },
+  { step: 6, key: 'reflect', label: 'Reflect', moduleId: 'core.self_critic', desc: 'Self-critique progress, detect loops, and adjust the plan.' },
+  { step: 7, key: 'verify', label: 'Verify', moduleId: 'core.self_critic', desc: 'Check AC1–AC8 assertions and approval policy gates.' },
+  { step: 8, key: 'deliver', label: 'Deliver', moduleId: 'core.reporter', desc: 'Emit structured final output, evidence log, and memory update.' },
 ] as const;
 
 export const SINGLE_AGENT_PROFILE = {
@@ -179,12 +187,24 @@ export const SINGLE_AGENT_PROFILE = {
   connectors: 'OutboxSender (default) · Approval-gated Telegram/Webhook sender',
   api: 'Server-side LLM provider endpoint via .env (automatic fallback on rate limit or timeout)',
   permissions: 'Single sandboxed workspace; no sub-agent spawning; no credential access; human approval required for external side effects',
-  output: 'dist/autonomous-agent-bundle.zip (agent_manifest.json, SOUL.md, agent_loop.py, tools_schema.json, verification report, runbook)',
+  output: 'autonomous-desk-agent-autonomous-agent.zip (agent_manifest.json, SOUL.md, agent_loop.py, tools_schema.json, test_agent.py, Dockerfile, requirements.txt, verification report, runbook)',
   successMeasure: 'Completes mission within iteration & cost budgets, passes AC1–AC8 checks with evidence, zero unapproved side effects.',
   never: 'Spawn unapproved sub-agents, bypass cost/iteration caps, execute unvalidated shell input, send live messages without approval, or delete failing tests.',
   firstAssignment:
     'Load accepted brief, initialize SQLite state & MEMORY.md, execute one dry-run Perceive→Deliver cycle, validate tool schemas and AC1–AC8 checks, pause at Gate #6 for human approval, and package the standalone autonomous agent bundle.',
 };
+
+export function buildDynamicSingleAgentProfile(config: SingleAgentConfig) {
+  const zipFile = getBundleZipFileName(config);
+  return {
+    ...SINGLE_AGENT_PROFILE,
+    name: config.agentName,
+    agentId: config.agentId,
+    cli: `python3 agent_loop.py --brief workspace/brief.md --mode dry-run --max-steps ${config.maxIterations} --max-cost ${config.maxCostUsd.toFixed(2)}`,
+    permissions: `Single sandboxed workspace; no sub-agent spawning; no credential access; mode "${config.autonomyMode}"; policy "${config.approvalPolicy}"`,
+    output: `${zipFile} (agent_manifest.json, SOUL.md, agent_loop.py, tools_schema.json, test_agent.py, Dockerfile, requirements.txt, report, runbook, memory files)`,
+  };
+}
 
 export const SINGLE_AGENT_CAPABILITY_MODULES: SingleAgentCapability[] = [
   {
@@ -412,7 +432,7 @@ export const SINGLE_AGENT_INTEGRATIONS: SingleAgentIntegration[] = [
     pricing: 'Free',
     priority: 'Recommended',
     securityNotes: 'Encrypt archives if state holds personal or customer contact data.',
-    configuration: 'backups/episodic-YYYYMMDD.db.gz',
+    configuration: 'backups/episodic-latest.db (plus dated backups/episodic-YYYYMMDD.db.gz)',
     availability: 'Optional',
     enabled: false,
   },
@@ -472,13 +492,13 @@ export const SINGLE_AGENT_GATES: SingleAgentGate[] = [
     inputsRequired: 'Verification report & open risk list (Stage 5)',
     expectedOutput: 'Signed autonomous release authorization',
     requiresHumanApproval: true,
-    status: 'Awaiting Approval',
+    status: 'Pending',
   },
   {
     stage: 7,
     title: 'Standalone Output Package & Handover',
     phase: 'Delivery',
-    summary: 'Export complete single-agent ZIP bundle with manifest, runner, schemas, memory template, and rollback runbook.',
+    summary: 'Export complete single-agent ZIP bundle with manifest, runner, schemas, tests, Dockerfile, memory template, and rollback runbook.',
     inputsRequired: 'Approved release gate (Stage 6)',
     expectedOutput: '<agent-id>-autonomous-agent.zip',
     status: 'Pending',
@@ -853,14 +873,16 @@ export function runAgenticInputSkills(
       `AC3 [Loop/Cost Cap]: Given simulated loop exceeding ${config.maxIterations} steps or $${config.maxCostUsd.toFixed(2)}, runtime halts cleanly.`,
       `AC4 [Sandbox]: Given write path outside workspace/, core.executor denies with audit log entry.`,
       `AC5 [Memory]: Given restart mid-run, core.memory restores state from parameterized SQLite episodic.db.`,
-      `AC6 [Approval Gate]: Given live side effect without Gate #6 sign-off, action routes to Outbox queue.`,
+      `AC6 [Approval Gate]: Given live side effect without Gate #6 sign-off, action routes to Outbox queue and exits non-zero.`,
+      `AC7 [Error Recovery]: Given HTTP 429 or transient timeout, core.self_critic retries up to 2x with backoff and blocks duplicate calls.`,
+      `AC8 [Output Bundle]: Given fresh unzip, package includes manifest, SOUL.md, runner, schema, tests, Dockerfile, requirements.txt, and runbook with zero secrets.`,
     ];
     synthesizedAcs = acItems;
     findings.push({
       skillId: 'acceptance-synthesizer',
       skillName: 'AC & Test Criteria Synthesizer',
       status: 'applied',
-      summary: `Synthesized ${synthesizedAcs.length} testable Given/When/Then criteria.`,
+      summary: `Synthesized ${synthesizedAcs.length} testable Given/When/Then criteria (AC1–AC8).`,
       items: synthesizedAcs,
     });
   }
@@ -917,6 +939,7 @@ export function runAgenticInputSkills(
     synthesizedAcs,
     critiqueNotes,
     ranAt: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    source: 'local',
   };
 }
 
@@ -1001,8 +1024,20 @@ export const SINGLE_AGENT_SUGGESTED_INTEGRATIONS: SingleAgentSuggestedIntegratio
     description: 'Timestamped, checksummed snapshots of MEMORY.md and episodic.db.',
     functionality: 'Point-in-time state rollback if an autonomous run misbehaves.',
     explanation: 'Protects long-term accumulated agent knowledge against corruption.',
-    setupHint: 'Uses SQLite backup API + SHA-256 verification file.',
+    setupHint: 'Uses SQLite backup API + SHA-256 manifest written to backups/episodic-latest.db.',
     targetModules: ['core.memory'],
     keywords: ['backup', 'snapshot', 'rollback', 'restore', 'archive'],
+  },
+  {
+    id: 'sa-context7',
+    name: 'Context7 MCP Docs Lookup',
+    category: 'MCP Server',
+    priority: 'Recommended',
+    description: 'Read-only official documentation query server for planning and debugging.',
+    functionality: 'Pulls up-to-date API references without hallucinating deprecated parameters.',
+    explanation: 'Reduces schema and syntax errors when the agent builds or integrates APIs.',
+    setupHint: 'Configure read-only MCP endpoint via server-side env (disabled in strict offline mode).',
+    targetModules: ['core.planner', 'core.self_critic'],
+    keywords: ['docs', 'documentation', 'api', 'mcp', 'context7', 'reference', 'search'],
   },
 ];

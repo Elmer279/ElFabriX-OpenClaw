@@ -549,6 +549,7 @@ export default function App() {
     suggestionKind?: 'unique' | 'hybrid';
     combinedFrom?: string[];
     sourceUrls?: Array<{ title: string; url: string }>;
+    applicationType?: 'single' | 'multi' | 'mobile';
   }) => {
     try {
       const res = await fetch('/api/applications', {
@@ -585,6 +586,7 @@ export default function App() {
       ...(draft.suggestionKind ? { suggestionKind: draft.suggestionKind } : {}),
       ...(draft.combinedFrom ? { combinedFrom: draft.combinedFrom } : {}),
       ...(draft.sourceUrls ? { sourceUrls: draft.sourceUrls } : {}),
+      ...(draft.applicationType ? { applicationType: draft.applicationType } : {}),
       lastRun: 'Not run yet',
       apiEndpoint: wf ? `/api/workflows/${wf.id}/run` : '/api/workflows',
     };

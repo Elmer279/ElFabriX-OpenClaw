@@ -212,4 +212,5 @@ export interface ProjectApplication {
   suggestionKind?: 'unique' | 'hybrid';
   combinedFrom?: string[];
   sourceUrls?: Array<{ title: string; url: string }>;
+  applicationType?: 'single' | 'multi' | 'mobile';
 }
