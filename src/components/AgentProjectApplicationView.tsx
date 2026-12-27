@@ -115,7 +115,9 @@ interface CachedSingleAgentState {
   config?: SingleAgentConfig;
   rawInput?: string;
   acceptedInput?: string;
+  agentCreatedAt?: string;
   deploymentInstructions?: string;
+  deploymentVerifiedAt?: string;
   integrations?: SingleAgentIntegration[];
   gates?: SingleAgentGate[];
   acs?: SingleAgentAC[];
@@ -161,8 +163,12 @@ export function AgentProjectApplicationView({
     cached?.rawInput ?? SINGLE_AGENT_DEFAULT_RAW_INPUT
   );
   const [acceptedInput, setAcceptedInput] = useState(cached?.acceptedInput ?? '');
+  const [agentCreatedAt, setAgentCreatedAt] = useState(cached?.agentCreatedAt ?? '');
   const [deploymentInstructions, setDeploymentInstructions] = useState(
     cached?.deploymentInstructions ?? ''
+  );
+  const [deploymentVerifiedAt, setDeploymentVerifiedAt] = useState(
+    cached?.deploymentVerifiedAt ?? ''
   );
   const [integrations, setIntegrations] = useState<SingleAgentIntegration[]>(
     cached?.integrations ?? SINGLE_AGENT_INTEGRATIONS
@@ -201,7 +207,9 @@ export function AgentProjectApplicationView({
         config,
         rawInput,
         acceptedInput,
+        agentCreatedAt,
         deploymentInstructions,
+        deploymentVerifiedAt,
         integrations,
         gates,
         acs,
@@ -218,7 +226,9 @@ export function AgentProjectApplicationView({
     setConfig(DEFAULT_SINGLE_AGENT_CONFIG);
     setRawInput(SINGLE_AGENT_DEFAULT_RAW_INPUT);
     setAcceptedInput('');
+    setAgentCreatedAt('');
     setDeploymentInstructions('');
+    setDeploymentVerifiedAt('');
     setIntegrations(SINGLE_AGENT_INTEGRATIONS);
     setGates(SINGLE_AGENT_GATES);
     setAcs(SINGLE_AGENT_ACS);
@@ -585,6 +595,22 @@ export function AgentProjectApplicationView({
           }}
           enabledIntegrationIds={enabledIntegrationIds}
           onSyncIntegration={handleSyncIntegration}
+          agentCreatedAt={agentCreatedAt}
+          onExecuteCreateAgent={() => {
+            const stamp = new Date().toLocaleString('en-US', {
+              month: 'short',
+              day: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            });
+            setAgentCreatedAt(stamp);
+            const nextGates: SingleAgentGate[] = gates.map((g) =>
+              g.stage === 1 && g.status === 'Pending' ? { ...g, status: 'In Progress' } : g
+            );
+            setGates(nextGates);
+            persistWorkspace({ agentCreatedAt: stamp, gates: nextGates });
+          }}
+          onNavigateTab={(target) => setTab(target)}
         />
       )}
 
@@ -1022,6 +1048,11 @@ export function AgentProjectApplicationView({
           onUpdateDeploymentInstructions={(text) => {
             setDeploymentInstructions(text);
             persistWorkspace({ deploymentInstructions: text });
+          }}
+          deploymentVerifiedAt={deploymentVerifiedAt}
+          onVerifyDeployment={(stamp) => {
+            setDeploymentVerifiedAt(stamp);
+            persistWorkspace({ deploymentVerifiedAt: stamp });
           }}
           onApproveGate6={(options) => advanceGate(6, options)}
           onNavigateTab={(target) => setTab(target)}

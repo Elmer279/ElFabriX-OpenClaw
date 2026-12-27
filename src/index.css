@@ -988,5 +988,85 @@
   }
 }
 
+/* ElFabriX Command Center — Animated Central Orb */
+@keyframes efx-ring-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
 
+@keyframes efx-ring-spin-rev {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
 
+@keyframes efx-orb-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes efx-wave-bar {
+  0%,
+  100% {
+    transform: scaleY(0.26);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.efx-ring-slow {
+  animation: efx-ring-spin 22s linear infinite;
+}
+
+.efx-ring-mid {
+  animation: efx-ring-spin-rev 14s linear infinite;
+}
+
+.efx-ring-fast {
+  animation: efx-ring-spin 6.5s linear infinite;
+}
+
+.efx-orb-core {
+  animation: efx-orb-breathe 3.6s ease-in-out infinite;
+}
+
+.efx-orb-core-active {
+  animation: efx-orb-breathe 1.4s ease-in-out infinite;
+}
+
+.efx-wave-bar {
+  transform-origin: center;
+  animation: efx-wave-bar 1.1s ease-in-out infinite;
+}
+
+.efx-anim-paused {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .efx-ring-slow,
+  .efx-ring-mid,
+  .efx-ring-fast,
+  .efx-orb-core,
+  .efx-orb-core-active,
+  .efx-wave-bar {
+    animation: none !important;
+  }
+}

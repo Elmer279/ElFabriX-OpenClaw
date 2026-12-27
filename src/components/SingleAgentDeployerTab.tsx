@@ -19,6 +19,8 @@ interface SingleAgentDeployerTabProps {
   totalAcs: number;
   deploymentInstructions: string;
   onUpdateDeploymentInstructions: (text: string) => void;
+  deploymentVerifiedAt?: string;
+  onVerifyDeployment?: (timestamp: string) => void;
   onApproveGate6: (options?: { override?: boolean }) => void;
   onNavigateTab: (tab: 'output' | 'quality' | 'gates') => void;
 }
@@ -64,6 +66,8 @@ export function SingleAgentDeployerTab({
   totalAcs,
   deploymentInstructions,
   onUpdateDeploymentInstructions,
+  deploymentVerifiedAt,
+  onVerifyDeployment,
   onApproveGate6,
   onNavigateTab,
 }: SingleAgentDeployerTabProps) {
@@ -85,11 +89,40 @@ export function SingleAgentDeployerTab({
     window.setTimeout(() => setCopiedKey(null), 1800);
   };
 
+  const currentTarget =
+    RUNTIME_TARGETS.find((item) => item.id === target) ?? RUNTIME_TARGETS[0];
+
+  const makeVerificationStamp = () =>
+    new Date().toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
   const handleSaveInstructions = () => {
     onUpdateDeploymentInstructions(deploymentInstructions);
+    if (deploymentInstructions.trim()) {
+      onVerifyDeployment?.(makeVerificationStamp());
+    }
     setSavedNotice(true);
     window.setTimeout(() => setSavedNotice(false), 1800);
   };
+
+  const trimmedInstruction = deploymentInstructions.trim();
+  const verificationMessage = trimmedInstruction
+    ? [
+        `DEPLOYMENT CONFIRMED — ${config.agentName} (${config.agentId})`,
+        `Target Runtime: ${currentTarget.title} · Mode: ${env === 'production' ? 'Autonomous Production' : 'Dry-Run / Sandbox'}`,
+        `Deployed Destination: ${endpoint}`,
+        `Gate #6 Release Approval: ${gate6Approved ? 'Approved' : 'Pending (dry-run only until approved)'}`,
+        `Confirmed Location / User Instruction: ${trimmedInstruction}`,
+        deploymentVerifiedAt ? `Verified At: ${deploymentVerifiedAt}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : '';
 
   const launchCommand =
     target === 'local-cli'
@@ -302,7 +335,10 @@ export function SingleAgentDeployerTab({
             <button
               type="button"
               disabled={!deploymentInstructions.length}
-              onClick={() => onUpdateDeploymentInstructions('')}
+              onClick={() => {
+                onUpdateDeploymentInstructions('');
+                onVerifyDeployment?.('');
+              }}
               className="px-2.5 py-1.5 rounded-lg bg-[#07122a] border border-white/10 text-[11px] font-medium text-slate-400 hover:text-rose-300 hover:border-rose-400/35 disabled:opacity-40 inline-flex items-center gap-1 transition-colors"
             >
               <Trash2 className="w-3 h-3" /> Clear
@@ -364,6 +400,124 @@ export function SingleAgentDeployerTab({
               )}
             </button>
           </div>
+        </div>
+      </section>
+
+      {/* Verification of Deployment — Output Message Confirming Deployment */}
+      <section className="panel-surface rounded-2xl p-5 space-y-3 border border-emerald-400/25">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <ShieldCheck
+                className={`w-4 h-4 ${
+                  trimmedInstruction && deploymentVerifiedAt
+                    ? 'text-emerald-300'
+                    : trimmedInstruction
+                    ? 'text-sky-300'
+                    : 'text-slate-400'
+                }`}
+              />
+              Verification of Deployment
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Output message confirming the deployment of{' '}
+              <span className="font-mono text-sky-300">{config.agentName}</span> following your
+              instructions on where the product or output is deployed.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                trimmedInstruction && deploymentVerifiedAt
+                  ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                  : trimmedInstruction
+                  ? 'bg-sky-500/15 border-sky-400/35 text-sky-200'
+                  : 'bg-[#07122a] border-white/10 text-slate-400'
+              }`}
+            >
+              {trimmedInstruction && deploymentVerifiedAt
+                ? 'Verified & Confirmed'
+                : trimmedInstruction
+                ? 'Ready to Confirm'
+                : 'Awaiting Instruction'}
+            </span>
+            <button
+              type="button"
+              disabled={!verificationMessage}
+              onClick={() => handleCopy('verification', verificationMessage)}
+              className="px-2.5 py-1.5 rounded-lg bg-[#0e1f44] border border-white/15 text-[11px] font-medium text-slate-200 hover:bg-white/10 disabled:opacity-40 inline-flex items-center gap-1"
+            >
+              {copiedKey === 'verification' ? (
+                <>
+                  <Check className="w-3 h-3 text-emerald-300" /> Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3" /> Copy
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div
+          role="status"
+          aria-live="polite"
+          className={`rounded-xl border p-4 text-xs leading-relaxed space-y-2 ${
+            trimmedInstruction && deploymentVerifiedAt
+              ? 'bg-emerald-950/30 border-emerald-400/35 text-emerald-50'
+              : 'bg-[#060f23] border-white/[0.08] text-slate-300'
+          }`}
+        >
+          {trimmedInstruction ? (
+            <>
+              <div className="flex items-center gap-2 font-semibold text-emerald-300">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>
+                  {deploymentVerifiedAt
+                    ? `Deployment confirmed at ${deploymentVerifiedAt} for ${config.agentName} (${config.agentId}).`
+                    : `Ready to confirm deployment for ${config.agentName} (${config.agentId}).`}
+                </span>
+              </div>
+              <p className="text-slate-200">
+                Product / output deployed to{' '}
+                <span className="font-mono text-sky-300">{endpoint}</span> ({currentTarget.title} ·{' '}
+                {env === 'production' ? 'Autonomous Production' : 'Dry-Run / Sandbox'}) following the
+                given instruction:
+              </p>
+              <blockquote className="rounded-lg bg-[#07122a]/85 border border-white/[0.08] px-3 py-2 text-slate-100 whitespace-pre-wrap">
+                {trimmedInstruction}
+              </blockquote>
+              <p className="text-[11px] text-slate-400">
+                Gate #6 status:{' '}
+                <span className={gate6Approved ? 'text-emerald-300 font-semibold' : 'text-amber-300 font-semibold'}>
+                  {gate6Approved ? 'Approved for production release' : 'Pending human approval (dry-run safe)'}
+                </span>
+              </p>
+            </>
+          ) : (
+            <p className="text-slate-400">
+              No deployment confirmation yet. Enter where to deploy the product or output in{' '}
+              <strong className="text-slate-200">Users Instruction</strong> above and click{' '}
+              <strong className="text-slate-200">Save Instruction</strong> to generate the
+              verification message here.
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <span className="text-[11px] text-slate-400">
+            Destination: <span className="font-mono text-sky-300">{endpoint}</span>
+          </span>
+          <button
+            type="button"
+            disabled={!trimmedInstruction}
+            onClick={() => onVerifyDeployment?.(makeVerificationStamp())}
+            className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 border border-emerald-400/45 text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1.5 transition-colors"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            {deploymentVerifiedAt ? 'Re-Verify Deployment' : 'Verify Deployment'}
+          </button>
         </div>
       </section>
 

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Activity,
   Cloud,
+  Crown,
   ExternalLink,
   FolderKanban,
   HelpCircle,
@@ -44,6 +45,14 @@ export function Sidebar({
   onQuickLink,
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+
+  const chiefExecutiveNavItems: NavItemDef[] = [
+    {
+      id: 'elfabrix',
+      label: 'ElFabriX',
+      icon: Crown,
+    },
+  ];
 
   const studioNavItems: NavItemDef[] = [
     {
@@ -112,11 +121,46 @@ export function Sidebar({
           }`}
         >
           <Home className="w-[18px] h-[18px] shrink-0" />
-          <span>Dashboard</span>
+          <span>DASHBOARD</span>
         </button>
 
+        {/* CHIEF EXECUTIVE Group */}
+        <div className="pt-2 border-t border-white/[0.07]">
+          <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-400">
+            CHIEF EXECUTIVE
+          </p>
+          <nav className="space-y-1" aria-label="CHIEF EXECUTIVE">
+            {chiefExecutiveNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelect(item.id)}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                    isActive
+                      ? 'bg-sky-500/18 text-white border border-sky-400/30'
+                      : 'text-slate-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
+                  }`}
+                  title={item.label}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon
+                      className={`w-[17px] h-[17px] shrink-0 ${
+                        isActive ? 'text-sky-300' : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
         {/* AGENT-OS and APP DEVELOPMENT Group */}
-        <div>
+        <div className="pt-2 border-t border-white/[0.07]">
           <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-400">
             AGENT-OS and APP DEVELOPMENT
           </p>

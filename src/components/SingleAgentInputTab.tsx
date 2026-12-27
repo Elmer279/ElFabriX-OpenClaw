@@ -171,6 +171,9 @@ interface SingleAgentInputTabProps {
   onAccepted: (text: string) => void;
   enabledIntegrationIds: string[];
   onSyncIntegration: (item: SingleAgentSuggestedIntegration) => void;
+  agentCreatedAt?: string;
+  onExecuteCreateAgent?: () => void;
+  onNavigateTab?: (tab: 'routing' | 'gates') => void;
 }
 
 const INPUT_STORAGE_KEY = 'elfabrix-single-agent-input-versions-v1';
@@ -195,6 +198,9 @@ export function SingleAgentInputTab({
   onAccepted,
   enabledIntegrationIds,
   onSyncIntegration,
+  agentCreatedAt,
+  onExecuteCreateAgent,
+  onNavigateTab,
 }: SingleAgentInputTabProps) {
   const activeSkills = useMemo(
     () => (config.enabledSkills?.length ? config.enabledSkills : DEFAULT_AGENTIC_SKILL_IDS),
@@ -981,6 +987,78 @@ export function SingleAgentInputTab({
             );
           })}
         </div>
+      </section>
+
+      {/* Execute * Create The Agent Command Container */}
+      <section className="panel-surface rounded-2xl p-5 border border-sky-400/35 bg-gradient-to-br from-[#0e224d]/95 via-[#09183a]/95 to-[#07122a]/95 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-[11px] font-mono uppercase tracking-wider text-sky-300">
+              Agent Creation Command
+            </p>
+            <h3 className="text-base font-bold text-white tracking-tight">
+              EXECUTE * CREATE THE AGENT
+            </h3>
+            <p className="text-xs text-slate-300 leading-relaxed max-w-2xl">
+              Run this command to start the development and creation of{' '}
+              <span className="font-mono text-sky-200">{config.agentName}</span> using your brief,{' '}
+              {activeSkills.length} enabled input skills, and {enabledIntegrationIds.length} active
+              capabilities &amp; integrations.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!acceptedText && enhancedDraft.trim()) {
+                onAccepted(enhancedDraft);
+              }
+              onExecuteCreateAgent?.();
+              flashNotice(
+                `Command received: EXECUTE * CREATE THE AGENT — development started for ${config.agentName}.`,
+                'success'
+              );
+            }}
+            className="px-5 py-3 rounded-xl text-xs sm:text-sm font-bold tracking-wide bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600 text-white border border-sky-300/40 shadow-lg shadow-sky-900/40 hover:brightness-110 active:scale-[0.99] inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
+          >
+            <Play className="w-4 h-4 fill-current shrink-0" />
+            <span>EXECUTE * CREATE THE AGENT</span>
+          </button>
+        </div>
+
+        {agentCreatedAt && (
+          <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/35 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-xs">
+              <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-semibold text-emerald-200">
+                  Agent development &amp; creation started ({agentCreatedAt})
+                </p>
+                <p className="text-[11px] text-emerald-100/80">
+                  Target: <span className="font-mono">{config.agentId}</span> · Mode: {config.autonomyMode} · Readiness: {analysis.score.overall}% · Capabilities: {enabledIntegrationIds.length} active
+                </p>
+              </div>
+            </div>
+            {onNavigateTab && (
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('routing')}
+                  className="px-3 py-1.5 rounded-lg bg-[#0e1f44] border border-sky-400/35 text-[11px] font-semibold text-sky-100 hover:bg-[#132d63] whitespace-nowrap"
+                >
+                  Open B. Autonomy Loop
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('gates')}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/30 whitespace-nowrap"
+                >
+                  Open C. Autonomous Staging
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Version History */}

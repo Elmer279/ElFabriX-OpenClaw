@@ -26,6 +26,7 @@ import {
   WorkflowsView,
 } from './components/ModulesViews';
 import { OverviewView } from './components/OverviewView';
+import { ElFabriXCommandCenterView } from './components/ElFabriXCommandCenterView';
 import { AgentProjectApplicationView } from './components/AgentProjectApplicationView';
 import { AppProjectApplicationView } from './components/AppProjectApplicationView';
 import { ProjectApplicationsView } from './components/ProjectApplicationsView';
@@ -757,6 +758,12 @@ export default function App() {
                 onOpenTaskModal={() => setTaskModalOpen(true)}
                 onOpenWorkflowModal={() => setWorkflowModalOpen(true)}
                 onExportReport={handleExportSnapshot}
+              />
+            )}
+
+            {activeSection === 'elfabrix' && (
+              <ElFabriXCommandCenterView
+                onOpenWorkspace={(section) => setActiveSection(section)}
               />
             )}
 

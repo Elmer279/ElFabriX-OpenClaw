@@ -1,5 +1,6 @@
 export type NavSection =
   | 'dashboard'
+  | 'elfabrix'
   | 'agents'
   | 'applications'
   | 'agent-application'
