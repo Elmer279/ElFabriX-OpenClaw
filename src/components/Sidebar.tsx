@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { NavSection } from '../types';
 import { PLATFORM_ARCHITECTURE_LAYERS } from '../data/architectureData';
+import { TASK_MODULES } from '../data/elfabrixCommandData';
 import { ELFABRIX_LOGO_SRC } from './OpenClawArt';
 
 interface SidebarProps {
@@ -44,13 +45,21 @@ export function Sidebar({
   applicationCount,
   onQuickLink,
 }: SidebarProps) {
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({ elfabrix: true });
 
   const chiefExecutiveNavItems: NavItemDef[] = [
     {
       id: 'elfabrix',
       label: 'ElFabriX',
       icon: Crown,
+      subItems: [
+        { label: 'Password Vault', section: 'efx-password-vault' as NavSection },
+        { label: 'Music Playlist', section: 'efx-music-playlist' as NavSection },
+        ...TASK_MODULES.map((mod) => ({
+          label: mod.name,
+          section: `efx-mod-${mod.code.toLowerCase()}` as NavSection,
+        })),
+      ],
     },
   ];
 
@@ -124,36 +133,74 @@ export function Sidebar({
           <span>DASHBOARD</span>
         </button>
 
-        {/* CHIEF EXECUTIVE Group */}
+        {/* ELFABRIX COMMAND CENTER Group */}
         <div className="pt-2 border-t border-white/[0.07]">
           <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-400">
-            CHIEF EXECUTIVE
+            ELFABRIX COMMAND CENTER
           </p>
-          <nav className="space-y-1" aria-label="CHIEF EXECUTIVE">
+          <nav className="space-y-1" aria-label="ELFABRIX COMMAND CENTER">
             {chiefExecutiveNavItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeSection === item.id;
+              const hasSub = Boolean(item.subItems?.length);
+              const isOpen = Boolean(expanded[item.id]);
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleSelect(item.id)}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                    isActive
-                      ? 'bg-sky-500/18 text-white border border-sky-400/30'
-                      : 'text-slate-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
-                  }`}
-                  title={item.label}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon
-                      className={`w-[17px] h-[17px] shrink-0 ${
-                        isActive ? 'text-sky-300' : 'text-slate-400'
-                      }`}
-                    />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                </button>
+                <div key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSelect(item.id);
+                      if (hasSub && isActive) toggleExpand(item.id);
+                      if (hasSub && !isOpen) {
+                        setExpanded((prev) => ({ ...prev, [item.id]: true }));
+                      }
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                      isActive
+                        ? 'bg-sky-500/18 text-white border border-sky-400/30'
+                        : 'text-slate-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
+                    }`}
+                    title={item.label}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        className={`w-[17px] h-[17px] shrink-0 ${
+                          isActive ? 'text-sky-300' : 'text-slate-400'
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {hasSub && (
+                      <span
+                        className={`text-[10px] text-slate-500 transition-transform duration-150 ${
+                          isOpen ? 'rotate-90 text-sky-300' : ''
+                        }`}
+                      >
+                        ›
+                      </span>
+                    )}
+                  </button>
+
+                  {hasSub && isOpen && (
+                    <div className="ml-6 mt-1 mb-1 space-y-0.5">
+                      {item.subItems!.map((sub) => (
+                        <button
+                          key={sub.section}
+                          type="button"
+                          onClick={() => handleSelect(sub.section)}
+                          title={sub.label}
+                          className={`w-full text-left px-2.5 py-1.5 rounded-md text-xs font-medium truncate transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                            activeSection === sub.section
+                              ? 'text-sky-300 bg-sky-500/15'
+                              : 'text-slate-400 hover:text-slate-100 hover:bg-white/[0.04]'
+                          }`}
+                        >
+                          {sub.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </nav>

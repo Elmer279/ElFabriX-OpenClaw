@@ -27,6 +27,12 @@ import {
 } from './components/ModulesViews';
 import { OverviewView } from './components/OverviewView';
 import { ElFabriXCommandCenterView } from './components/ElFabriXCommandCenterView';
+import {
+  ElFabriXModulePageView,
+  getElFabriXModuleBySection,
+} from './components/ElFabriXModulePageView';
+import { ElFabriXPasswordVaultView } from './components/ElFabriXPasswordVaultView';
+import { ElFabriXMusicPlaylistView } from './components/ElFabriXMusicPlaylistView';
 import { AgentProjectApplicationView } from './components/AgentProjectApplicationView';
 import { AppProjectApplicationView } from './components/AppProjectApplicationView';
 import { ProjectApplicationsView } from './components/ProjectApplicationsView';
@@ -766,6 +772,29 @@ export default function App() {
                 onOpenWorkspace={(section) => setActiveSection(section)}
               />
             )}
+
+            {activeSection === 'efx-password-vault' && (
+              <ElFabriXPasswordVaultView
+                onBackToCommandCenter={() => setActiveSection('elfabrix')}
+              />
+            )}
+
+            {activeSection === 'efx-music-playlist' && (
+              <ElFabriXMusicPlaylistView
+                onBackToCommandCenter={() => setActiveSection('elfabrix')}
+              />
+            )}
+
+            {(() => {
+              const efxMod = getElFabriXModuleBySection(activeSection);
+              return efxMod ? (
+                <ElFabriXModulePageView
+                  key={efxMod.code}
+                  module={efxMod}
+                  onBackToCommandCenter={() => setActiveSection('elfabrix')}
+                />
+              ) : null;
+            })()}
 
             {activeSection === 'agents' && (
               <AgentRegistryView
