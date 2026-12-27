@@ -108,6 +108,12 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
   );
   const [voiceLanguage, setVoiceLanguage] = useState<'English' | 'Filipino' | 'Taglish'>('Taglish');
   const [speechRate, setSpeechRate] = useState(1);
+  const [isOrbProcessing, setIsOrbProcessing] = useState(false);
+  const [orbError, setOrbError] = useState<string | null>(null);
+  const [orbConversation, setOrbConversation] = useState<
+    Array<{ id: string; role: 'user' | 'orb'; text: string; time: string; viaVoice?: boolean; summary?: string }>
+  >([]);
+  const [orbQuickInput, setOrbQuickInput] = useState('');
 
   // Command center state
   const [commandText, setCommandText] = useState('');
@@ -151,6 +157,17 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
 
   const timersRef = useRef<number[]>([]);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const finalTranscriptRef = useRef('');
+  const manualStopDiscardRef = useRef(false);
+  const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const audioObjectUrlRef = useRef<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const sendInstructionRef = useRef<(rawText: string, viaVoice?: boolean) => Promise<void>>(
+    async () => undefined
+  );
   const notifRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -172,6 +189,19 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
     return () => {
       timersRef.current.forEach((t) => window.clearTimeout(t));
       recognitionRef.current?.stop();
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+      mediaStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+      abortRef.current?.abort();
+      if (audioPlayerRef.current) {
+        audioPlayerRef.current.pause();
+        audioPlayerRef.current = null;
+      }
+      if (audioObjectUrlRef.current) {
+        URL.revokeObjectURL(audioObjectUrlRef.current);
+        audioObjectUrlRef.current = null;
+      }
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
@@ -210,114 +240,112 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
     ]);
   };
 
-  const speakText = (text: string) => {
-    if (isMuted || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  const stopAudioPlayback = () => {
+    if (audioPlayerRef.current) {
+      audioPlayerRef.current.pause();
+      audioPlayerRef.current = null;
+    }
+    if (audioObjectUrlRef.current) {
+      URL.revokeObjectURL(audioObjectUrlRef.current);
+      audioObjectUrlRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+  };
+
+  const speakWithBrowserFallback = (text: string) => {
+    if (isMuted || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setOrbState((prev) => (prev === 'SPEAKING' ? 'IDLE' : prev));
+      return;
+    }
     try {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = voiceLanguage === 'Filipino' ? 'fil-PH' : 'en-PH';
       utterance.rate = speechRate;
       utterance.onend = () => {
         setOrbState((prev) => (prev === 'SPEAKING' ? 'IDLE' : prev));
       };
+      utterance.onerror = () => {
+        setOrbState((prev) => (prev === 'SPEAKING' ? 'IDLE' : prev));
+      };
       window.speechSynthesis.speak(utterance);
     } catch {
-      // Ignore speech synthesis errors on restricted browsers
+      setOrbState((prev) => (prev === 'SPEAKING' ? 'IDLE' : prev));
+    }
+  };
+
+  const speakText = async (text: string) => {
+    if (isMuted || !text.trim()) return;
+    stopAudioPlayback();
+    setOrbState('SPEAKING');
+
+    try {
+      const res = await fetch('/api/elfabrix/orb/speak', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, language: voiceLanguage }),
+      });
+      if (!res.ok) {
+        speakWithBrowserFallback(text);
+        return;
+      }
+      const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
+      if (!data.audioBase64) {
+        speakWithBrowserFallback(text);
+        return;
+      }
+      const binary = atob(data.audioBase64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: data.mimeType || 'audio/wav' });
+      const url = URL.createObjectURL(blob);
+      audioObjectUrlRef.current = url;
+      const audio = new Audio(url);
+      audio.playbackRate = speechRate;
+      audioPlayerRef.current = audio;
+      audio.onended = () => {
+        if (audioObjectUrlRef.current === url) {
+          URL.revokeObjectURL(url);
+          audioObjectUrlRef.current = null;
+        }
+        audioPlayerRef.current = null;
+        setOrbState((prev) => (prev === 'SPEAKING' ? 'IDLE' : prev));
+      };
+      audio.onerror = () => {
+        speakWithBrowserFallback(text);
+      };
+      await audio.play();
+    } catch {
+      speakWithBrowserFallback(text);
     }
   };
 
   const handleStopOperation = () => {
     clearScheduledTimers();
+    manualStopDiscardRef.current = true;
+    abortRef.current?.abort();
+    abortRef.current = null;
     recognitionRef.current?.stop();
     recognitionRef.current = null;
-    setMicActive(false);
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
     }
+    mediaRecorderRef.current = null;
+    mediaStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+    mediaStreamRef.current = null;
+    setMicActive(false);
+    setIsOrbProcessing(false);
+    stopAudioPlayback();
     setHeadAgents((prev) => prev.map((a) => ({ ...a, isExecuting: false })));
     setOrbState('IDLE');
+    setOrbError(null);
     setActiveOperation('Current operation stopped by Sir Elmer.');
     setCaption('Microphone inactive. Operation halted safely.');
     appendLog('Commands', 'Sir Elmer', 'Stopped current ElFabriX operation.');
-  };
-
-  const handleToggleMic = () => {
-    if (micActive) {
-      recognitionRef.current?.stop();
-      recognitionRef.current = null;
-      setMicActive(false);
-      setOrbState('IDLE');
-      setCaption('Microphone stopped and inactive.');
-      setActiveOperation('Listening ended. Waiting for commands.');
-      return;
-    }
-
-    clearScheduledTimers();
-    setMicActive(true);
-    setOrbState('LISTENING');
-    setActiveOperation('Microphone active — listening for Sir Elmer’s instruction.');
-    setCaption('Listening (explicitly activated)…');
-    appendLog('Commands', 'Sir Elmer', 'Activated microphone for voice command.');
-
-    const win = window as unknown as {
-      SpeechRecognition?: new () => {
-        lang: string;
-        interimResults: boolean;
-        maxAlternatives: number;
-        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onerror: (() => void) | null;
-        onend: (() => void) | null;
-        start: () => void;
-        stop: () => void;
-      };
-      webkitSpeechRecognition?: new () => {
-        lang: string;
-        interimResults: boolean;
-        maxAlternatives: number;
-        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onerror: (() => void) | null;
-        onend: (() => void) | null;
-        start: () => void;
-        stop: () => void;
-      };
-    };
-
-    const RecognitionCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!RecognitionCtor) {
-      setCaption(
-        'Browser speech recognition is unavailable in this preview. Type your command below or tap Stop.'
-      );
-      return;
-    }
-
-    try {
-      const rec = new RecognitionCtor();
-      rec.lang = voiceLanguage === 'Filipino' ? 'fil-PH' : 'en-PH';
-      rec.interimResults = true;
-      rec.maxAlternatives = 1;
-      rec.onresult = (event) => {
-        const idx = event.results.length - 1;
-        const transcript = event.results[idx]?.[0]?.transcript?.trim();
-        if (transcript) {
-          setCaption(`Caption: “${transcript}”`);
-          setCommandText(transcript);
-        }
-      };
-      rec.onerror = () => {
-        setCaption('Microphone access was blocked or unavailable. Use text input below.');
-        setMicActive(false);
-        setOrbState('IDLE');
-      };
-      rec.onend = () => {
-        setMicActive(false);
-        setOrbState((prev) => (prev === 'LISTENING' ? 'IDLE' : prev));
-      };
-      rec.start();
-      recognitionRef.current = rec;
-    } catch {
-      setCaption('Could not start browser microphone. Use text command input below.');
-      setMicActive(false);
-      setOrbState('IDLE');
-    }
   };
 
   const resolveAutoAgent = (text: string): HeadAgentId => {
@@ -334,138 +362,487 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
     return 'admin';
   };
 
-  const handleSubmitCommand = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = commandText.trim();
+  const sendInstructionToOrb = async (rawText: string, viaVoice = false) => {
+    const trimmed = rawText.trim();
     if (!trimmed) return;
 
     clearScheduledTimers();
+    stopAudioPlayback();
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     if (micActive) {
+      manualStopDiscardRef.current = true;
       recognitionRef.current?.stop();
+      recognitionRef.current = null;
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+      mediaStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+      mediaStreamRef.current = null;
       setMicActive(false);
     }
 
     const effectiveTarget: CommandTarget = sendToAll ? 'all' : targetAgent;
-    const assignedIds: HeadAgentId[] =
-      effectiveTarget === 'all'
-        ? ['admin', 'finance', 'marketing', 'it']
-        : effectiveTarget === 'auto'
-        ? [resolveAutoAgent(trimmed)]
-        : [effectiveTarget];
-
-    const targetLabel =
+    const preTargetLabel =
       effectiveTarget === 'all'
         ? 'All Head Agents'
-        : headAgents.find((a) => a.id === assignedIds[0])?.name ?? 'ElFabriX';
+        : effectiveTarget === 'auto'
+        ? 'ElFabriX Orb'
+        : headAgents.find((a) => a.id === effectiveTarget)?.name ?? 'ElFabriX Orb';
 
-    const needsApproval = SENSITIVE_PATTERN.test(trimmed);
+    const userMsgId = `msg-u-${Date.now()}`;
+    const timeLabel = nowShortTime();
+    setOrbConversation((prev) => [
+      ...prev.slice(-14),
+      { id: userMsgId, role: 'user', text: trimmed, time: timeLabel, viaVoice },
+    ]);
 
+    setIsOrbProcessing(true);
+    setOrbError(null);
     setOrbState('THINKING');
-    setActiveOperation(`Processing command for ${targetLabel}…`);
-    setCommandFeedback(`Command received — routing to ${targetLabel}.`);
-    setCaption(`Command queued: “${trimmed}”`);
-    appendLog('Commands', 'Sir Elmer', `Sent to ${targetLabel}: “${trimmed}”`);
+    setActiveOperation(`Thinking on your ${viaVoice ? 'voice' : 'typed'} instruction…`);
+    setCommandFeedback(`Sending to ${preTargetLabel}…`);
+    setCaption(`${viaVoice ? 'Heard' : 'Instruction'}: “${trimmed}”`);
+    appendLog('Commands', 'Sir Elmer', `${viaVoice ? '[Voice] ' : ''}${trimmed}`);
 
-    const t1 = window.setTimeout(() => {
+    try {
+      const response = await fetch('/api/elfabrix/orb', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          instruction: trimmed,
+          targetAgent: effectiveTarget,
+          language: voiceLanguage,
+          history: orbConversation.slice(-8).map((m) => ({ role: m.role, text: m.text })),
+          context: {
+            manilaTime: `${clock.dateLabel} · ${clock.timeLabel}`,
+            agents: headAgents.map((a) => ({
+              id: a.id,
+              name: a.name,
+              status: a.status,
+              currentTask: a.currentTask,
+              progress: a.progress,
+            })),
+            pendingApprovals: approvals
+              .filter((a) => a.status === 'Pending')
+              .map((a) => ({
+                requestedAction: a.requestedAction,
+                requestingAgent: a.requestingAgent,
+                category: a.category,
+              })),
+            schedule: schedule.map((s) => ({
+              title: s.title,
+              time: s.time,
+              completed: s.completed,
+            })),
+          },
+        }),
+      });
+
+      const data = (await response.json()) as {
+        error?: string;
+        reply?: string;
+        assignedAgents?: HeadAgentId[];
+        requiresApproval?: boolean;
+        approvalCategory?: ApprovalItem['category'];
+        actionSummary?: string;
+        shouldUpdateAgents?: boolean;
+        scheduleAddition?: { title: string; time: string; kind: ScheduleItem['kind'] };
+      };
+
+      if (!response.ok || !data.reply) {
+        const errMsg = data.error || 'The Orb could not answer right now. Please try again.';
+        setOrbState('ERROR');
+        setOrbError(errMsg);
+        setActiveOperation(errMsg);
+        setCommandFeedback(errMsg);
+        setIsOrbProcessing(false);
+        return;
+      }
+
+      const assignedIds: HeadAgentId[] =
+        Array.isArray(data.assignedAgents) && data.assignedAgents.length > 0
+          ? data.assignedAgents
+          : [resolveAutoAgent(trimmed)];
+      const targetLabel =
+        assignedIds.length >= 4
+          ? 'All Head Agents'
+          : assignedIds
+              .map((id) => headAgents.find((a) => a.id === id)?.name ?? id)
+              .join(', ');
+
+      const needsApproval = Boolean(data.requiresApproval) || SENSITIVE_PATTERN.test(trimmed);
+      const replyText = data.reply;
+
+      setLastReply(replyText);
+      setOrbConversation((prev) => [
+        ...prev.slice(-14),
+        {
+          id: `msg-o-${Date.now()}`,
+          role: 'orb',
+          text: replyText,
+          time: nowShortTime(),
+          summary: data.actionSummary,
+        },
+      ]);
+
+      if (data.scheduleAddition?.title && data.scheduleAddition?.time) {
+        const sa = data.scheduleAddition;
+        setSchedule((prev) => [
+          {
+            id: `sch-${Date.now()}`,
+            title: sa.title,
+            time: sa.time,
+            kind: sa.kind,
+            owner: targetLabel,
+            completed: false,
+          },
+          ...prev,
+        ]);
+        appendLog('Agents', 'ElFabriX Orb', `Added to schedule: ${sa.title} (${sa.time})`);
+      }
+
       if (needsApproval) {
         const newApproval: ApprovalItem = {
           id: `apr-${Date.now()}`,
           requestingAgent: targetLabel,
           requestedAction: trimmed.length > 72 ? `${trimmed.slice(0, 72)}…` : trimmed,
-          category: /password|credential|vault|api key/i.test(trimmed)
-            ? 'Credential Access'
-            : /delete|remove|cleanup/i.test(trimmed)
-            ? 'Deletion'
-            : /post|publish/i.test(trimmed)
-            ? 'Public Post'
-            : /purchase|buy|pay/i.test(trimmed)
-            ? 'Purchase'
-            : /config|install/i.test(trimmed)
-            ? 'System Change'
-            : 'External Message',
+          category:
+            data.approvalCategory ??
+            (/password|credential|vault|api key/i.test(trimmed)
+              ? 'Credential Access'
+              : /delete|remove|cleanup/i.test(trimmed)
+              ? 'Deletion'
+              : /post|publish/i.test(trimmed)
+              ? 'Public Post'
+              : /purchase|buy|pay/i.test(trimmed)
+              ? 'Purchase'
+              : /config|install/i.test(trimmed)
+              ? 'System Change'
+              : 'External Message'),
           details:
-            'Flagged automatically under Section 9 security policy. Voice and text commands both require Sir Elmer’s explicit authorization.',
+            'Flagged under Section 9 security policy. Sir Elmer’s explicit authorization is required before execution.',
           requestedAt: 'Just now',
           expiresIn: 'Expires in 2h',
           status: 'Pending',
         };
         setApprovals((prev) => [newApproval, ...prev]);
         setOrbState('NEEDS APPROVAL');
-        setActiveOperation(
-          `Paused for authorization — ${targetLabel} requires approval before proceeding.`
-        );
-        const reply = `Sir Elmer, this action requires your explicit approval in Pending Approvals before ${targetLabel} executes it.`;
-        setLastReply(reply);
-        setCommandFeedback(`Approval required: added to Pending Approvals (${newApproval.category}).`);
+        setActiveOperation(`Approval required (${newApproval.category}) — ${data.actionSummary ?? 'Queued for review.'}`);
+        setCommandFeedback(`Added to Pending Approvals (${newApproval.category}).`);
         appendLog('Approvals', targetLabel, `Approval requested for: “${trimmed}”`);
-        setCommandHistory((prev) => [
-          {
-            id: `hist-${Date.now()}`,
-            time: nowShortTime(),
-            target: targetLabel,
-            text: trimmed,
-            outcome: 'Paused — added to Pending Approvals.',
-          },
-          ...prev,
-        ]);
-        speakText(reply);
+      } else {
+        if (data.shouldUpdateAgents) {
+          setHeadAgents((prev) =>
+            prev.map((agent) =>
+              assignedIds.includes(agent.id)
+                ? {
+                    ...agent,
+                    isExecuting: true,
+                    currentTask: data.actionSummary || trimmed,
+                    progress: 80,
+                    lastActivity: 'Just now',
+                    assignedTasks: agent.assignedTasks + 1,
+                  }
+                : { ...agent, isExecuting: false }
+            )
+          );
+          const tDone = window.setTimeout(() => {
+            setHeadAgents((prev) =>
+              prev.map((agent) =>
+                assignedIds.includes(agent.id)
+                  ? { ...agent, isExecuting: false, progress: 100, lastActivity: 'Just now' }
+                  : agent
+              )
+            );
+          }, 1800);
+          timersRef.current.push(tDone);
+        }
+        setActiveOperation(data.actionSummary || `Answered via ${targetLabel}.`);
+        setCommandFeedback(`Answered by ElFabriX Orb · Routed to ${targetLabel}.`);
+        appendLog('Agents', targetLabel, data.actionSummary || `Answered: “${trimmed}”`);
+      }
+
+      setCommandHistory((prev) => [
+        {
+          id: `hist-${Date.now()}`,
+          time: nowShortTime(),
+          target: targetLabel,
+          text: `${viaVoice ? '[Voice] ' : ''}${trimmed}`,
+          outcome: needsApproval
+            ? 'Paused — added to Pending Approvals.'
+            : data.actionSummary || 'Answered by ElFabriX Orb.',
+        },
+        ...prev,
+      ]);
+
+      setIsOrbProcessing(false);
+      if (!isMuted) {
+        await speakText(replyText);
+      } else if (!needsApproval) {
+        setOrbState('IDLE');
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+      const errMsg = 'Network error reaching the ElFabriX Orb service. Please try again.';
+      setOrbState('ERROR');
+      setOrbError(errMsg);
+      setActiveOperation(errMsg);
+      setCommandFeedback(errMsg);
+      setIsOrbProcessing(false);
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
+    }
+  };
+  sendInstructionRef.current = sendInstructionToOrb;
+
+  const transcribeRecordedBlob = async (blob: Blob) => {
+    setOrbState('THINKING');
+    setIsOrbProcessing(true);
+    setActiveOperation('Transcribing your spoken instruction…');
+    setCaption('Transcribing audio clip…');
+
+    try {
+      const reader = new FileReader();
+      const base64: string = await new Promise((resolve, reject) => {
+        reader.onload = () => {
+          const result = String(reader.result || '');
+          const idx = result.indexOf(',');
+          resolve(idx >= 0 ? result.slice(idx + 1) : result);
+        };
+        reader.onerror = () => reject(new Error('Failed to read recorded audio.'));
+        reader.readAsDataURL(blob);
+      });
+
+      const res = await fetch('/api/elfabrix/orb/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audioBase64: base64, mimeType: blob.type || 'audio/webm' }),
+      });
+      const data = (await res.json()) as { transcript?: string; error?: string };
+      if (!res.ok) {
+        const msg = data.error || 'Could not transcribe voice clip.';
+        setOrbState('ERROR');
+        setOrbError(msg);
+        setCaption(msg);
+        setActiveOperation(msg);
+        setIsOrbProcessing(false);
         return;
       }
 
-      setHeadAgents((prev) =>
-        prev.map((agent) =>
-          assignedIds.includes(agent.id)
-            ? {
-                ...agent,
-                isExecuting: true,
-                currentTask: trimmed,
-                progress: 35,
-                lastActivity: 'Just now',
-                assignedTasks: agent.assignedTasks + 1,
-              }
-            : { ...agent, isExecuting: false }
-        )
-      );
-      setOrbState('WORKING');
-      setActiveOperation(`${targetLabel} executing simulated Phase 1 task.`);
-      appendLog('Agents', targetLabel, `Started simulated task: “${trimmed}”`);
+      const transcript = (data.transcript || '').trim();
+      if (!transcript) {
+        setOrbState('IDLE');
+        setCaption('Did not catch any speech. Tap the Orb and try again.');
+        setActiveOperation('Ready for your instruction, Sir Elmer.');
+        setIsOrbProcessing(false);
+        return;
+      }
 
-      const t2 = window.setTimeout(() => {
-        setHeadAgents((prev) =>
-          prev.map((agent) =>
-            assignedIds.includes(agent.id)
-              ? { ...agent, isExecuting: false, progress: 100, lastActivity: 'Just now' }
-              : agent
-          )
-        );
-        const reply = `Simulated completion (Phase 1 sample mode): ${targetLabel} processed “${trimmed}”.`;
-        setLastReply(reply);
-        setCommandFeedback(`Completed (SAMPLE simulation): ${targetLabel} updated.`);
-        setOrbState(isMuted ? 'IDLE' : 'SPEAKING');
-        setActiveOperation(reply);
-        setCommandHistory((prev) => [
-          {
-            id: `hist-${Date.now()}`,
-            time: nowShortTime(),
-            target: targetLabel,
-            text: trimmed,
-            outcome: 'Simulated completion (Phase 1 sample mode).',
-          },
-          ...prev,
-        ]);
-        if (!isMuted) {
-          speakText(reply);
-          const t3 = window.setTimeout(() => {
-            setOrbState((prev) => (prev === 'SPEAKING' ? 'IDLE' : prev));
-          }, 2200);
-          timersRef.current.push(t3);
+      setCommandText(transcript);
+      await sendInstructionRef.current(transcript, true);
+    } catch {
+      const msg = 'Could not send voice clip for transcription. Please try again.';
+      setOrbState('ERROR');
+      setOrbError(msg);
+      setCaption(msg);
+      setIsOrbProcessing(false);
+    }
+  };
+
+  const startMediaRecorderFallback = async () => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      const msg = 'Microphone recording is not supported in this browser. Type your instruction below.';
+      setOrbError(msg);
+      setCaption(msg);
+      setMicActive(false);
+      setOrbState('ERROR');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+      const recorder = new MediaRecorder(stream);
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        mediaStreamRef.current = null;
+        mediaRecorderRef.current = null;
+        setMicActive(false);
+        const discard = manualStopDiscardRef.current;
+        manualStopDiscardRef.current = false;
+        if (discard || audioChunksRef.current.length === 0) return;
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        void transcribeRecordedBlob(blob);
+      };
+      recorder.start();
+      mediaRecorderRef.current = recorder;
+      setMicActive(true);
+      setOrbState('LISTENING');
+      setOrbError(null);
+      setActiveOperation('Recording voice instruction — tap the Orb again when done.');
+      setCaption('Listening (audio recorder mode)… tap Stop or the Orb to send.');
+      appendLog('Commands', 'Sir Elmer', 'Activated microphone (audio recorder mode).');
+    } catch {
+      const msg = 'Microphone access was blocked or unavailable. Allow microphone access or type your instruction.';
+      setOrbError(msg);
+      setCaption(msg);
+      setMicActive(false);
+      setOrbState('IDLE');
+    }
+  };
+
+  const handleToggleMic = () => {
+    if (micActive) {
+      // Stop and submit what was captured
+      if (recognitionRef.current) {
+        manualStopDiscardRef.current = false;
+        recognitionRef.current.stop();
+        return;
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        manualStopDiscardRef.current = false;
+        mediaRecorderRef.current.stop();
+        return;
+      }
+      setMicActive(false);
+      setOrbState('IDLE');
+      setCaption('Microphone stopped and inactive.');
+      return;
+    }
+
+    clearScheduledTimers();
+    stopAudioPlayback();
+    manualStopDiscardRef.current = false;
+    finalTranscriptRef.current = '';
+    setOrbError(null);
+
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        continuous: boolean;
+        maxAlternatives: number;
+        onresult: ((e: {
+          results: ArrayLike<{ isFinal?: boolean; 0: { transcript: string } }>;
+        }) => void) | null;
+        onerror: ((ev?: { error?: string }) => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        continuous: boolean;
+        maxAlternatives: number;
+        onresult: ((e: {
+          results: ArrayLike<{ isFinal?: boolean; 0: { transcript: string } }>;
+        }) => void) | null;
+        onerror: ((ev?: { error?: string }) => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+
+    const RecognitionCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!RecognitionCtor) {
+      void startMediaRecorderFallback();
+      return;
+    }
+
+    try {
+      const rec = new RecognitionCtor();
+      rec.lang = voiceLanguage === 'Filipino' ? 'fil-PH' : 'en-PH';
+      rec.interimResults = true;
+      rec.continuous = false;
+      rec.maxAlternatives = 1;
+      setMicActive(true);
+      setOrbState('LISTENING');
+      setActiveOperation('Listening for Sir Elmer’s instruction…');
+      setCaption('Listening (explicitly activated)… speak now.');
+      appendLog('Commands', 'Sir Elmer', 'Activated microphone for voice command.');
+
+      rec.onresult = (event) => {
+        let combined = '';
+        for (let i = 0; i < event.results.length; i++) {
+          const seg = event.results[i]?.[0]?.transcript ?? '';
+          combined += seg;
         }
-      }, 1300);
-      timersRef.current.push(t2);
-    }, 650);
+        const transcript = combined.trim();
+        if (transcript) {
+          finalTranscriptRef.current = transcript;
+          setCaption(`Hearing: “${transcript}”`);
+          setCommandText(transcript);
+        }
+      };
+      rec.onerror = (ev) => {
+        const errCode = ev?.error;
+        if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+          const msg = 'Microphone permission was denied. Allow mic access in your browser or type your instruction below.';
+          setOrbError(msg);
+          setCaption(msg);
+          setMicActive(false);
+          setOrbState('IDLE');
+          recognitionRef.current = null;
+          return;
+        }
+        if (errCode === 'no-speech') {
+          setCaption('No speech detected. Tap the Orb and try again.');
+          setMicActive(false);
+          setOrbState('IDLE');
+          recognitionRef.current = null;
+          return;
+        }
+        // Fallback to MediaRecorder on speech-service network errors
+        recognitionRef.current = null;
+        setMicActive(false);
+        void startMediaRecorderFallback();
+      };
+      rec.onend = () => {
+        recognitionRef.current = null;
+        setMicActive(false);
+        const discard = manualStopDiscardRef.current;
+        manualStopDiscardRef.current = false;
+        const spoken = finalTranscriptRef.current.trim();
+        finalTranscriptRef.current = '';
+        if (!discard && spoken) {
+          void sendInstructionRef.current(spoken, true);
+        } else {
+          setOrbState((prev) => (prev === 'LISTENING' ? 'IDLE' : prev));
+        }
+      };
+      rec.start();
+      recognitionRef.current = rec;
+    } catch {
+      void startMediaRecorderFallback();
+    }
+  };
 
-    timersRef.current.push(t1);
+  const handleSubmitCommand = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = commandText.trim();
+    if (!trimmed) return;
     setCommandText('');
+    void sendInstructionToOrb(trimmed, false);
+  };
+
+  const handleSubmitQuickOrb = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = orbQuickInput.trim();
+    if (!trimmed) return;
+    setOrbQuickInput('');
+    void sendInstructionToOrb(trimmed, false);
   };
 
   const handleApprovalDecision = (id: string, decision: 'Approved' | 'Rejected') => {
@@ -687,6 +1064,8 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
             isDark={isDark}
             reducedMotion={reducedMotion}
             activeOperation={activeOperation}
+            micActive={micActive}
+            onToggleListen={handleToggleMic}
           />
 
           {/* Voice & Privacy Controls */}
@@ -701,12 +1080,15 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
               }`}
             >
               {micActive ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-              <span>{micActive ? 'Stop listening' : 'Tap to talk'}</span>
+              <span>{micActive ? 'Stop & send' : 'Tap to talk'}</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setIsMuted((m) => !m)}
+              onClick={() => {
+                if (!isMuted) stopAudioPlayback();
+                setIsMuted((m) => !m);
+              }}
               className={`px-4 py-2 rounded-xl text-xs font-medium inline-flex items-center gap-2 border whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
                 isDark
                   ? 'bg-[#0B1220] border-slate-700 text-slate-200 hover:border-cyan-400/60'
@@ -720,14 +1102,9 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
             <button
               type="button"
               onClick={() => {
-                setOrbState('SPEAKING');
-                speakText(lastReply);
-                const t = window.setTimeout(() => {
-                  setOrbState((prev) => (prev === 'SPEAKING' ? 'IDLE' : prev));
-                }, 2200);
-                timersRef.current.push(t);
+                void speakText(lastReply);
               }}
-              disabled={isMuted}
+              disabled={isMuted || isOrbProcessing}
               className={`px-4 py-2 rounded-xl text-xs font-medium inline-flex items-center gap-2 border whitespace-nowrap shrink-0 transition-colors disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
                 isDark
                   ? 'bg-[#0B1220] border-slate-700 text-slate-200 hover:border-cyan-400/60'
@@ -735,8 +1112,19 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
               }`}
             >
               <Volume2 className="w-4 h-4" />
-              <span>Play briefing</span>
+              <span>Speak reply</span>
             </button>
+
+            <select
+              aria-label="Orb reply language"
+              value={voiceLanguage}
+              onChange={(e) => setVoiceLanguage(e.target.value as 'English' | 'Filipino' | 'Taglish')}
+              className={`px-3 py-2 rounded-xl text-xs font-medium focus:outline-none ${inputClass}`}
+            >
+              <option value="Taglish">Taglish</option>
+              <option value="English">English</option>
+              <option value="Filipino">Filipino</option>
+            </select>
 
             <button
               type="button"
@@ -752,13 +1140,97 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
             </button>
           </div>
 
+          {/* Direct Orb Instruction Input */}
+          <form onSubmit={handleSubmitQuickOrb} className="w-full max-w-2xl flex gap-2">
+            <input
+              type="text"
+              value={orbQuickInput}
+              onChange={(e) => setOrbQuickInput(e.target.value)}
+              disabled={isOrbProcessing}
+              placeholder="Ask or instruct the Orb directly (e.g., “What’s on my schedule today?” or “Add reminder check VPS at 4 PM”)…"
+              aria-label="Ask or instruct the ElFabriX Orb"
+              className={`flex-1 h-10 rounded-xl px-4 text-xs focus:outline-none focus:ring-2 focus:ring-cyan-400/40 disabled:opacity-50 ${inputClass}`}
+            />
+            <button
+              type="submit"
+              disabled={!orbQuickInput.trim() || isOrbProcessing}
+              className="h-10 px-4 rounded-xl text-xs font-semibold bg-[#22D3EE] text-slate-950 hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>{isOrbProcessing ? 'Thinking…' : 'Ask Orb'}</span>
+            </button>
+          </form>
+
+          {orbError && (
+            <div className="w-full max-w-2xl rounded-xl border border-rose-400/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200 flex items-center justify-between gap-2">
+              <span>{orbError}</span>
+              <button
+                type="button"
+                onClick={() => setOrbError(null)}
+                aria-label="Dismiss error"
+                className="text-rose-300 hover:text-white shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Live Captions & Microphone Privacy Notice */}
           <div className={`w-full max-w-2xl rounded-xl px-4 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${subSurfaceClass}`}>
             <span className="min-w-0 truncate">{caption}</span>
             <span className={`font-mono text-[11px] shrink-0 ${micActive ? 'text-emerald-400' : mutedText}`}>
-              Mic: {micActive ? 'Active (Manual)' : 'Off (Privacy Guard)'}
+              Mic: {micActive ? 'Listening' : 'Off (Privacy Guard)'}
             </span>
           </div>
+
+          {/* Orb Conversation Transcript */}
+          {orbConversation.length > 0 && (
+            <div className={`w-full max-w-2xl rounded-xl p-3.5 space-y-2.5 ${subSurfaceClass}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className={`text-[11px] font-mono font-semibold ${accentText}`}>
+                  Orb Conversation ({orbConversation.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOrbConversation([])}
+                  className={`text-[11px] hover:underline ${mutedText}`}
+                >
+                  Clear thread
+                </button>
+              </div>
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1 text-xs">
+                {orbConversation.map((msg) => (
+                  <div
+                    key={msg.id}
+                    className={`rounded-lg px-3 py-2 ${
+                      msg.role === 'user'
+                        ? isDark
+                          ? 'bg-cyan-500/12 border border-cyan-400/25 ml-6'
+                          : 'bg-cyan-50 border border-cyan-200 ml-6'
+                        : isDark
+                        ? 'bg-[#141E33] border border-slate-700/60 mr-6'
+                        : 'bg-white border border-slate-200 mr-6'
+                    }`}
+                  >
+                    <div className={`flex items-center justify-between gap-2 text-[10.5px] font-mono mb-0.5 ${mutedText}`}>
+                      <span>
+                        {msg.role === 'user'
+                          ? `Sir Elmer${msg.viaVoice ? ' · Voice' : ''}`
+                          : 'ElFabriX Orb'}
+                      </span>
+                      <span className="tabular-nums">{msg.time}</span>
+                    </div>
+                    <p className="leading-relaxed">{msg.text}</p>
+                    {msg.summary && (
+                      <p className={`text-[10.5px] font-mono mt-1 ${accentText}`}>
+                        {msg.summary}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Operational State Preview Switcher (8 states) */}
           <div className="w-full max-w-4xl pt-3 border-t border-slate-500/20 flex flex-wrap items-center justify-center gap-1.5">

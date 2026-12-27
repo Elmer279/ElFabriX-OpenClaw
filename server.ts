@@ -49,6 +49,21 @@ function getGeminiClient(apiKey: string): GoogleGenAI {
   });
 }
 
+let cachedAudioAiKey: string | null = null;
+let cachedAudioAi: GoogleGenAI | null = null;
+
+function getAudioGeminiClient(apiKey: string): GoogleGenAI {
+  if (!cachedAudioAi || cachedAudioAiKey !== apiKey) {
+    cachedAudioAiKey = apiKey;
+    cachedAudioAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return cachedAudioAi;
+}
+
 interface ServerState {
   settings: AppSettings;
   agents: AgentRecord[];
@@ -2771,6 +2786,383 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
     logActivity('Settings updated', `${state.settings.workspaceName} · ${state.settings.operatorName}`, 'route');
     persistState();
     res.json(state.settings);
+  });
+
+  // ElFabriX Orb: Real AI instruction answering & multi-agent routing
+  app.post('/api/elfabrix/orb', async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server. Please check Settings > Secrets to attach a key.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      instruction?: unknown;
+      targetAgent?: unknown;
+      language?: unknown;
+      history?: unknown;
+      context?: Record<string, unknown>;
+    };
+
+    const instruction = typeof body.instruction === 'string' ? body.instruction.trim() : '';
+    if (!instruction || instruction.length > 4000) {
+      res.status(400).json({ error: 'Please provide an instruction between 1 and 4,000 characters.' });
+      return;
+    }
+
+    const validTargets = new Set(['auto', 'all', 'admin', 'finance', 'marketing', 'it']);
+    const targetAgent =
+      typeof body.targetAgent === 'string' && validTargets.has(body.targetAgent)
+        ? body.targetAgent
+        : 'auto';
+
+    const validLanguages = new Set(['English', 'Filipino', 'Taglish']);
+    const language =
+      typeof body.language === 'string' && validLanguages.has(body.language)
+        ? body.language
+        : 'Taglish';
+
+    const rawHistory = Array.isArray(body.history) ? body.history.slice(-10) : [];
+    const safeHistory = rawHistory
+      .filter((item): item is { role: string; text: string } => {
+        if (!item || typeof item !== 'object') return false;
+        const rec = item as Record<string, unknown>;
+        return (
+          (rec.role === 'user' || rec.role === 'orb') &&
+          typeof rec.text === 'string' &&
+          rec.text.trim().length > 0
+        );
+      })
+      .map((item) => ({
+        role: item.role,
+        text: item.text.trim().slice(0, 1200),
+      }));
+
+    const ctx = body.context && typeof body.context === 'object' ? body.context : {};
+    const agentsSummary = Array.isArray(ctx.agents)
+      ? ctx.agents.slice(0, 6).map((a: any) => ({
+          id: typeof a?.id === 'string' ? a.id.slice(0, 20) : '',
+          name: typeof a?.name === 'string' ? a.name.slice(0, 40) : '',
+          status: typeof a?.status === 'string' ? a.status.slice(0, 20) : '',
+          currentTask: typeof a?.currentTask === 'string' ? a.currentTask.slice(0, 180) : '',
+          progress: typeof a?.progress === 'number' ? a.progress : 0,
+        }))
+      : [];
+    const pendingList = Array.isArray(ctx.pendingApprovals)
+      ? ctx.pendingApprovals.slice(0, 10).map((p: any) => ({
+          action: typeof p?.requestedAction === 'string' ? p.requestedAction.slice(0, 140) : '',
+          agent: typeof p?.requestingAgent === 'string' ? p.requestingAgent.slice(0, 40) : '',
+          category: typeof p?.category === 'string' ? p.category.slice(0, 40) : '',
+        }))
+      : [];
+    const scheduleList = Array.isArray(ctx.schedule)
+      ? ctx.schedule.slice(0, 12).map((s: any) => ({
+          title: typeof s?.title === 'string' ? s.title.slice(0, 120) : '',
+          time: typeof s?.time === 'string' ? s.time.slice(0, 30) : '',
+          completed: Boolean(s?.completed),
+        }))
+      : [];
+    const currentTime = typeof ctx.manilaTime === 'string' ? ctx.manilaTime.slice(0, 80) : '';
+
+    const systemInstruction = `You are the ElFabriX Command Center AI Orb speaking directly to Project Owner Sir Elmer (Developer & Chief Executive, Asia/Manila).
+
+Response rules:
+1. Language: Reply naturally in ${language}. Keep replies concise, crisp, warm, and voice-friendly (2 to 4 short sentences unless Sir Elmer asks for a detailed breakdown or list). No markdown bullets or asterisks inside "reply" so it sounds clean when spoken aloud.
+2. Context honesty: Ground status answers strictly in the provided snapshot (note it reflects Phase 1 workspace data where applicable). Never invent external email contents, bank balances, live server telemetry, or claim to have actually sent an email, published a post, deleted files, bought anything, or accessed passwords.
+3. Multi-agent routing: Assign relevant head agents exclusively from ["admin", "finance", "marketing", "it"]. If targetAgent is not "auto", respect Sir Elmer's selected target ("all" means all 4).
+4. Approval policy (Section 9): If the instruction requests sending external messages/emails, posting/publishing publicly, deleting/removing files or records, making purchases/payments, changing system config/installing software, or accessing credentials/passwords/API keys, set requiresApproval=true, pick the matching approvalCategory, and tell Sir Elmer it has been queued in Pending Approvals for his explicit authorization.
+5. Schedule updates: Only set scheduleAddition when Sir Elmer explicitly asks to add a reminder, briefing, meeting, or schedule item for today.
+6. Output strictly valid JSON matching the schema.`;
+
+    const promptText = [
+      `CURRENT TIME (Asia/Manila): ${currentTime || 'Unknown'}`,
+      `SELECTED TARGET AGENT: ${targetAgent}`,
+      `HEAD AGENTS SNAPSHOT: ${JSON.stringify(agentsSummary)}`,
+      `PENDING APPROVALS (${pendingList.length}): ${JSON.stringify(pendingList)}`,
+      `TODAY'S SCHEDULE: ${JSON.stringify(scheduleList)}`,
+      safeHistory.length
+        ? `RECENT CONVERSATION:\n${safeHistory.map((m) => `${m.role === 'user' ? 'SIR ELMER' : 'ELFABRIX ORB'}: ${m.text}`).join('\n')}`
+        : '',
+      `SIR ELMER'S INSTRUCTION:\n${instruction}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const schema = {
+      type: 'object',
+      properties: {
+        reply: { type: 'string' },
+        assignedAgents: {
+          type: 'array',
+          items: { type: 'string', enum: ['admin', 'finance', 'marketing', 'it'] },
+        },
+        requiresApproval: { type: 'boolean' },
+        approvalCategory: {
+          type: 'string',
+          enum: [
+            'External Message',
+            'Deletion',
+            'Public Post',
+            'Purchase',
+            'Credential Access',
+            'System Change',
+          ],
+        },
+        actionSummary: { type: 'string' },
+        shouldUpdateAgents: { type: 'boolean' },
+        scheduleAddition: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            time: { type: 'string' },
+            kind: { type: 'string', enum: ['Event', 'Meeting', 'Reminder', 'Task'] },
+          },
+          required: ['title', 'time', 'kind'],
+        },
+      },
+      required: ['reply', 'assignedAgents', 'requiresApproval', 'actionSummary', 'shouldUpdateAgents'],
+    };
+
+    const ai = getGeminiClient(apiKey);
+    const runCall = async () =>
+      ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        input: promptText,
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
+        },
+      });
+
+    try {
+      let interaction;
+      try {
+        interaction = await runCall();
+      } catch (firstErr: any) {
+        const status = Number(firstErr?.status ?? firstErr?.code ?? 0);
+        if (status === 429 || (status >= 500 && status < 600)) {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          interaction = await runCall();
+        } else {
+          throw firstErr;
+        }
+      }
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'The Orb received an empty AI response. Please try again.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson) as Record<string, any>;
+      const validAgentSet = new Set(['admin', 'finance', 'marketing', 'it']);
+      const validApprovalCats = new Set([
+        'External Message',
+        'Deletion',
+        'Public Post',
+        'Purchase',
+        'Credential Access',
+        'System Change',
+      ]);
+
+      const rawAssigned = Array.isArray(parsed.assignedAgents)
+        ? parsed.assignedAgents.filter((a: unknown): a is string => typeof a === 'string' && validAgentSet.has(a))
+        : [];
+      const assignedAgents =
+        targetAgent === 'all'
+          ? ['admin', 'finance', 'marketing', 'it']
+          : targetAgent !== 'auto' && validAgentSet.has(targetAgent)
+            ? [targetAgent]
+            : rawAssigned.length > 0
+              ? rawAssigned
+              : ['admin'];
+
+      const requiresApproval = Boolean(parsed.requiresApproval);
+      const approvalCategory =
+        requiresApproval &&
+        typeof parsed.approvalCategory === 'string' &&
+        validApprovalCats.has(parsed.approvalCategory)
+          ? parsed.approvalCategory
+          : requiresApproval
+            ? 'External Message'
+            : undefined;
+
+      let scheduleAddition: { title: string; time: string; kind: 'Event' | 'Meeting' | 'Reminder' | 'Task' } | undefined;
+      if (parsed.scheduleAddition && typeof parsed.scheduleAddition === 'object') {
+        const sa = parsed.scheduleAddition as Record<string, unknown>;
+        const title = typeof sa.title === 'string' ? sa.title.trim().slice(0, 120) : '';
+        const time = typeof sa.time === 'string' ? sa.time.trim().slice(0, 30) : '';
+        const kind =
+          sa.kind === 'Event' || sa.kind === 'Meeting' || sa.kind === 'Reminder' || sa.kind === 'Task'
+            ? sa.kind
+            : 'Reminder';
+        if (title && time) {
+          scheduleAddition = { title, time, kind };
+        }
+      }
+
+      const reply =
+        typeof parsed.reply === 'string' && parsed.reply.trim()
+          ? parsed.reply.trim().slice(0, 2000)
+          : 'Instruction received, Sir Elmer.';
+      const actionSummary =
+        typeof parsed.actionSummary === 'string' && parsed.actionSummary.trim()
+          ? parsed.actionSummary.trim().slice(0, 160)
+          : 'Answered Sir Elmer’s instruction.';
+
+      logActivity('ElFabriX Orb answered', actionSummary, 'route', 'ElFabriX Orb');
+      persistState();
+
+      res.json({
+        source: 'gemini',
+        model: 'gemini-helium',
+        reply,
+        assignedAgents,
+        requiresApproval,
+        ...(approvalCategory ? { approvalCategory } : {}),
+        actionSummary,
+        shouldUpdateAgents: Boolean(parsed.shouldUpdateAgents),
+        ...(scheduleAddition ? { scheduleAddition } : {}),
+      });
+    } catch (err: any) {
+      const status = Number(err?.status ?? err?.code ?? 502);
+      const message =
+        status === 403 || status === 400
+          ? 'Could not reach Gemini with the current API key. Please check Settings > Secrets.'
+          : status === 429
+            ? 'AI rate limit reached. Please wait a moment and try again.'
+            : 'Unable to reach the ElFabriX Orb AI service right now. Please try again.';
+      res.status(status >= 400 && status < 600 ? status : 502).json({ error: message });
+    }
+  });
+
+  // ElFabriX Orb: Audio transcription fallback for browsers without Web Speech API
+  app.post(
+    '/api/elfabrix/orb/transcribe',
+    express.json({ limit: '8mb' }),
+    async (req: Request, res: Response) => {
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        res.status(503).json({
+          error: 'Gemini API key is not configured on the server. Please check Settings > Secrets to attach a key.',
+        });
+        return;
+      }
+
+      const body = req.body as { audioBase64?: unknown; mimeType?: unknown };
+      const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+      const rawMime = typeof body.mimeType === 'string' ? body.mimeType.split(';')[0].trim().toLowerCase() : '';
+      const allowedMimes = new Set([
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg',
+        'audio/wav',
+        'audio/x-wav',
+        'audio/mpeg',
+        'audio/mp3',
+      ]);
+      const mimeType = allowedMimes.has(rawMime) ? (rawMime === 'audio/x-wav' ? 'audio/wav' : rawMime) : 'audio/webm';
+
+      if (!audioBase64 || audioBase64.length < 100 || audioBase64.length > 7_000_000) {
+        res.status(400).json({ error: 'Please record a short audio clip before sending.' });
+        return;
+      }
+
+      try {
+        const audioAi = getAudioGeminiClient(apiKey);
+        const interaction = await audioAi.interactions.create({
+          model: 'gemini-3.5-transcribe',
+          input: [
+            {
+              type: 'audio',
+              data: audioBase64,
+              mime_type: mimeType,
+            },
+            {
+              type: 'text',
+              text: 'Transcribe the spoken instruction verbatim. Return only the spoken words.',
+            },
+          ],
+          store: false,
+        });
+
+        const transcript = interaction.output_text?.trim() ?? '';
+        res.json({ transcript });
+      } catch (err: any) {
+        const status = Number(err?.status ?? err?.code ?? 502);
+        res.status(status >= 400 && status < 600 ? status : 502).json({
+          error: 'Could not transcribe the voice clip. Try speaking again or typing your instruction.',
+        });
+      }
+    }
+  );
+
+  // ElFabriX Orb: Natural spoken response (TTS returning WAV audio)
+  app.post('/api/elfabrix/orb/speak', async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({ error: 'Gemini API key is not configured on the server.' });
+      return;
+    }
+
+    const body = req.body as { text?: unknown; language?: unknown };
+    const text = typeof body.text === 'string' ? body.text.trim().slice(0, 1200) : '';
+    if (!text) {
+      res.status(400).json({ error: 'Missing text to speak.' });
+      return;
+    }
+
+    const langCode = body.language === 'Filipino' ? 'fil-PH' : 'en-US';
+    try {
+      const audioAi = getAudioGeminiClient(apiKey);
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: [
+          {
+            type: 'text',
+            text,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style: 'Calm, confident, executive assistant tone',
+              },
+            ],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              language: langCode,
+              voice: 'Kore',
+            },
+          ],
+        },
+        store: false,
+      });
+
+      const audioData = interaction.output_audio?.data;
+      if (!audioData) {
+        res.status(502).json({ error: 'No audio returned from speech synthesizer.' });
+        return;
+      }
+
+      res.json({
+        audioBase64: audioData,
+        mimeType: interaction.output_audio?.mime_type || 'audio/wav',
+      });
+    } catch (err: any) {
+      const status = Number(err?.status ?? err?.code ?? 502);
+      res.status(status >= 400 && status < 600 ? status : 502).json({
+        error: 'Speech synthesis unavailable right now.',
+      });
+    }
   });
 
   // Reset endpoint

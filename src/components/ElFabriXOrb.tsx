@@ -6,6 +6,8 @@ interface ElFabriXOrbProps {
   isDark: boolean;
   reducedMotion: boolean;
   activeOperation: string;
+  micActive?: boolean;
+  onToggleListen?: () => void;
 }
 
 const STATE_PALETTE: Record<
@@ -83,6 +85,8 @@ export function ElFabriXOrb({
   isDark,
   reducedMotion,
   activeOperation,
+  micActive = false,
+  onToggleListen,
 }: ElFabriXOrbProps) {
   const palette = STATE_PALETTE[state];
   const meta = ORB_STATES.find((s) => s.state === state) ?? ORB_STATES[0];
@@ -93,14 +97,8 @@ export function ElFabriXOrb({
     state === 'WORKING';
   const isStopped = reducedMotion || state === 'OFFLINE';
 
-  return (
-    <div className="flex flex-col items-center text-center select-none">
-      {/* Orb Stage */}
-      <div
-        className="relative flex items-center justify-center w-[228px] h-[228px] sm:w-[256px] sm:h-[256px]"
-        role="img"
-        aria-label={`ElFabriX visual orb in ${meta.label} state: ${meta.description}`}
-      >
+  const orbStageContent = (
+    <>
         {/* Ambient radial field */}
         <div
           className="absolute inset-4 rounded-full pointer-events-none transition-opacity duration-300"
@@ -234,7 +232,42 @@ export function ElFabriXOrb({
             />
           </g>
         </svg>
-      </div>
+    </>
+  );
+
+  return (
+    <div className="flex flex-col items-center text-center select-none">
+      {/* Orb Stage (clickable to talk when handler provided) */}
+      {onToggleListen ? (
+        <button
+          type="button"
+          onClick={onToggleListen}
+          aria-pressed={micActive}
+          aria-label={
+            micActive
+              ? 'Stop listening to voice instruction'
+              : `Tap ElFabriX Orb to speak an instruction. Current state: ${meta.label}`
+          }
+          title={micActive ? 'Tap to stop & send' : 'Tap Orb to speak'}
+          className="relative flex items-center justify-center w-[228px] h-[228px] sm:w-[256px] sm:h-[256px] rounded-full cursor-pointer transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+        >
+          {orbStageContent}
+        </button>
+      ) : (
+        <div
+          className="relative flex items-center justify-center w-[228px] h-[228px] sm:w-[256px] sm:h-[256px]"
+          role="img"
+          aria-label={`ElFabriX visual orb in ${meta.label} state: ${meta.description}`}
+        >
+          {orbStageContent}
+        </div>
+      )}
+
+      {onToggleListen && (
+        <p className={`text-[11px] font-mono mt-1 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+          {micActive ? 'Tap orb when finished speaking' : 'Tap orb to speak your instruction'}
+        </p>
+      )}
 
       {/* Animated Waveform */}
       <div
