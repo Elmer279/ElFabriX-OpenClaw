@@ -72,7 +72,7 @@ export function Sidebar({
   const chiefExecutiveNavItems: NavItemDef[] = [
     {
       id: 'elfabrix',
-      label: 'AI Orb (ElFabriX)',
+      label: 'ElFabriX',
       icon: Crown,
       subItems: [
         { label: 'Music Playlist', section: 'efx-music-playlist' as NavSection },
