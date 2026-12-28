@@ -279,7 +279,7 @@ const DEFAULT_API_INTEGRATIONS: ApiIntegrationRecord[] = [
     id: 'api-firecrawl',
     name: 'Firecrawl API',
     category: 'Scraping',
-    endpointUrl: 'https://api.firecrawl.dev/v1/team/credit-usage',
+    endpointUrl: 'https://api.firecrawl.dev',
     envVarName: 'FIRECRAWL_API_KEY',
     authScheme: 'bearer',
     assignedAgentIds: ['ag-atlas', 'ag-kestrel'],
@@ -312,7 +312,7 @@ const KNOWN_API_TEMPLATES: ApiTemplate[] = [
     authScheme: item.authScheme,
   })),
   { pattern: /perplexity/i, category: 'Search & LLM', endpointUrl: 'https://api.perplexity.ai/chat/completions', envVarName: 'PERPLEXITY_API_KEY', authScheme: 'bearer' },
-  { pattern: /firecrawl/i, category: 'Scraping', endpointUrl: 'https://api.firecrawl.dev/v1/team/credit-usage', envVarName: 'FIRECRAWL_API_KEY', authScheme: 'bearer' },
+  { pattern: /firecrawl/i, category: 'Scraping', endpointUrl: 'https://api.firecrawl.dev', envVarName: 'FIRECRAWL_API_KEY', authScheme: 'bearer' },
   { pattern: /tavily/i, category: 'Search', endpointUrl: 'https://api.tavily.com/search', envVarName: 'TAVILY_API_KEY', authScheme: 'bearer' },
   { pattern: /slack/i, category: 'Messaging', endpointUrl: 'https://slack.com/api/auth.test', envVarName: 'SLACK_BOT_TOKEN', authScheme: 'bearer' },
   { pattern: /vercel/i, category: 'Hosting', endpointUrl: 'https://api.vercel.com/v2/user', envVarName: 'VERCEL_TOKEN', authScheme: 'bearer' },
@@ -4929,9 +4929,11 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
           store: false,
         }),
         new Promise<never>((_, reject) => {
+          // 15 s: comfortably inside the ~20 s edge-proxy cutoff so the
+          // client receives our JSON error instead of an opaque gateway 502.
           lookupTimer = setTimeout(
-            () => reject(new Error('web lookup timed out after 20 s — enter the URL manually or try again')),
-            20000
+            () => reject(new Error('web lookup timed out after 15 s — enter the URL manually or try again')),
+            15000
           );
         }),
       ]).finally(() => clearTimeout(lookupTimer));
