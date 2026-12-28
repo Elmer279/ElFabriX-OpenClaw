@@ -31,12 +31,20 @@ import {
   ElFabriXModulePageView,
   getElFabriXModuleBySection,
 } from './components/ElFabriXModulePageView';
+import { ElFabriXLaptopManagerView } from './components/ElFabriXLaptopManagerView';
 import { ElFabriXMusicPlaylistView } from './components/ElFabriXMusicPlaylistView';
 import { AppProjectApplicationView } from './components/AppProjectApplicationView';
 import { WebAppProjectApplicationView } from './components/WebAppProjectApplicationView';
 import { ProjectApplicationsView } from './components/ProjectApplicationsView';
 import { PortfolioAppView } from './components/PortfolioAppView';
 import { PlatformArchitectureView } from './components/PlatformArchitectureView';
+import { LiveActivityView } from './components/commandCenter/LiveActivityView';
+import { AgentCommunicationView } from './components/commandCenter/AgentCommunicationView';
+import { MessagingCenterView } from './components/commandCenter/MessagingCenterView';
+import { TelegramView } from './components/commandCenter/TelegramView';
+import { PerformanceView } from './components/commandCenter/PerformanceView';
+import { DiagnosticsFixView } from './components/commandCenter/DiagnosticsFixView';
+import { PersistentOrbLauncher } from './components/PersistentOrbLauncher';
 import { isArchitectureSection } from './data/architectureData';
 import { Sidebar } from './components/Sidebar';
 import {
@@ -569,6 +577,7 @@ export default function App() {
     applicationType?: 'single' | 'multi' | 'mobile' | 'webapp';
     deployedToPortfolio?: boolean;
     deployedToWebApps?: boolean;
+    deployedToAppProjects?: boolean;
     openClawIntegrations?: string[];
     openClawSpecialists?: string[];
     gate8Approved?: boolean;
@@ -583,11 +592,15 @@ export default function App() {
         const created = (await res.json()) as ProjectApplication;
         await hydrateFromApi();
         showToast(
-          draft.deployedToPortfolio
+          draft.deployedToAppProjects
+            ? `Placed ${draft.name} in APP PROJECT`
+            : draft.deployedToPortfolio
             ? `Deployed ${draft.name} under PORTFOLIO`
             : `Created ${draft.name}`
         );
-        if (draft.deployedToPortfolio && created?.id) {
+        if (draft.deployedToAppProjects && created?.id) {
+          setActiveSection(`app-project-${created.id}`);
+        } else if (draft.deployedToPortfolio && created?.id) {
           setActiveSection(`portfolio-${created.id}`);
         }
         return;
@@ -623,6 +636,9 @@ export default function App() {
       ...(typeof draft.deployedToWebApps === 'boolean'
         ? { deployedToWebApps: draft.deployedToWebApps }
         : {}),
+      ...(typeof draft.deployedToAppProjects === 'boolean'
+        ? { deployedToAppProjects: draft.deployedToAppProjects }
+        : {}),
       ...(draft.openClawIntegrations
         ? { openClawIntegrations: draft.openClawIntegrations }
         : {}),
@@ -635,16 +651,24 @@ export default function App() {
     };
     setApplications((prev) => [created, ...prev]);
     appendActivity(
-      draft.deployedToPortfolio ? 'Deployed to PORTFOLIO' : 'Project application created',
+      draft.deployedToAppProjects
+        ? 'Placed in APP PROJECT'
+        : draft.deployedToPortfolio
+        ? 'Deployed to PORTFOLIO'
+        : 'Project application created',
       `${created.name} · ${created.code}`,
       'deploy'
     );
     showToast(
-      draft.deployedToPortfolio
+      draft.deployedToAppProjects
+        ? `Placed ${created.name} in APP PROJECT`
+        : draft.deployedToPortfolio
         ? `Deployed ${created.name} under PORTFOLIO`
         : `Created ${created.name}`
     );
-    if (draft.deployedToPortfolio) {
+    if (draft.deployedToAppProjects) {
+      setActiveSection(`app-project-${created.id}`);
+    } else if (draft.deployedToPortfolio) {
       setActiveSection(`portfolio-${created.id}`);
     }
   };
@@ -696,6 +720,33 @@ export default function App() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ deployedToWebApps: nextVal }),
+      });
+      if (res.ok) await hydrateFromApi();
+    } catch {
+      // Keep local update
+    }
+  };
+
+  const handleToggleDeployToAppProject = async (id: string) => {
+    const target = applications.find((a) => a.id === id);
+    if (!target) return;
+    const nextVal = !target.deployedToAppProjects;
+    setApplications((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, deployedToAppProjects: nextVal } : a))
+    );
+    showToast(
+      nextVal
+        ? `Placed ${target.name} in APP PROJECT`
+        : `Removed ${target.name} from APP PROJECT`
+    );
+    if (!nextVal && activeSection === `app-project-${id}`) {
+      setActiveSection('app-application');
+    }
+    try {
+      const res = await fetch(`/api/applications/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deployedToAppProjects: nextVal }),
       });
       if (res.ok) await hydrateFromApi();
     } catch {
@@ -814,6 +865,8 @@ export default function App() {
       setActiveSection('applications');
     } else if (activeSection === `webapp-${id}`) {
       setActiveSection('webapp-application');
+    } else if (activeSection === `app-project-${id}`) {
+      setActiveSection('app-application');
     }
     if (target) showToast(`Removed ${target.name}`);
     try {
@@ -888,10 +941,14 @@ export default function App() {
           activeAgentCount={activeAgentCount}
           applicationCount={applications.length}
           webappCount={applications.filter((a) => a.applicationType === 'webapp').length}
+          appProjectCount={applications.filter((a) => a.applicationType === 'mobile').length}
           queuedTaskCount={queuedTaskCount}
           portfolioApps={applications.filter((a) => a.deployedToPortfolio)}
           webAppNavItems={applications.filter(
             (a) => a.applicationType === 'webapp' && a.deployedToWebApps
+          )}
+          appProjectNavItems={applications.filter(
+            (a) => a.applicationType === 'mobile' && a.deployedToAppProjects
           )}
           onQuickLink={(label) => {
             if (label === 'Gateway API') {
@@ -921,12 +978,64 @@ export default function App() {
                 onOpenTaskModal={() => setTaskModalOpen(true)}
                 onOpenWorkflowModal={() => setWorkflowModalOpen(true)}
                 onExportReport={handleExportSnapshot}
+                applicationCount={applications.length}
+                integrationCount={routes.length}
+                webAppCount={applications.filter((a) => a.applicationType === 'webapp').length}
+                appProjectCount={applications.filter((a) => a.applicationType === 'mobile').length}
               />
             )}
 
             {activeSection === 'elfabrix' && (
               <ElFabriXCommandCenterView
                 onOpenWorkspace={(section) => setActiveSection(section)}
+                applications={applications}
+                agents={agents}
+                tasks={tasks}
+                activity={activity}
+                operatorName={settings.operatorName}
+              />
+            )}
+
+            {activeSection === 'live-activity' && (
+              <LiveActivityView
+                initialActivity={activity}
+                agents={agents}
+                onNavigate={(section) => setActiveSection(section)}
+                onInspectAgent={(agent) => setInspectedAgentId(agent.id)}
+              />
+            )}
+
+            {activeSection === 'agent-communication' && (
+              <AgentCommunicationView
+                workflows={workflows}
+                tasks={tasks}
+                agents={agents}
+                onNavigate={(section) => setActiveSection(section)}
+                onInspectAgent={(agent) => setInspectedAgentId(agent.id)}
+              />
+            )}
+
+            {activeSection === 'messaging-center' && (
+              <MessagingCenterView
+                onNavigate={(section) => setActiveSection(section)}
+              />
+            )}
+
+            {activeSection === 'telegram' && (
+              <TelegramView
+                onNavigate={(section) => setActiveSection(section)}
+              />
+            )}
+
+            {activeSection === 'performance' && (
+              <PerformanceView
+                onNavigate={(section) => setActiveSection(section)}
+              />
+            )}
+
+            {activeSection === 'diagnostics' && (
+              <DiagnosticsFixView
+                onNavigate={(section) => setActiveSection(section)}
               />
             )}
 
@@ -938,13 +1047,22 @@ export default function App() {
 
             {(() => {
               const efxMod = getElFabriXModuleBySection(activeSection);
-              return efxMod ? (
+              if (!efxMod) return null;
+              if (efxMod.code === 'I') {
+                return (
+                  <ElFabriXLaptopManagerView
+                    key="efx-laptop-manager"
+                    onBackToCommandCenter={() => setActiveSection('elfabrix')}
+                  />
+                );
+              }
+              return (
                 <ElFabriXModulePageView
                   key={efxMod.code}
                   module={efxMod}
                   onBackToCommandCenter={() => setActiveSection('elfabrix')}
                 />
-              ) : null;
+              );
             })()}
 
             {activeSection === 'agents' && (
@@ -1027,8 +1145,48 @@ export default function App() {
                 onLaunch={handleLaunchApplication}
                 onDelete={handleDeleteApplication}
                 onOpenWorkflows={() => setActiveSection('workflows')}
+                onToggleDeployToAppProject={handleToggleDeployToAppProject}
+                onOpenAppProject={(id) => setActiveSection(`app-project-${id}`)}
               />
             )}
+
+            {activeSection.startsWith('app-project-') && (() => {
+              const appProjectId = activeSection.slice('app-project-'.length);
+              const targetApp = applications.find((a) => a.id === appProjectId);
+              if (!targetApp) {
+                return (
+                  <div className="panel-surface rounded-2xl p-8 text-center space-y-3">
+                    <p className="text-sm text-slate-300">
+                      This app is no longer listed under APP PROJECT.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('app-application')}
+                      className="px-4 py-2 rounded-lg text-xs font-semibold bg-sky-500 text-white hover:brightness-110"
+                    >
+                      Back to App Project Application
+                    </button>
+                  </div>
+                );
+              }
+              return (
+                <PortfolioAppView
+                  application={targetApp}
+                  agents={agents}
+                  sectionLabel="APP PROJECT"
+                  backLabel="Back to App Project Application"
+                  removeLabel="Remove from APP PROJECT"
+                  onBack={() => setActiveSection('app-application')}
+                  onLaunch={handleLaunchApplication}
+                  onToggleStatus={handleToggleApplicationStatus}
+                  onRemoveFromPortfolio={handleToggleDeployToAppProject}
+                  onDelete={handleDeleteApplication}
+                  onOpenWorkflows={() => setActiveSection('workflows')}
+                  onToggleGate8Approval={handleToggleGate8Approval}
+                  onAgenticRunComplete={handleAgenticRunComplete}
+                />
+              );
+            })()}
 
             {activeSection === 'webapp-application' && (
               <WebAppProjectApplicationView
@@ -1151,12 +1309,21 @@ export default function App() {
             )}
 
             {activeSection === 'settings' && (
-              <SettingsView
-                settings={settings}
-                agents={agents}
-                onSave={handleSaveSettings}
-                onResetDefaults={handleResetDefaults}
-              />
+              <div className="space-y-8">
+                <SettingsView
+                  settings={settings}
+                  agents={agents}
+                  onSave={handleSaveSettings}
+                  onResetDefaults={handleResetDefaults}
+                />
+                <div className="pt-6 border-t border-white/[0.08]">
+                  <MemoryToolsView
+                    tools={tools}
+                    onToggleRoleTool={handleToggleRoleTool}
+                    onNavigateSection={(section) => setActiveSection(section)}
+                  />
+                </div>
+              </div>
             )}
 
             {isArchitectureSection(activeSection) && (
@@ -1222,12 +1389,18 @@ export default function App() {
         onDelete={handleDeleteAgent}
       />
 
+      {/* Persistent AI Orb Launcher (PDF Layout Requirement) */}
+      <PersistentOrbLauncher
+        activeSection={activeSection}
+        onOpenOrbWorkspace={() => setActiveSection('elfabrix')}
+      />
+
       {/* Action feedback toast */}
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 right-5 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0d2148] border border-sky-400/40 shadow-2xl text-xs font-medium text-white"
+          className="fixed bottom-20 right-5 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0d2148] border border-sky-400/40 shadow-2xl text-xs font-medium text-white"
         >
           <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
           <span>{toast}</span>

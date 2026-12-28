@@ -17,10 +17,11 @@ import {
   Undo2,
 } from 'lucide-react';
 import {
-  AGENTIC_LOOP_STEPS,
   INITIAL_OPTIONAL_INTEGRATIONS,
   OPENCLAW_SPECIALISTS,
 } from '../data/openClawSpecData';
+import { CalendarDatePicker } from './CalendarDatePicker';
+import { MultiAgentSuggestedIntegrations } from './MultiAgentSuggestedIntegrations';
 import type {
   AgentRecord,
   ApplicationStatus,
@@ -93,7 +94,7 @@ export function ProjectApplicationsView({
   );
 
   const [workflowId, setWorkflowId] = useState(availableWorkflows[0]?.id ?? '');
-  const [dueDate, setDueDate] = useState('30 Jan 2027');
+  const [dueDate, setDueDate] = useState('2027-01-30');
   const [selectedAgents, setSelectedAgents] = useState<string[]>(
     agents.slice(0, 3).map((a) => a.id)
   );
@@ -474,14 +475,12 @@ export function ProjectApplicationsView({
 
           <div>
             <label className="block text-[11px] font-medium text-slate-300 mb-1">
-              Target Date
+              Target Date (Finish Date)
             </label>
-            <input
-              type="text"
+            <CalendarDatePicker
               value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-              placeholder="e.g. 30 Jan 2027"
-              className="w-full h-10 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+              onChange={setDueDate}
+              ariaLabel="Target Date (Finish Date)"
             />
           </div>
         </div>
@@ -510,43 +509,14 @@ export function ProjectApplicationsView({
           </div>
         </div>
 
-        {/* OpenClaw Standards & Integrations */}
-        <div className="rounded-xl bg-[#07122a]/70 border border-white/[0.08] p-3.5 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
-              <span>OpenClaw Standards &amp; Integrations</span>
-            </div>
-            <span className="text-[11px] text-slate-400">
-              {selectedIntegrations.length} selected · {OPENCLAW_SPECIALISTS.length} specialists · {AGENTIC_LOOP_STEPS.length}-step loop
-            </span>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {INITIAL_OPTIONAL_INTEGRATIONS.map((integration) => {
-              const active = selectedIntegrations.includes(integration.name);
-              return (
-                <button
-                  key={integration.id}
-                  type="button"
-                  onClick={() => toggleIntegration(integration.name)}
-                  title={`${integration.priority} · ${integration.pricing} · ${integration.compatibility}`}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
-                    active
-                      ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-200'
-                      : 'bg-[#07122a] border-white/10 text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {integration.name}
-                </button>
-              );
-            })}
-          </div>
-
-          <p className="text-[11px] text-slate-400">
-            Main Agent + 7 Specialists · {AGENTIC_LOOP_STEPS[0]} → {AGENTIC_LOOP_STEPS[AGENTIC_LOOP_STEPS.length - 1]} · Gate #8 Human Approval Enforced · Zero Hardcoded Secrets
-          </p>
-        </div>
+        {/* Suggested Integrations */}
+        <MultiAgentSuggestedIntegrations
+          name={name}
+          summary={summary}
+          workflowName={workflows.find((wf) => wf.id === workflowId)?.name ?? ''}
+          selectedIntegrations={selectedIntegrations}
+          onToggle={toggleIntegration}
+        />
 
         {/* Deploy Toggle + Submit */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-white/[0.07]">

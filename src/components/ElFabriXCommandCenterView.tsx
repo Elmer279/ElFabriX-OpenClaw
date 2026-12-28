@@ -39,15 +39,32 @@ import {
   type OrbState,
   type ScheduleItem,
 } from '../data/elfabrixCommandData';
+import {
+  CommandCenterSyncHub,
+  type CommandCenterLiveStatus,
+} from './CommandCenterSyncHub';
 import { ElFabriXOrb } from './ElFabriXOrb';
+import { ElFabriXCommandDeck } from './ElFabriXCommandDeck';
 import { ELFABRIX_LOGO_SRC } from './OpenClawArt';
+import type {
+  ActivityEvent,
+  AgentRecord,
+  AgentTask,
+  NavSection,
+  ProjectApplication,
+} from '../types';
 
 type ThemeMode = 'dark' | 'light';
 type CommandTarget = 'auto' | 'all' | HeadAgentId;
 type LogFilter = 'All' | CommandLogEntry['kind'];
 
 interface ElFabriXCommandCenterViewProps {
-  onOpenWorkspace?: (section: 'dashboard' | 'applications' | 'app-application') => void;
+  onOpenWorkspace?: (section: NavSection) => void;
+  applications?: ProjectApplication[];
+  agents?: AgentRecord[];
+  tasks?: AgentTask[];
+  activity?: ActivityEvent[];
+  operatorName?: string;
 }
 
 const SENSITIVE_PATTERN = /\b(email|send|mail|post|publish|schedule post|delete|remove|cleanup|install|purchase|buy|pay|password|credential|vault|api key|config)\b/i;
@@ -84,19 +101,25 @@ function nowShortTime(): string {
   }).format(new Date());
 }
 
-export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCenterViewProps) {
+export function ElFabriXCommandCenterView({
+  onOpenWorkspace,
+  applications = [],
+  agents = [],
+  tasks = [],
+  activity = [],
+  operatorName = 'Sir Elmer',
+}: ElFabriXCommandCenterViewProps) {
   const [theme, setTheme] = useState<ThemeMode>('dark');
   const isDark = theme === 'dark';
 
   const [now, setNow] = useState<Date>(() => new Date());
   const [reducedMotion, setReducedMotion] = useState(false);
-  const [laptopOnline, setLaptopOnline] = useState(true);
   const [notifOpen, setNotifOpen] = useState(false);
 
   // Orb & Voice interaction state (microphone STRICTLY off by default)
   const [orbState, setOrbState] = useState<OrbState>('IDLE');
   const [activeOperation, setActiveOperation] = useState(
-    'Ready for your instruction, Sir Elmer. All Phase 1 indicators use labeled sample data.'
+    'Ready for your instruction, Sir Elmer. Orb AI and Laptop Manager use live backend routes; head-agent cards are Demo Data.'
   );
   const [micActive, setMicActive] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -126,12 +149,12 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
       time: '08:51 AM',
       target: 'Admin Agent',
       text: 'Prepare daily morning briefing and inbox triage summary',
-      outcome: 'Sample task assigned (68% progress).',
+      outcome: 'Demo Data task assigned (68% progress).',
     },
   ]);
   const [commandFeedback, setCommandFeedback] = useState<string | null>(null);
 
-  // Core data state (Phase 1 sample data)
+  // Core data state (Demo Data pending live OpenClaw agent telemetry)
   const [headAgents, setHeadAgents] = useState<HeadAgentState[]>(INITIAL_HEAD_AGENTS);
   const [schedule, setSchedule] = useState<ScheduleItem[]>(INITIAL_SCHEDULE);
   const [approvals, setApprovals] = useState<ApprovalItem[]>(INITIAL_APPROVALS);
@@ -154,14 +177,46 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
   const [requireApprovalVault, setRequireApprovalVault] = useState(true);
   const [notifyTelegram, setNotifyTelegram] = useState(false);
   const [notifyApprovals, setNotifyApprovals] = useState(true);
+  const [liveStatus, setLiveStatus] = useState<CommandCenterLiveStatus | null>(null);
+  const [apiHealthy, setApiHealthy] = useState<boolean | null>(null);
+
+  const refreshDeckHealth = () => {
+    Promise.all([
+      fetch('/api/health').catch(() => null),
+      fetch('/api/laptop-manager/status').catch(() => null),
+    ])
+      .then(async ([hRes, lRes]) => {
+        setApiHealthy(Boolean(hRes && hRes.ok));
+        if (lRes && lRes.ok) {
+          const data = await lRes.json();
+          setLiveStatus({
+            telegramConfigured: Boolean(data.telegramConfigured),
+            geminiConfigured: Boolean(data.geminiConfigured),
+            allowlistCount: Number(data.allowlistCount ?? 0),
+            pendingApprovals: Number(data.counts?.pendingApprovals ?? 0),
+            repairsCount: Number(data.counts?.repairs ?? 0),
+            logsCount: Number(data.counts?.logs ?? 0),
+            activeSchedules: Number(data.counts?.activeSchedules ?? 0),
+          });
+        }
+      })
+      .catch(() => {
+        setApiHealthy(false);
+      });
+  };
+
+  useEffect(() => {
+    refreshDeckHealth();
+  }, []);
 
   const timersRef = useRef<number[]>([]);
-  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const recognitionRef = useRef<{ stop: () => void; abort?: () => void } | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const finalTranscriptRef = useRef('');
   const manualStopDiscardRef = useRef(false);
+  const fellBackToRecorderRef = useRef(false);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const audioObjectUrlRef = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -656,22 +711,61 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
   };
 
   const startMediaRecorderFallback = async () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       const msg = 'Microphone recording is not supported in this browser. Type your instruction below.';
       setOrbError(msg);
       setCaption(msg);
+      setActiveOperation(msg);
       setMicActive(false);
       setOrbState('ERROR');
       return;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
       mediaStreamRef.current = stream;
       audioChunksRef.current = [];
-      const recorder = new MediaRecorder(stream);
+
+      const mimeCandidates = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+        'audio/ogg',
+      ];
+      const chosenMime =
+        typeof MediaRecorder.isTypeSupported === 'function'
+          ? mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m))
+          : undefined;
+
+      const recorder = chosenMime
+        ? new MediaRecorder(stream, { mimeType: chosenMime })
+        : new MediaRecorder(stream);
+
       recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+      recorder.onerror = () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        mediaStreamRef.current = null;
+        mediaRecorderRef.current = null;
+        setMicActive(false);
+        const msg = 'Microphone recorder encountered an error. Please try again or type your instruction.';
+        setOrbError(msg);
+        setCaption(msg);
+        setActiveOperation(msg);
+        setOrbState('ERROR');
       };
       recorder.onstop = () => {
         stream.getTracks().forEach((tr) => tr.stop());
@@ -680,24 +774,43 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
         setMicActive(false);
         const discard = manualStopDiscardRef.current;
         manualStopDiscardRef.current = false;
-        if (discard || audioChunksRef.current.length === 0) return;
-        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        if (discard) return;
+        const blob = new Blob(audioChunksRef.current, {
+          type: recorder.mimeType || chosenMime || 'audio/webm',
+        });
+        audioChunksRef.current = [];
+        if (blob.size < 200) {
+          setOrbState('IDLE');
+          setCaption('No audio captured. Tap the Orb, speak clearly, then tap again.');
+          setActiveOperation('Ready for your instruction, Sir Elmer.');
+          return;
+        }
         void transcribeRecordedBlob(blob);
       };
-      recorder.start();
+
+      recorder.start(250);
       mediaRecorderRef.current = recorder;
       setMicActive(true);
       setOrbState('LISTENING');
       setOrbError(null);
-      setActiveOperation('Recording voice instruction — tap the Orb again when done.');
-      setCaption('Listening (audio recorder mode)… tap Stop or the Orb to send.');
+      setActiveOperation('Listening for Sir Elmer’s instruction — tap the Orb again when done.');
+      setCaption('Listening (microphone recorder active)… tap Stop or the Orb to send.');
       appendLog('Commands', 'Sir Elmer', 'Activated microphone (audio recorder mode).');
-    } catch {
-      const msg = 'Microphone access was blocked or unavailable. Allow microphone access or type your instruction.';
+    } catch (err: any) {
+      const errName = String(err?.name || '');
+      const msg =
+        errName === 'NotAllowedError' || errName === 'PermissionDeniedError'
+          ? 'Microphone permission was denied. Allow mic access in your browser/preview settings and try again.'
+          : errName === 'NotFoundError' || errName === 'DevicesNotFoundError'
+          ? 'No microphone device was found. Connect a microphone or type your instruction below.'
+          : errName === 'NotReadableError' || errName === 'TrackStartError'
+          ? 'Your microphone is busy in another app or tab. Close it and tap the Orb again.'
+          : 'Microphone access was blocked or unavailable. Allow microphone access or type your instruction.';
       setOrbError(msg);
       setCaption(msg);
+      setActiveOperation(msg);
       setMicActive(false);
-      setOrbState('IDLE');
+      setOrbState('ERROR');
     }
   };
 
@@ -706,12 +819,26 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
       // Stop and submit what was captured
       if (recognitionRef.current) {
         manualStopDiscardRef.current = false;
-        recognitionRef.current.stop();
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          recognitionRef.current = null;
+          setMicActive(false);
+          setOrbState('IDLE');
+        }
         return;
       }
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         manualStopDiscardRef.current = false;
-        mediaRecorderRef.current.stop();
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          mediaRecorderRef.current = null;
+          mediaStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+          mediaStreamRef.current = null;
+          setMicActive(false);
+          setOrbState('IDLE');
+        }
         return;
       }
       setMicActive(false);
@@ -720,9 +847,14 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
       return;
     }
 
+    // Cancel any in-flight request or playback so tapping the Orb always listens right away
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setIsOrbProcessing(false);
     clearScheduledTimers();
     stopAudioPlayback();
     manualStopDiscardRef.current = false;
+    fellBackToRecorderRef.current = false;
     finalTranscriptRef.current = '';
     setOrbError(null);
 
@@ -739,6 +871,7 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
         onend: (() => void) | null;
         start: () => void;
         stop: () => void;
+        abort?: () => void;
       };
       webkitSpeechRecognition?: new () => {
         lang: string;
@@ -752,6 +885,7 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
         onend: (() => void) | null;
         start: () => void;
         stop: () => void;
+        abort?: () => void;
       };
     };
 
@@ -761,9 +895,22 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
       return;
     }
 
+    const switchToRecorderFallback = () => {
+      if (fellBackToRecorderRef.current) return;
+      fellBackToRecorderRef.current = true;
+      const activeRec = recognitionRef.current;
+      recognitionRef.current = null;
+      try {
+        activeRec?.abort?.();
+      } catch {
+        // Ignore abort errors during fallback
+      }
+      void startMediaRecorderFallback();
+    };
+
     try {
       const rec = new RecognitionCtor();
-      rec.lang = voiceLanguage === 'Filipino' ? 'fil-PH' : 'en-PH';
+      rec.lang = voiceLanguage === 'Filipino' ? 'fil-PH' : 'en-US';
       rec.interimResults = true;
       rec.continuous = false;
       rec.maxAlternatives = 1;
@@ -788,28 +935,29 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
       };
       rec.onerror = (ev) => {
         const errCode = ev?.error;
-        if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
-          const msg = 'Microphone permission was denied. Allow mic access in your browser or type your instruction below.';
-          setOrbError(msg);
-          setCaption(msg);
-          setMicActive(false);
-          setOrbState('IDLE');
-          recognitionRef.current = null;
-          return;
-        }
         if (errCode === 'no-speech') {
+          if (fellBackToRecorderRef.current) return;
           setCaption('No speech detected. Tap the Orb and try again.');
+          setActiveOperation('Ready for your instruction, Sir Elmer.');
           setMicActive(false);
           setOrbState('IDLE');
           recognitionRef.current = null;
           return;
         }
-        // Fallback to MediaRecorder on speech-service network errors
-        recognitionRef.current = null;
-        setMicActive(false);
-        void startMediaRecorderFallback();
+        if (manualStopDiscardRef.current) {
+          recognitionRef.current = null;
+          setMicActive(false);
+          return;
+        }
+        // In preview iframes, Web Speech often throws "service-not-allowed", "not-allowed",
+        // "network", or "aborted" even when getUserMedia microphone access is allowed.
+        switchToRecorderFallback();
       };
       rec.onend = () => {
+        if (fellBackToRecorderRef.current) {
+          // Do not clear micActive or LISTENING while MediaRecorder fallback owns the session.
+          return;
+        }
         recognitionRef.current = null;
         setMicActive(false);
         const discard = manualStopDiscardRef.current;
@@ -825,7 +973,7 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
       rec.start();
       recognitionRef.current = rec;
     } catch {
-      void startMediaRecorderFallback();
+      switchToRecorderFallback();
     }
   };
 
@@ -861,7 +1009,7 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
       setActiveOperation('All pending approvals reviewed. Ready for commands.');
     }
     setLastReply(
-      `Recorded: “${item.requestedAction}” marked ${decision} (Phase 1 simulated state — backend enforcement starts in Phase 3).`
+      `Recorded: “${item.requestedAction}” marked ${decision} in local Demo Data queue. Live backend approvals run inside ElFabriX AI Laptop Manager.`
     );
   };
 
@@ -914,274 +1062,88 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
     <div
       className={`rounded-2xl border p-4 sm:p-6 space-y-6 transition-colors duration-200 ${shellClass}`}
     >
-      {/* 1. HEADER */}
-      <header
-        className={`rounded-2xl p-4 sm:p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4 ${cardClass}`}
-      >
-        <div className="flex items-center gap-3.5 min-w-0">
-          <div
-            className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 border ${
-              isDark ? 'bg-[#0B1220] border-cyan-400/30' : 'bg-slate-50 border-cyan-600/30'
-            }`}
-          >
-            <img
-              src={ELFABRIX_LOGO_SRC}
-              alt="ElFabriX Command Center logo"
-              referrerPolicy="no-referrer"
-              className="w-9 h-9 object-contain"
-            />
-          </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-              <h1 className="text-lg sm:text-xl font-bold tracking-tight">
-                ElFabriX Command Center
-              </h1>
-              <span className={`font-mono text-[11px] font-semibold ${accentText}`}>
-                Phase 1 · Sample Data
-              </span>
-            </div>
-            <p className={`text-xs mt-0.5 ${mutedText}`}>
-              Project Owner: <strong className={isDark ? 'text-slate-100' : 'text-slate-900'}>Sir Elmer</strong>
-              {' · '}Developer &amp; Chief Executive
-              {' · '}Asia/Manila
-            </p>
-          </div>
-        </div>
+      {/* 1. & 2. FUTURISTIC COMMAND CENTER DECK (Matched to Reference Blueprint) */}
+      <ElFabriXCommandDeck
+        isDark={isDark}
+        reducedMotion={reducedMotion}
+        greeting={greeting}
+        dateLabel={clock.dateLabel}
+        timeLabel={clock.timeLabel}
+        operatorName={operatorName}
+        orbState={orbState}
+        activeOperation={activeOperation}
+        micActive={micActive}
+        isMuted={isMuted}
+        isOrbProcessing={isOrbProcessing}
+        orbQuickInput={orbQuickInput}
+        orbError={orbError}
+        lastReply={lastReply}
+        caption={caption}
+        liveStatus={liveStatus}
+        apiHealthy={apiHealthy}
+        applications={applications}
+        agents={agents}
+        tasks={tasks}
+        activity={activity}
+        pendingApprovals={pendingApprovals}
+        notifOpen={notifOpen}
+        notifRef={notifRef}
+        onToggleNotif={() => setNotifOpen((v) => !v)}
+        onCloseNotif={() => setNotifOpen(false)}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onToggleMic={handleToggleMic}
+        onToggleMute={() => {
+          if (!isMuted) stopAudioPlayback();
+          setIsMuted((m) => !m);
+        }}
+        onStopOperation={handleStopOperation}
+        onOpenSettings={() => onOpenWorkspace?.('settings')}
+        onOrbQuickInputChange={setOrbQuickInput}
+        onSubmitQuickOrb={handleSubmitQuickOrb}
+        onDismissOrbError={() => setOrbError(null)}
+        onRefreshHealth={() => {
+          refreshDeckHealth();
+          setActiveOperation('Live health probe triggered for Backend API, AI Orb, and Telegram.');
+        }}
+        onNavigate={onOpenWorkspace}
+      />
 
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
-            <span className={orbState === 'OFFLINE' ? 'text-rose-400' : 'text-emerald-400'}>
-              System: {orbState === 'OFFLINE' ? 'Offline' : 'Operational (Sample)'}
-            </span>
-            <span aria-hidden="true" className={mutedText}>·</span>
-            <span>
-              Agents: {onlineAgentsCount}/{headAgents.length} Online
-            </span>
-            <span aria-hidden="true" className={mutedText}>·</span>
-            <button
-              type="button"
-              onClick={() => setLaptopOnline((v) => !v)}
-              title="Toggle sample laptop online/offline indicator"
-              className={`inline-flex items-center gap-1.5 font-mono transition-colors ${
-                laptopOnline
-                  ? isDark
-                    ? 'text-emerald-300'
-                    : 'text-emerald-700'
-                  : isDark
-                  ? 'text-rose-300'
-                  : 'text-rose-700'
-              }`}
+      {/* Orb Conversation Thread & Voice Language Controls */}
+      <section className={`rounded-2xl p-4 sm:p-5 space-y-3 ${cardClass}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`font-mono text-[11px] font-semibold ${accentText}`}>Voice Controls:</span>
+            <select
+              aria-label="Orb reply language"
+              value={voiceLanguage}
+              onChange={(e) => setVoiceLanguage(e.target.value as 'English' | 'Filipino' | 'Taglish')}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium focus:outline-none ${inputClass}`}
             >
-              <Laptop className="w-3.5 h-3.5" />
-              <span>Laptop: {laptopOnline ? 'Online' : 'Offline'}</span>
-            </button>
-          </div>
-
-          <div className={`text-[11.5px] font-mono tabular-nums ${mutedText}`}>
-            {clock.dateLabel} · {clock.timeLabel}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-              aria-label={`Switch to ${isDark ? 'light' : 'dark'} mode`}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
-                isDark
-                  ? 'bg-[#0B1220] border-slate-700 text-slate-200 hover:border-cyan-400/60'
-                  : 'bg-slate-50 border-slate-300 text-slate-700 hover:border-cyan-600'
-              }`}
-            >
-              {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-              <span>{isDark ? 'Light' : 'Dark'}</span>
-            </button>
-
-            <div className="relative" ref={notifRef}>
-              <button
-                type="button"
-                onClick={() => setNotifOpen((v) => !v)}
-                aria-label="Toggle pending notifications"
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
-                  isDark
-                    ? 'bg-[#0B1220] border-slate-700 text-slate-200 hover:border-cyan-400/60'
-                    : 'bg-slate-50 border-slate-300 text-slate-700 hover:border-cyan-600'
-                }`}
-              >
-                <Bell className="w-3.5 h-3.5" />
-                <span className="tabular-nums font-mono">{pendingApprovalsCount}</span>
-              </button>
-
-              {notifOpen && (
-                <div
-                  className={`absolute right-0 mt-2 w-80 rounded-xl p-3 z-30 shadow-xl ${cardClass}`}
-                >
-                  <div className={`flex items-center justify-between pb-2 border-b ${subtleBorder}`}>
-                    <span className="text-xs font-semibold">Pending Notifications</span>
-                    <button
-                      type="button"
-                      onClick={() => setNotifOpen(false)}
-                      aria-label="Close notifications"
-                      className={mutedText}
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  <div className="mt-2 space-y-2 max-h-64 overflow-y-auto text-xs">
-                    {pendingApprovals.length === 0 ? (
-                      <p className={mutedText}>No pending approval alerts right now.</p>
-                    ) : (
-                      pendingApprovals.map((item) => (
-                        <div key={item.id} className={`rounded-lg p-2.5 ${subSurfaceClass}`}>
-                          <p className="font-semibold">{item.requestedAction}</p>
-                          <p className={`text-[11px] mt-0.5 ${mutedText}`}>
-                            {item.requestingAgent} · {item.category} · {item.expiresIn}
-                          </p>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {/* 2. INTERACTIVE ELFABRIX DISPLAY */}
-      <section className={`rounded-2xl p-6 sm:p-8 ${cardClass}`}>
-        <div className="flex flex-col items-center gap-5">
-          <div className="text-center max-w-2xl space-y-1">
-            <p className={`text-xs font-mono ${accentText}`}>
-              {greeting}, Sir Elmer · Primary AI Assistant &amp; Multi-Agent Orchestrator
-            </p>
-            <p className={`text-sm leading-relaxed ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>
-              {lastReply}
-            </p>
-          </div>
-
-          <ElFabriXOrb
-            state={orbState}
-            isDark={isDark}
-            reducedMotion={reducedMotion}
-            activeOperation={activeOperation}
-            micActive={micActive}
-            onToggleListen={handleToggleMic}
-          />
-
-          {/* Voice & Privacy Controls */}
-          <div className="flex flex-wrap items-center justify-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleToggleMic}
-              className={`px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
-                micActive
-                  ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                  : 'bg-[#22D3EE] text-slate-950 hover:brightness-110'
-              }`}
-            >
-              {micActive ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-              <span>{micActive ? 'Stop & send' : 'Tap to talk'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (!isMuted) stopAudioPlayback();
-                setIsMuted((m) => !m);
-              }}
-              className={`px-4 py-2 rounded-xl text-xs font-medium inline-flex items-center gap-2 border whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
-                isDark
-                  ? 'bg-[#0B1220] border-slate-700 text-slate-200 hover:border-cyan-400/60'
-                  : 'bg-slate-50 border-slate-300 text-slate-800 hover:border-cyan-600'
-              }`}
-            >
-              {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-              <span>{isMuted ? 'Unmute voice' : 'Mute voice'}</span>
-            </button>
-
+              <option value="Taglish">Taglish</option>
+              <option value="English">English</option>
+              <option value="Filipino">Filipino</option>
+            </select>
             <button
               type="button"
               onClick={() => {
                 void speakText(lastReply);
               }}
               disabled={isMuted || isOrbProcessing}
-              className={`px-4 py-2 rounded-xl text-xs font-medium inline-flex items-center gap-2 border whitespace-nowrap shrink-0 transition-colors disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors disabled:opacity-45 ${
                 isDark
                   ? 'bg-[#0B1220] border-slate-700 text-slate-200 hover:border-cyan-400/60'
                   : 'bg-slate-50 border-slate-300 text-slate-800 hover:border-cyan-600'
               }`}
             >
-              <Volume2 className="w-4 h-4" />
+              <Volume2 className="w-3.5 h-3.5" />
               <span>Speak reply</span>
             </button>
-
-            <select
-              aria-label="Orb reply language"
-              value={voiceLanguage}
-              onChange={(e) => setVoiceLanguage(e.target.value as 'English' | 'Filipino' | 'Taglish')}
-              className={`px-3 py-2 rounded-xl text-xs font-medium focus:outline-none ${inputClass}`}
-            >
-              <option value="Taglish">Taglish</option>
-              <option value="English">English</option>
-              <option value="Filipino">Filipino</option>
-            </select>
-
-            <button
-              type="button"
-              onClick={handleStopOperation}
-              className={`px-4 py-2 rounded-xl text-xs font-medium inline-flex items-center gap-2 border whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 ${
-                isDark
-                  ? 'bg-rose-500/10 border-rose-400/40 text-rose-200 hover:bg-rose-500/20'
-                  : 'bg-rose-50 border-rose-300 text-rose-700 hover:bg-rose-100'
-              }`}
-            >
-              <Square className="w-3.5 h-3.5 fill-current" />
-              <span>Stop operation</span>
-            </button>
           </div>
 
-          {/* Direct Orb Instruction Input */}
-          <form onSubmit={handleSubmitQuickOrb} className="w-full max-w-2xl flex gap-2">
-            <input
-              type="text"
-              value={orbQuickInput}
-              onChange={(e) => setOrbQuickInput(e.target.value)}
-              disabled={isOrbProcessing}
-              placeholder="Ask or instruct the Orb directly (e.g., “What’s on my schedule today?” or “Add reminder check VPS at 4 PM”)…"
-              aria-label="Ask or instruct the ElFabriX Orb"
-              className={`flex-1 h-10 rounded-xl px-4 text-xs focus:outline-none focus:ring-2 focus:ring-cyan-400/40 disabled:opacity-50 ${inputClass}`}
-            />
-            <button
-              type="submit"
-              disabled={!orbQuickInput.trim() || isOrbProcessing}
-              className="h-10 px-4 rounded-xl text-xs font-semibold bg-[#22D3EE] text-slate-950 hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>{isOrbProcessing ? 'Thinking…' : 'Ask Orb'}</span>
-            </button>
-          </form>
-
-          {orbError && (
-            <div className="w-full max-w-2xl rounded-xl border border-rose-400/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200 flex items-center justify-between gap-2">
-              <span>{orbError}</span>
-              <button
-                type="button"
-                onClick={() => setOrbError(null)}
-                aria-label="Dismiss error"
-                className="text-rose-300 hover:text-white shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-
-          {/* Live Captions & Microphone Privacy Notice */}
-          <div className={`w-full max-w-2xl rounded-xl px-4 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${subSurfaceClass}`}>
-            <span className="min-w-0 truncate">{caption}</span>
-            <span className={`font-mono text-[11px] shrink-0 ${micActive ? 'text-emerald-400' : mutedText}`}>
-              Mic: {micActive ? 'Listening' : 'Off (Privacy Guard)'}
-            </span>
-          </div>
+          <span className={`font-mono text-[11px] ${micActive ? 'text-emerald-400' : mutedText}`}>
+            Mic: {micActive ? 'Listening' : 'Off (Privacy Guard)'}
+          </span>
+        </div>
 
           {/* Orb Conversation Transcript */}
           {orbConversation.length > 0 && (
@@ -1265,7 +1227,6 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
               );
             })}
           </div>
-        </div>
       </section>
 
       {/* 3. COMMAND CENTER */}
@@ -1382,7 +1343,7 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
         <div className="flex items-baseline justify-between gap-2">
           <h2 className="text-base font-semibold">Head Agent Monitor</h2>
           <span className={`text-xs font-mono ${mutedText}`}>
-            Click a card to target in Command Center · Sample status
+            Click a card to target in Command Center · Demo Data status
           </span>
         </div>
 
@@ -1465,7 +1426,7 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
               <Calendar className={`w-4 h-4 ${accentText}`} />
               Today&apos;s Schedule
             </h2>
-            <span className={`text-[11px] font-mono ${mutedText}`}>Asia/Manila · Sample</span>
+            <span className={`text-[11px] font-mono ${mutedText}`}>Asia/Manila · Demo Data</span>
           </div>
 
           <div className={`divide-y ${subtleBorder}`}>
@@ -1887,7 +1848,7 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
                   <span>Reduced motion (pause orb animations)</span>
                 </label>
                 <p className={mutedText}>
-                  Connected: Web Dashboard (Sample) · Pending: Hostinger Bridge, Telegram Bot, Gmail, Google Calendar, Google Drive, 1Password/Bitwarden.
+                  Live routes: Orb AI ({liveStatus?.geminiConfigured ? 'Ready' : liveStatus ? 'Needs Key' : 'Unknown'}), Telegram ({liveStatus?.telegramConfigured ? 'Configured' : liveStatus ? 'Needs Setup' : 'Unknown'}), Laptop Manager ({liveStatus ? `${liveStatus.allowlistCount} allowlisted actions` : 'Unavailable'}) · Pending: OpenClaw Gateway live telemetry, Gmail, Google Calendar, Google Drive.
                 </p>
                 {onOpenWorkspace && (
                   <div className="flex flex-wrap gap-2 pt-1">
@@ -1938,9 +1899,9 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
             className="w-full p-5 flex items-center justify-between gap-3 text-left"
           >
             <div>
-              <h2 className="text-base font-semibold">Phase 1 Development Report &amp; Approval Gate</h2>
+              <h2 className="text-base font-semibold">Synchronization &amp; Readiness Report</h2>
               <p className={`text-xs mt-0.5 ${mutedText}`}>
-                Completed, Operational, Failed, Pending, Required from Sir Elmer, Cost, and Next Phase
+                Completed, Operational, Issues, Pending Integrations, Owner Actions, Cost, and Next Milestone
               </p>
             </div>
             {reportOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
@@ -1986,6 +1947,13 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
           )}
         </section>
       </div>
+
+      {/* Synchronized 13-Area Command Center Hub */}
+      <CommandCenterSyncHub
+        isDark={isDark}
+        liveStatus={liveStatus}
+        onNavigate={(section) => onOpenWorkspace?.(section)}
+      />
 
       {/* Official System Statement Footer */}
       <footer className={`text-center py-4 border-t text-xs space-y-1 ${subtleBorder} ${mutedText}`}>

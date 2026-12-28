@@ -1,18 +1,24 @@
 import React, { useState } from 'react';
 import {
   Activity,
+  Bot,
   ChevronRight,
   Cloud,
   Crown,
-  ExternalLink,
+  Database,
+  Folder,
   FolderKanban,
+  Gauge,
   Globe,
-  HelpCircle,
   Home,
-  Layers,
-  Route,
+  Inbox,
+  MessageSquareShare,
+  Plug,
+  ScrollText,
+  Send,
   Settings,
   Smartphone,
+  Wrench,
   X,
 } from 'lucide-react';
 import type { ApplicationStatus, NavSection, ProjectApplication } from '../types';
@@ -28,9 +34,11 @@ interface SidebarProps {
   activeAgentCount: number;
   applicationCount: number;
   webappCount?: number;
+  appProjectCount?: number;
   queuedTaskCount: number;
   portfolioApps?: ProjectApplication[];
   webAppNavItems?: ProjectApplication[];
+  appProjectNavItems?: ProjectApplication[];
   onQuickLink: (label: string) => void;
 }
 
@@ -47,21 +55,24 @@ export function Sidebar({
   onSelect,
   mobileOpen,
   onCloseMobile,
+  activeAgentCount,
   applicationCount,
   webappCount = 0,
+  appProjectCount = 0,
   portfolioApps = [],
   webAppNavItems = [],
+  appProjectNavItems = [],
   onQuickLink,
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
-    elfabrix: true,
+    elfabrix: false,
     'platform-architecture': false,
   });
 
   const chiefExecutiveNavItems: NavItemDef[] = [
     {
       id: 'elfabrix',
-      label: 'ElFabriX',
+      label: 'AI Orb (ElFabriX)',
       icon: Crown,
       subItems: [
         { label: 'Music Playlist', section: 'efx-music-playlist' as NavSection },
@@ -71,12 +82,21 @@ export function Sidebar({
         })),
       ],
     },
+    { id: 'agents', label: 'Single Agent Monitor', icon: Bot, count: activeAgentCount },
+    { id: 'live-activity', label: 'Live Activity', icon: Activity },
+    { id: 'agent-communication', label: 'Agent Communication', icon: MessageSquareShare },
+    { id: 'messaging-center', label: 'Messaging Center', icon: Inbox },
+    { id: 'telegram', label: 'Telegram', icon: Send },
+    { id: 'performance', label: 'Performance', icon: Gauge },
+    { id: 'logs', label: 'Logs & History', icon: ScrollText },
+    { id: 'diagnostics', label: 'Diagnostics & Fix', icon: Wrench },
+    { id: 'api', label: 'Integrations', icon: Plug },
   ];
 
   const studioNavItems: NavItemDef[] = [
     {
       id: 'applications',
-      label: 'Multi-Agent Project Application',
+      label: 'Multi-Agent Applications',
       icon: FolderKanban,
       count: applicationCount,
     },
@@ -84,7 +104,7 @@ export function Sidebar({
       id: 'app-application',
       label: 'App Project Application',
       icon: Smartphone,
-      count: applicationCount,
+      count: appProjectCount,
     },
     {
       id: 'webapp-application',
@@ -114,6 +134,7 @@ export function Sidebar({
   const systemNavItems: NavItemDef[] = [
     { id: 'workspace', label: 'Google Workspace', icon: Cloud },
     { id: 'settings', label: 'Settings', icon: Settings },
+    { id: 'tools', label: 'Memory & Tools', icon: Database },
   ];
 
   const handleSelect = (section: NavSection) => {
@@ -398,6 +419,51 @@ export function Sidebar({
           </nav>
         </div>
 
+        {/* APP PROJECT Group */}
+        <div className="pt-2 border-t border-white/[0.07]">
+          <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-400">
+            APP PROJECT
+          </p>
+          <nav className="space-y-1 min-h-[8px]" aria-label="APP PROJECT">
+            {appProjectNavItems.length === 0 ? (
+              <p className="px-3 py-1 text-[11px] text-slate-500">
+                No completed apps yet
+              </p>
+            ) : (
+              appProjectNavItems.map((app) => {
+                const navId = `app-project-${app.id}` as NavSection;
+                const isActive = activeSection === navId;
+                return (
+                  <button
+                    key={navId}
+                    type="button"
+                    onClick={() => handleSelect(navId)}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                      isActive
+                        ? 'bg-sky-500/18 text-white border border-sky-400/30'
+                        : 'text-slate-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
+                    }`}
+                    title={app.name}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Folder
+                        className={`w-[17px] h-[17px] shrink-0 ${
+                          isActive ? 'text-amber-300' : 'text-amber-400/80'
+                        }`}
+                      />
+                      <span className="truncate">{app.name}</span>
+                    </span>
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${portfolioDotColor[app.status]}`}
+                      title={app.status}
+                    />
+                  </button>
+                );
+              })
+            )}
+          </nav>
+        </div>
+
         {/* PLATFORM ARCHITECTURE Group */}
         <div className="pt-2 border-t border-white/[0.07]">
           {(() => {
@@ -505,36 +571,6 @@ export function Sidebar({
               );
             })}
           </nav>
-        </div>
-
-        {/* Quick Links Group */}
-        <div className="pt-2 border-t border-white/[0.07]">
-          <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            Quick Links
-          </p>
-          <div className="space-y-1">
-            {[
-              { label: 'OpenClaw Docs', icon: Activity },
-              { label: 'Gateway API', icon: Route },
-              { label: 'Help & Support', icon: HelpCircle },
-            ].map((link) => {
-              const Icon = link.icon;
-              return (
-                <button
-                  key={link.label}
-                  type="button"
-                  onClick={() => onQuickLink(link.label)}
-                  className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13px] font-medium text-slate-300 hover:text-white hover:bg-white/[0.05] whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Icon className="w-4 h-4 text-slate-400 shrink-0" />
-                    <span>{link.label}</span>
-                  </span>
-                  <ExternalLink className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                </button>
-              );
-            })}
-          </div>
         </div>
       </div>
 

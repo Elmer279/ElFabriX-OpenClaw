@@ -1373,6 +1373,12 @@ export function MemoryToolsView({
       section: 'app-application',
       detail: 'SDK disclosures, AC1–AC8 verdicts, Store Review checklist, and deploy config.',
     },
+    {
+      title: 'WebApp & MCP Memory',
+      scope: 'WebApp Studio',
+      section: 'webapp-application',
+      detail: 'MCP design servers, capability plans, .mcp.json bundles, and deployment targets.',
+    },
   ];
 
   return (

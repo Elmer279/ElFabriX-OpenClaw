@@ -8,6 +8,7 @@ interface ElFabriXOrbProps {
   activeOperation: string;
   micActive?: boolean;
   onToggleListen?: () => void;
+  variant?: 'default' | 'deck';
 }
 
 const STATE_PALETTE: Record<
@@ -87,6 +88,7 @@ export function ElFabriXOrb({
   activeOperation,
   micActive = false,
   onToggleListen,
+  variant = 'default',
 }: ElFabriXOrbProps) {
   const palette = STATE_PALETTE[state];
   const meta = ORB_STATES.find((s) => s.state === state) ?? ORB_STATES[0];
@@ -96,6 +98,167 @@ export function ElFabriXOrb({
     state === 'SPEAKING' ||
     state === 'WORKING';
   const isStopped = reducedMotion || state === 'OFFLINE';
+
+  if (variant === 'deck') {
+    return (
+      <div className="relative flex flex-col items-center justify-center select-none w-full py-2">
+        <button
+          type="button"
+          onClick={onToggleListen}
+          aria-pressed={micActive}
+          aria-label={
+            micActive
+              ? 'Stop listening to voice instruction'
+              : `Tap ElFabriX AI Orb to speak. Current state: ${meta.label}`
+          }
+          title={micActive ? 'Tap to stop & send' : 'Tap ElFabriX AI Orb to speak'}
+          className="relative flex items-center justify-center w-[210px] h-[210px] sm:w-[238px] sm:h-[238px] rounded-full cursor-pointer transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+        >
+          {/* Ambient blue halo */}
+          <div
+            className="absolute -inset-3 rounded-full pointer-events-none"
+            style={{
+              background: `radial-gradient(circle, ${palette.glow} 0%, rgba(14,165,233,0.18) 45%, transparent 72%)`,
+              opacity: state === 'OFFLINE' ? 0.3 : 1,
+            }}
+          />
+
+          <svg viewBox="0 0 280 280" className="w-full h-full relative z-10 overflow-visible" aria-hidden="true">
+            <defs>
+              <radialGradient id="efx-deck-core" cx="50%" cy="46%" r="58%">
+                <stop offset="0%" stopColor="#0ea5e9" stopOpacity="0.45" />
+                <stop offset="55%" stopColor="#06224e" stopOpacity="0.92" />
+                <stop offset="100%" stopColor="#020a1f" stopOpacity="0.98" />
+              </radialGradient>
+              <linearGradient id="efx-deck-metal" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#e0f2fe" stopOpacity="0.95" />
+                <stop offset="28%" stopColor="#38bdf8" stopOpacity="0.9" />
+                <stop offset="52%" stopColor="#0f2957" stopOpacity="0.92" />
+                <stop offset="78%" stopColor="#22d3ee" stopOpacity="0.9" />
+                <stop offset="100%" stopColor="#081a3d" stopOpacity="0.95" />
+              </linearGradient>
+              <filter id="efx-deck-glow" x="-30%" y="-30%" width="160%" height="160%">
+                <feGaussianBlur stdDeviation="4" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+
+            {/* Outer segmented metallic housing ring */}
+            <g
+              style={{ transformOrigin: '140px 140px' }}
+              className={`efx-ring-slow ${isStopped ? 'efx-anim-paused' : ''}`}
+            >
+              <circle
+                cx="140"
+                cy="140"
+                r="122"
+                fill="none"
+                stroke="url(#efx-deck-metal)"
+                strokeWidth="12"
+                strokeDasharray="110 22 46 18 90 20 34 24"
+                strokeLinecap="round"
+                opacity="0.92"
+              />
+              <circle
+                cx="140"
+                cy="140"
+                r="128"
+                fill="none"
+                stroke={palette.primary}
+                strokeWidth="1.4"
+                strokeDasharray="18 14 48 16"
+                opacity="0.7"
+              />
+            </g>
+
+            {/* Electric cyan bright inner arc segments */}
+            <g
+              style={{ transformOrigin: '140px 140px' }}
+              className={`${isEnergetic ? 'efx-ring-fast' : 'efx-ring-mid'} ${isStopped ? 'efx-anim-paused' : ''}`}
+              filter="url(#efx-deck-glow)"
+            >
+              <circle
+                cx="140"
+                cy="140"
+                r="102"
+                fill="none"
+                stroke={palette.primary}
+                strokeWidth="7"
+                strokeDasharray="76 58 34 52 84 44"
+                strokeLinecap="round"
+              />
+              <circle
+                cx="140"
+                cy="140"
+                r="88"
+                fill="none"
+                stroke="#e0f2fe"
+                strokeWidth="2.2"
+                strokeDasharray="64 42 28 38"
+                opacity="0.88"
+              />
+            </g>
+
+            {/* Inner dark armored core */}
+            <circle
+              cx="140"
+              cy="140"
+              r="76"
+              fill="url(#efx-deck-core)"
+              stroke={palette.primary}
+              strokeWidth="2"
+              strokeOpacity="0.8"
+            />
+            <circle
+              cx="140"
+              cy="140"
+              r="68"
+              fill="none"
+              stroke="#7dd3fc"
+              strokeOpacity="0.35"
+              strokeWidth="1"
+              strokeDasharray="4 6"
+            />
+          </svg>
+
+          {/* Centered Bold Metallic Typography */}
+          <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center">
+            <span
+              className="text-xl sm:text-2xl font-extrabold tracking-tight text-white drop-shadow-[0_0_16px_rgba(34,211,238,0.85)]"
+            >
+              ElFabriX AI
+            </span>
+            <span className={`text-[10px] font-mono uppercase tracking-[0.22em] mt-1 ${palette.labelDark}`}>
+              {meta.label}
+            </span>
+          </div>
+        </button>
+
+        {/* Holographic Glowing Pedestal Base */}
+        <div className="relative -mt-3 w-48 sm:w-56 h-8 flex items-center justify-center pointer-events-none" aria-hidden="true">
+          <div
+            className="w-full h-5 rounded-[100%] border-2"
+            style={{
+              borderColor: palette.primary,
+              boxShadow: `0 0 24px ${palette.glow}, inset 0 0 18px ${palette.glow}`,
+              background: `radial-gradient(ellipse at center, ${palette.glow} 0%, transparent 72%)`,
+            }}
+          />
+          <div
+            className="absolute w-32 h-3 rounded-[100%] border"
+            style={{
+              borderColor: '#e0f2fe',
+              opacity: 0.7,
+              boxShadow: `0 0 14px ${palette.primary}`,
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
 
   const orbStageContent = (
     <>

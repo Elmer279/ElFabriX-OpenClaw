@@ -38,8 +38,19 @@ import type {
   WorkflowPipeline,
 } from '../types';
 import { downloadJson } from '../utils/export';
+import { CalendarDatePicker } from './CalendarDatePicker';
 import { HeroBannerBackdrop } from './OpenClawArt';
 import { WebAppGitHubHostingerPanel } from './WebAppGitHubHostingerPanel';
+import {
+  ALL_WEBAPP_FEATURES,
+  DEFAULT_ENABLED_MCP_IDS,
+  MODERN_ESSENTIAL_FEATURES,
+  WEBAPP_MCP_CATALOG,
+  buildMcpConfigJson,
+  collectMcpEnvKeys,
+  type WebAppMcpServer,
+} from '../data/webAppMcpData';
+import { WebAppMcpHub } from './WebAppMcpHub';
 import {
   WebAppSuggestedIntegrations,
   getSuggestedWebAppIntegrations,
@@ -76,6 +87,12 @@ export interface WebAppBlueprint {
     fontPairing: string;
     layoutStyle: string;
   };
+  mcpPlan?: Array<{
+    server: string;
+    phase: string;
+    usage: string;
+  }>;
+  modernCapabilities?: string[];
   deploymentChecklist: string[];
   readmeSnippet: string;
   generatedAt?: string;
@@ -96,6 +113,8 @@ interface WebAppDraftState {
   customDomain: string;
   githubAutoSave: boolean;
   selectedIntegrationIds: string[];
+  enabledMcpIds: string[];
+  customMcpServers: WebAppMcpServer[];
 }
 
 interface WebAppProjectApplicationViewProps {
@@ -164,16 +183,7 @@ const ACCENT_PRESETS = [
   { id: 'rose', label: 'Rose', hex: '#fb7185', bar: 'bg-rose-400', border: 'border-rose-400/50', text: 'text-rose-300' },
 ];
 
-const FEATURE_OPTIONS = [
-  'Auth & Roles',
-  'Search & Filters',
-  'REST / JSON API',
-  'Responsive Mobile UI',
-  'Analytics Dashboard',
-  'Dark Mode',
-  'Form Validation',
-  'File Exports',
-];
+const FEATURE_OPTIONS = ALL_WEBAPP_FEATURES;
 
 const METHOD_STYLE: Record<string, string> = {
   GET: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30',
@@ -198,12 +208,22 @@ const DEFAULT_DRAFT: WebAppDraftState = {
   frontendStack: 'React + Vite + Tailwind',
   backendStack: 'Express API + SQLite',
   accentId: 'sky',
-  features: ['Auth & Roles', 'Search & Filters', 'Responsive Mobile UI', 'REST / JSON API'],
+  features: [
+    'Auth & Roles',
+    'Search & Filters',
+    'Responsive Mobile UI',
+    'REST / JSON API',
+    'Design System & Tokens',
+    'SEO & OpenGraph / JSON-LD',
+    'WCAG AA Accessibility',
+  ],
   blueprint: null,
   deployEnv: 'Preview',
   customDomain: '',
   githubAutoSave: true,
   selectedIntegrationIds: ['github-hostinger', 'cloudflare-ssl'],
+  enabledMcpIds: DEFAULT_ENABLED_MCP_IDS,
+  customMcpServers: [],
 };
 
 function loadDraft(): WebAppDraftState {
@@ -218,6 +238,12 @@ function loadDraft(): WebAppDraftState {
       selectedIntegrationIds: Array.isArray(parsed.selectedIntegrationIds)
         ? parsed.selectedIntegrationIds
         : DEFAULT_DRAFT.selectedIntegrationIds,
+      enabledMcpIds: Array.isArray(parsed.enabledMcpIds)
+        ? parsed.enabledMcpIds
+        : DEFAULT_DRAFT.enabledMcpIds,
+      customMcpServers: Array.isArray(parsed.customMcpServers)
+        ? parsed.customMcpServers
+        : DEFAULT_DRAFT.customMcpServers,
     };
   } catch {
     return DEFAULT_DRAFT;
@@ -279,7 +305,7 @@ export function WebAppProjectApplicationView({
   const [owner, setOwner] = useState('Web Team');
   const [status, setStatus] = useState<ApplicationStatus>('Planning');
   const [workflowId, setWorkflowId] = useState(availableWorkflows[0]?.id ?? '');
-  const [dueDate, setDueDate] = useState('28 Feb 2027');
+  const [dueDate, setDueDate] = useState('2027-02-28');
   const [selectedAgents, setSelectedAgents] = useState<string[]>(
     agents.slice(0, 2).map((a) => a.id)
   );
@@ -309,6 +335,26 @@ export function WebAppProjectApplicationView({
   const deployedWebAppCount = useMemo(
     () => webApps.filter((a) => a.deployedToPortfolio).length,
     [webApps]
+  );
+
+  const allMcpServers = useMemo(
+    () => [...draft.customMcpServers, ...WEBAPP_MCP_CATALOG],
+    [draft.customMcpServers]
+  );
+
+  const activeMcpServers = useMemo(
+    () => allMcpServers.filter((s) => draft.enabledMcpIds.includes(s.id)),
+    [allMcpServers, draft.enabledMcpIds]
+  );
+
+  const mcpConfigJson = useMemo(
+    () => buildMcpConfigJson(allMcpServers, draft.enabledMcpIds),
+    [allMcpServers, draft.enabledMcpIds]
+  );
+
+  const mcpEnvKeys = useMemo(
+    () => collectMcpEnvKeys(allMcpServers, draft.enabledMcpIds),
+    [allMcpServers, draft.enabledMcpIds]
   );
 
   const previewSlug = toSlug(draft.customDomain || draft.name || 'my-webapp') || 'my-webapp';
@@ -356,6 +402,12 @@ export function WebAppProjectApplicationView({
           backendStack: draft.backendStack,
           accentColor: accent.hex,
           features: draft.features,
+          mcpServers: activeMcpServers.map((s) => ({
+            name: s.name,
+            category: s.category,
+            transport: s.transport,
+            tools: s.tools,
+          })),
         }),
       });
       const data = (await res.json()) as WebAppBlueprint & { error?: string };
@@ -410,6 +462,7 @@ export function WebAppProjectApplicationView({
           new Set([
             ...INITIAL_OPTIONAL_INTEGRATIONS.filter((i) => i.enabled).map((i) => i.name),
             ...suggestedNames,
+            ...activeMcpServers.map((s) => `MCP: ${s.name}`),
           ])
         ),
         openClawSpecialists: OPENCLAW_SPECIALISTS.map((s) => s.agentId),
@@ -434,6 +487,14 @@ export function WebAppProjectApplicationView({
       accentColor: accent.hex,
       features: draft.features,
       suggestedIntegrations: draft.selectedIntegrationIds,
+      mcpServers: activeMcpServers.map((s) => ({
+        key: s.key,
+        name: s.name,
+        category: s.category,
+        transport: s.transport,
+        target: s.target,
+        envKeys: s.envKeys,
+      })),
       deployEnv: draft.deployEnv,
       targetUrl: `https://${previewSlug}.brightsolutions.website`,
       blueprint: draft.blueprint,
@@ -687,8 +748,26 @@ export function WebAppProjectApplicationView({
               </div>
 
               {/* Features */}
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-medium text-slate-300">Core Capabilities</p>
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] font-medium text-slate-300">
+                    Modern WebApp Capabilities ({draft.features.length}/{FEATURE_OPTIONS.length})
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        features: Array.from(
+                          new Set([...prev.features, ...MODERN_ESSENTIAL_FEATURES])
+                        ),
+                      }))
+                    }
+                    className="text-[11px] font-medium text-sky-300 hover:text-sky-200 transition-colors"
+                  >
+                    + Add Modern Essentials
+                  </button>
+                </div>
                 <div className="flex flex-wrap gap-1.5">
                   {FEATURE_OPTIONS.map((feature) => {
                     const active = draft.features.includes(feature);
@@ -1016,8 +1095,77 @@ export function WebAppProjectApplicationView({
                   </div>
                 </div>
               </div>
+              {(draft.blueprint.mcpPlan?.length || draft.blueprint.modernCapabilities?.length) ? (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs pt-2 border-t border-white/[0.07]">
+                  {draft.blueprint.mcpPlan && draft.blueprint.mcpPlan.length > 0 && (
+                    <div className="rounded-xl bg-[#07122a] border border-white/[0.07] p-3.5 space-y-2">
+                      <p className="text-[11px] font-semibold text-sky-300">
+                        MCP Design &amp; Build Execution Plan
+                      </p>
+                      <div className="space-y-2">
+                        {draft.blueprint.mcpPlan.map((stepItem, idx) => (
+                          <div key={`${stepItem.server}-${idx}`} className="space-y-0.5">
+                            <p className="font-semibold text-white">
+                              {stepItem.server}{' '}
+                              <span className="font-mono text-[10.5px] font-normal text-sky-300/90">
+                                · {stepItem.phase}
+                              </span>
+                            </p>
+                            <p className="text-[11px] text-slate-300">{stepItem.usage}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {draft.blueprint.modernCapabilities &&
+                    draft.blueprint.modernCapabilities.length > 0 && (
+                      <div className="rounded-xl bg-[#07122a] border border-white/[0.07] p-3.5 space-y-2">
+                        <p className="text-[11px] font-semibold text-emerald-300">
+                          Modern Web Standards Included
+                        </p>
+                        <ul className="space-y-1.5 text-[11px] text-slate-200">
+                          {draft.blueprint.modernCapabilities.map((cap, idx) => (
+                            <li key={`${idx}-${cap}`} className="flex items-start gap-2">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 shrink-0 mt-0.5" />
+                              <span>{cap}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                </div>
+              ) : null}
             </section>
           )}
+
+          {/* MCP Design & Build Hub */}
+          <WebAppMcpHub
+            name={draft.name}
+            brief={draft.brief}
+            layoutStyle={draft.layoutStyle}
+            frontendStack={draft.frontendStack}
+            backendStack={draft.backendStack}
+            features={draft.features}
+            enabledIds={draft.enabledMcpIds}
+            customServers={draft.customMcpServers}
+            onChangeEnabledIds={(ids) =>
+              setDraft((prev) => ({ ...prev, enabledMcpIds: ids }))
+            }
+            onAddCustomServer={(server) =>
+              setDraft((prev) => ({
+                ...prev,
+                customMcpServers: [server, ...prev.customMcpServers],
+                enabledMcpIds: Array.from(new Set([...prev.enabledMcpIds, server.id])),
+              }))
+            }
+            onRemoveCustomServer={(id) =>
+              setDraft((prev) => ({
+                ...prev,
+                customMcpServers: prev.customMcpServers.filter((s) => s.id !== id),
+                enabledMcpIds: prev.enabledMcpIds.filter((item) => item !== id),
+              }))
+            }
+          />
 
           {/* Suggested Integrations Container */}
           <WebAppSuggestedIntegrations
@@ -1119,14 +1267,12 @@ export function WebAppProjectApplicationView({
             </div>
             <div>
               <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                Target Launch Date
+                Target Date (Finish Date)
               </label>
-              <input
-                type="text"
+              <CalendarDatePicker
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                placeholder="e.g. 28 Feb 2027"
-                className="w-full h-10 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                onChange={setDueDate}
+                ariaLabel="Target Date (Finish Date)"
               />
             </div>
           </div>
@@ -1167,7 +1313,8 @@ export function WebAppProjectApplicationView({
                 https://{previewSlug}.brightsolutions.website
               </p>
               <p className="text-[11px] text-emerald-300/90 mt-0.5">
-                {draft.blueprint ? 'AI Blueprint attached' : 'Draft config ready'}
+                {draft.blueprint ? 'AI Blueprint attached' : 'Draft config ready'} ·{' '}
+                {activeMcpServers.length} MCP server{activeMcpServers.length === 1 ? '' : 's'}
               </p>
             </div>
           </div>
@@ -1353,6 +1500,8 @@ export function WebAppProjectApplicationView({
               accentColor: accent.hex,
               features: draft.features,
               blueprint: draft.blueprint,
+              mcpConfigJson,
+              mcpEnvKeys,
             }}
             activeApp={webApps.find(
               (a) => a.name.trim().toLowerCase() === draft.name.trim().toLowerCase()

@@ -1,8 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
-  ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
   Bot,
@@ -18,8 +17,12 @@ import {
   ListTodo,
   Megaphone,
   Plus,
+  RefreshCw,
   Route,
+  Send,
   Settings,
+  Sparkles,
+  Wrench,
   Zap,
 } from 'lucide-react';
 import {
@@ -36,6 +39,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { COMMAND_CENTER_AREAS } from '../data/commandCenterSync';
 import { INSIGHTS_30D, INSIGHTS_6M } from '../data/seedData';
 import type {
   ActivityEvent,
@@ -60,6 +64,10 @@ interface OverviewViewProps {
   onOpenTaskModal: () => void;
   onOpenWorkflowModal: () => void;
   onExportReport: () => void;
+  applicationCount?: number;
+  integrationCount?: number;
+  webAppCount?: number;
+  appProjectCount?: number;
 }
 
 const DONUT_COLORS = ['#3b82f6', '#8b5cf6', '#22c55e', '#f59e0b', '#ec4899'];
@@ -84,11 +92,57 @@ export function OverviewView({
   onOpenTaskModal,
   onOpenWorkflowModal,
   onExportReport,
+  applicationCount = 0,
+  integrationCount = 0,
+  webAppCount = 0,
+  appProjectCount = 0,
 }: OverviewViewProps) {
   const [dispatchOffset, setDispatchOffset] = useState(0);
-  const [statusRange, setStatusRange] = useState<'This Month' | 'This Week' | 'Today'>('This Month');
   const [distMode, setDistMode] = useState<'By Role' | 'By Provider'>('By Role');
   const [insightRange, setInsightRange] = useState<'Last 6 Months' | 'Last 30 Days'>('Last 6 Months');
+  const [liveHealth, setLiveHealth] = useState<{
+    apiHealthy: boolean;
+    geminiConfigured: boolean;
+    telegramConfigured: boolean;
+    pendingApprovals: number;
+    checkedAt: string;
+  } | null>(null);
+  const [isRefreshingHealth, setIsRefreshingHealth] = useState(false);
+
+  const refreshLiveHealth = useCallback(async () => {
+    setIsRefreshingHealth(true);
+    try {
+      const [hRes, lRes] = await Promise.all([
+        fetch('/api/health').catch(() => null),
+        fetch('/api/laptop-manager/status').catch(() => null),
+      ]);
+      const apiHealthy = Boolean(hRes && hRes.ok);
+      let geminiConfigured = false;
+      let telegramConfigured = false;
+      let pendingApprovals = 0;
+      if (lRes && lRes.ok) {
+        const lData = await lRes.json();
+        geminiConfigured = Boolean(lData.geminiConfigured);
+        telegramConfigured = Boolean(lData.telegramConfigured);
+        pendingApprovals = Number(lData.counts?.pendingApprovals ?? 0);
+      }
+      setLiveHealth({
+        apiHealthy,
+        geminiConfigured,
+        telegramConfigured,
+        pendingApprovals,
+        checkedAt: new Date().toLocaleTimeString(),
+      });
+    } catch {
+      setLiveHealth(null);
+    } finally {
+      setIsRefreshingHealth(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLiveHealth();
+  }, [refreshLiveHealth]);
 
   const now = useMemo(() => new Date(), []);
   const formattedDate = useMemo(
@@ -110,9 +164,14 @@ export function OverviewView({
 
   // Derived KPI metrics tied directly to live state
   const activeAgents = agents.filter((a) => a.status === 'Active').length;
+  const idleAgents = agents.filter((a) => a.status === 'Idle').length;
+  const pausedAgents = agents.filter((a) => a.status === 'Paused').length;
+  const degradedAgents = agents.filter((a) => a.status === 'Degraded').length;
   const queuedAndRetrying = tasks.filter(
     (t) => t.status === 'Queued' || t.status === 'Retrying'
   ).length;
+  const runningTasks = tasks.filter((t) => t.status === 'Running').length;
+  const failedTasks = tasks.filter((t) => t.status === 'Failed').length;
   const totalCompletedRuns = agents.reduce((sum, a) => sum + a.tasksCompleted, 0);
 
   // Rotate dispatch notices with prev/next buttons
@@ -122,21 +181,14 @@ export function OverviewView({
     return dispatches.map((_, i) => dispatches[(i + dispatchOffset) % len]);
   }, [dispatches, dispatchOffset]);
 
-  // Task Status Donut breakdown scaled by selected range while reflecting real live counts
+  // Task Status Donut breakdown using EXACT live task counts (no artificial multipliers)
   const statusData = useMemo(() => {
-    const multiplier = statusRange === 'This Month' ? 6 : statusRange === 'This Week' ? 2 : 1;
-    const baseCompleted = tasks.filter((t) => t.status === 'Completed').length;
-    const baseRunning = tasks.filter((t) => t.status === 'Running').length;
-    const baseQueued = tasks.filter((t) => t.status === 'Queued').length;
-    const baseRetrying = tasks.filter((t) => t.status === 'Retrying').length;
-    const baseFailed = tasks.filter((t) => t.status === 'Failed').length;
-
     const raw = [
-      { name: 'Completed', value: Math.max(baseCompleted * multiplier + (multiplier > 1 ? 8 : 0), 1) },
-      { name: 'Running', value: Math.max(baseRunning * multiplier + (multiplier > 1 ? 4 : 0), 1) },
-      { name: 'Queued', value: Math.max(baseQueued * multiplier + (multiplier > 1 ? 3 : 0), 1) },
-      { name: 'Retrying', value: Math.max(baseRetrying * multiplier + (multiplier > 1 ? 2 : 0), 1) },
-      { name: 'Failed', value: Math.max(baseFailed * multiplier + (multiplier > 1 ? 1 : 0), 1) },
+      { name: 'Completed', value: tasks.filter((t) => t.status === 'Completed').length },
+      { name: 'Running', value: tasks.filter((t) => t.status === 'Running').length },
+      { name: 'Queued', value: tasks.filter((t) => t.status === 'Queued').length },
+      { name: 'Retrying', value: tasks.filter((t) => t.status === 'Retrying').length },
+      { name: 'Failed', value: tasks.filter((t) => t.status === 'Failed').length },
     ];
     const total = raw.reduce((s, r) => s + r.value, 0);
     return {
@@ -144,10 +196,10 @@ export function OverviewView({
       items: raw.map((r, idx) => ({
         ...r,
         color: DONUT_COLORS[idx],
-        pct: Math.round((r.value / total) * 100),
+        pct: total > 0 ? Math.round((r.value / total) * 100) : 0,
       })),
     };
-  }, [tasks, statusRange]);
+  }, [tasks]);
 
   // Distribution Bar Chart data
   const distributionData = useMemo(() => {
@@ -238,9 +290,8 @@ export function OverviewView({
     {
       label: 'Total Agents',
       value: agents.length.toLocaleString(),
-      trend: '12%',
-      positive: true,
-      sub: 'vs. last month',
+      statusTag: `${degradedAgents} degraded`,
+      sub: `${idleAgents} idle · ${pausedAgents} paused`,
       cardClass: 'kpi-blue',
       iconBg: 'bg-sky-500/90 text-white shadow-lg shadow-sky-500/30',
       icon: Bot,
@@ -250,11 +301,10 @@ export function OverviewView({
       target: 'agents' as NavSection,
     },
     {
-      label: 'Active Today',
+      label: 'Active Agents',
       value: activeAgents.toLocaleString(),
-      trend: '8%',
-      positive: true,
-      sub: 'vs. last month',
+      statusTag: `${agents.length > 0 ? Math.round((activeAgents / agents.length) * 100) : 0}% of fleet`,
+      sub: 'verified registry count',
       cardClass: 'kpi-emerald',
       iconBg: 'bg-emerald-400/90 text-slate-950 shadow-lg shadow-emerald-500/30',
       icon: Activity,
@@ -264,11 +314,10 @@ export function OverviewView({
       target: 'agents' as NavSection,
     },
     {
-      label: 'Queued Tasks',
+      label: 'Queued & Retrying',
       value: queuedAndRetrying.toLocaleString(),
-      trend: '6%',
-      positive: false,
-      sub: 'vs. last month',
+      statusTag: `${runningTasks} running`,
+      sub: `${failedTasks} failed task(s)`,
       cardClass: 'kpi-purple',
       iconBg: 'bg-violet-500/90 text-white shadow-lg shadow-violet-500/30',
       icon: ListTodo,
@@ -278,11 +327,10 @@ export function OverviewView({
       target: 'tasks' as NavSection,
     },
     {
-      label: 'Runs Completed',
+      label: 'Runs Recorded',
       value: totalCompletedRuns.toLocaleString(),
-      trend: '20%',
-      positive: true,
-      sub: 'vs. last month',
+      statusTag: 'Demo Data',
+      sub: `${tasks.length} tracked task(s)`,
       cardClass: 'kpi-amber',
       iconBg: 'bg-amber-400/90 text-slate-950 shadow-lg shadow-amber-500/30',
       icon: FileText,
@@ -391,11 +439,73 @@ export function OverviewView({
           <div className="flex flex-col items-center text-center shrink-0">
             <OpenClawCrest className="w-[2cm] h-[2cm]" />
             <span className="text-[10.5px] font-medium text-slate-300 leading-tight mt-0.5">
-              Fleet Ready
+              {liveHealth === null ? 'Checking…' : liveHealth.apiHealthy ? 'API Reachable' : 'API Unreachable'}
             </span>
           </div>
         </div>
       </div>
+
+      {/* 2b. Command Center Live Status & AI Orb Entry Strip */}
+      <section className="panel-surface rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border border-cyan-400/20">
+        <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-mono">
+          <span className="px-2.5 py-1 rounded-full border bg-[#07122a] border-white/10 text-slate-200 inline-flex items-center gap-1.5">
+            <span className={`w-2 h-2 rounded-full ${liveHealth?.apiHealthy ? 'bg-emerald-400' : liveHealth ? 'bg-rose-400' : 'bg-slate-500'}`} />
+            Backend API: {liveHealth === null ? 'Unknown' : liveHealth.apiHealthy ? 'Healthy' : 'Unavailable'}
+          </span>
+          <span className="px-2.5 py-1 rounded-full border bg-[#07122a] border-white/10 text-slate-200 inline-flex items-center gap-1.5">
+            <span className={`w-2 h-2 rounded-full ${liveHealth?.geminiConfigured ? 'bg-emerald-400' : liveHealth ? 'bg-amber-400' : 'bg-slate-500'}`} />
+            AI Orb: {liveHealth === null ? 'Unknown' : liveHealth.geminiConfigured ? 'Configured' : 'Needs Key'}
+          </span>
+          <span className="px-2.5 py-1 rounded-full border bg-[#07122a] border-white/10 text-slate-200 inline-flex items-center gap-1.5">
+            <span className={`w-2 h-2 rounded-full ${liveHealth?.telegramConfigured ? 'bg-emerald-400' : liveHealth ? 'bg-amber-400' : 'bg-slate-500'}`} />
+            Telegram: {liveHealth === null ? 'Unknown' : liveHealth.telegramConfigured ? 'Configured' : 'Needs Setup'}
+          </span>
+          <span className="px-2.5 py-1 rounded-full border bg-[#07122a] border-white/10 text-slate-400">
+            Host Telemetry: Unavailable
+          </span>
+          {liveHealth?.checkedAt && (
+            <span className="text-slate-500">Checked {liveHealth.checkedAt}</span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => void refreshLiveHealth()}
+            disabled={isRefreshingHealth}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#0f2148] border border-white/15 text-slate-200 hover:border-cyan-400/50 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingHealth ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('telegram')}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#0f2148] border border-white/15 text-slate-200 hover:border-cyan-400/50"
+          >
+            <Send className="w-3.5 h-3.5 text-cyan-300" />
+            <span>Telegram</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('diagnostics')}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#0f2148] border border-white/15 text-slate-200 hover:border-cyan-400/50"
+          >
+            <Wrench className="w-3.5 h-3.5 text-amber-300" />
+            <span>
+              Diagnostics{liveHealth && liveHealth.pendingApprovals > 0 ? ` (${liveHealth.pendingApprovals})` : ''}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('elfabrix')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Open AI Orb</span>
+          </button>
+        </div>
+      </section>
 
       {/* 3. Main Bento Body: Left 8-col + Right 4-col */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
@@ -435,17 +545,8 @@ export function OverviewView({
                       fillId={card.sparkId}
                     />
                     <div className="text-right leading-tight">
-                      <div
-                        className={`inline-flex items-center gap-0.5 text-[11.5px] font-semibold tabular-nums ${
-                          card.positive ? 'text-emerald-300' : 'text-rose-300'
-                        }`}
-                      >
-                        {card.positive ? (
-                          <ArrowUpRight className="w-3.5 h-3.5" />
-                        ) : (
-                          <ArrowDownRight className="w-3.5 h-3.5" />
-                        )}
-                        <span>{card.trend}</span>
+                      <div className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-cyan-200 tabular-nums">
+                        <span>{card.statusTag}</span>
                       </div>
                       <p className="text-[10.5px] text-slate-300/80 whitespace-nowrap">{card.sub}</p>
                     </div>
@@ -464,18 +565,9 @@ export function OverviewView({
                   <Calendar className="w-4 h-4 text-sky-300" />
                   <h2 className="text-[15px] font-semibold text-white">Task Overview</h2>
                 </div>
-                <select
-                  aria-label="Task overview timeframe"
-                  value={statusRange}
-                  onChange={(e) =>
-                    setStatusRange(e.target.value as 'This Month' | 'This Week' | 'Today')
-                  }
-                  className="bg-[#0f2148] border border-white/15 rounded-lg px-2.5 py-1 text-[11.5px] text-slate-200 focus:outline-none focus:border-sky-400"
-                >
-                  <option value="This Month">This Month</option>
-                  <option value="This Week">This Week</option>
-                  <option value="Today">Today</option>
-                </select>
+                <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-[10.5px] font-mono text-emerald-300">
+                  Exact Queue Counts
+                </span>
               </div>
 
               <div className="flex-1 flex flex-col sm:flex-row items-center gap-4 min-h-[196px]">
@@ -714,7 +806,7 @@ export function OverviewView({
               </div>
               <button
                 type="button"
-                onClick={() => onNavigate('logs')}
+                onClick={() => onNavigate('live-activity')}
                 className="inline-flex items-center gap-1 text-xs font-medium text-sky-300 hover:text-sky-200 whitespace-nowrap"
               >
                 <span>View All</span>
@@ -754,6 +846,9 @@ export function OverviewView({
               <div className="flex items-center gap-2">
                 <Lightbulb className="w-4 h-4 text-sky-300" />
                 <h2 className="text-[15px] font-semibold text-white">Fleet Insights</h2>
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 text-[9.5px] font-mono text-amber-200">
+                  Demo Data
+                </span>
               </div>
               <select
                 aria-label="Fleet insights timeframe"
@@ -831,6 +926,52 @@ export function OverviewView({
           </section>
         </div>
       </div>
+
+      {/* Synchronized ElFabriX Command Center Architecture Map */}
+      <section className="panel-surface rounded-2xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
+          <div>
+            <h2 className="text-sm font-semibold text-white">
+              ElFabriX Command Center — Synchronized Architecture
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Live mapping of every Command Center area, studio, agent registry, messaging bridge, and diagnostic tool.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-sky-300 shrink-0 tabular-nums">
+            <span>Apps: {applicationCount}</span>
+            <span>WebApps: {webAppCount}</span>
+            <span>Mobile: {appProjectCount}</span>
+            <span>Agents: {agents.length}</span>
+            <span>APIs: {integrationCount}</span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
+          {COMMAND_CENTER_AREAS.map((area) => (
+            <button
+              key={area.id}
+              type="button"
+              onClick={() => onNavigate(area.targetSection)}
+              className="text-left rounded-xl bg-[#07122a]/80 border border-white/[0.08] hover:border-sky-400/45 p-3 space-y-1 transition-colors"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-white truncate">
+                  <span className="font-mono text-[10px] text-slate-500 mr-1.5">
+                    {String(area.order).padStart(2, '0')}
+                  </span>
+                  {area.name}
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+              </div>
+              <p className="text-[11px] text-slate-400 line-clamp-2">{area.purpose}</p>
+              <p className="text-[10px] font-mono text-sky-300/80 truncate">
+                {area.linkedOffice} · {area.defaultStatus}
+              </p>
+            </button>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import { registerLaptopManagerRoutes } from './server/laptopManagerRoutes';
 import { GoogleGenAI } from '@google/genai';
 import {
   INITIAL_ACTIVITY,
@@ -328,7 +329,14 @@ const VALID_APP_STATUSES = new Set<ApplicationStatus>([
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  const defaultJsonParser = express.json({ limit: '1mb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/elfabrix/orb/transcribe') {
+      next();
+      return;
+    }
+    defaultJsonParser(req, res, next);
+  });
 
   // Health & API index
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -2682,6 +2690,9 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
       ...(typeof body.deployedToWebApps === 'boolean'
         ? { deployedToWebApps: body.deployedToWebApps }
         : {}),
+      ...(typeof body.deployedToAppProjects === 'boolean'
+        ? { deployedToAppProjects: body.deployedToAppProjects }
+        : {}),
       ...(Array.isArray(body.openClawIntegrations)
         ? {
             openClawIntegrations: body.openClawIntegrations
@@ -3082,16 +3093,47 @@ Return strictly valid JSON matching the schema. Keep outputs concise, concrete, 
       ? body.features
           .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
           .map((x) => x.trim().slice(0, 60))
-          .slice(0, 16)
+          .slice(0, 24)
       : [];
+    const rawMcpServers = Array.isArray((body as { mcpServers?: unknown }).mcpServers)
+      ? ((body as { mcpServers?: unknown[] }).mcpServers ?? [])
+      : [];
+    const mcpServers = rawMcpServers
+      .slice(0, 16)
+      .map((item) => {
+        const entry = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+        return {
+          name: typeof entry.name === 'string' ? entry.name.trim().slice(0, 80) : '',
+          category: typeof entry.category === 'string' ? entry.category.trim().slice(0, 50) : '',
+          transport: typeof entry.transport === 'string' ? entry.transport.trim().slice(0, 16) : 'stdio',
+          tools: Array.isArray(entry.tools)
+            ? entry.tools
+                .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+                .map((t) => t.trim().slice(0, 48))
+                .slice(0, 6)
+            : [],
+        };
+      })
+      .filter((s) => s.name.length > 0);
 
     if (!name || !brief) {
       res.status(400).json({ error: 'WebApp name and brief are required.' });
       return;
     }
 
-    const systemInstruction = `You are a senior product architect and web engineer designing a production-ready WebApp blueprint.
-Return strictly valid JSON matching the requested schema. Tailor every route, entity, API endpoint, token, and checklist item specifically to the user's WebApp brief, stack, and audience. Keep copy concise, practical, and free of placeholders or secrets.`;
+    const systemInstruction = `You are a senior product architect and web engineer designing a modern, production-ready WebApp or Website blueprint.
+Return strictly valid JSON matching the requested schema. Tailor every route, entity, API endpoint, token, MCP workflow step, modern web capability, and checklist item specifically to the user's brief, stack, audience, and connected MCP servers. Include modern web standards (responsive mobile-first layout, WCAG AA accessibility, Core Web Vitals, SEO/OpenGraph/JSON-LD, security headers, dark/light design tokens, and PWA readiness where appropriate). Keep copy concise, practical, and free of placeholders or secrets.`;
+
+    const mcpSummary = mcpServers.length
+      ? mcpServers
+          .map(
+            (s) =>
+              `- ${s.name} (${s.category || 'MCP'}, ${s.transport}${
+                s.tools.length ? `; tools: ${s.tools.join(', ')}` : ''
+              })`
+          )
+          .join('\n')
+      : 'None explicitly attached (recommend practical MCP servers such as Context7, Figma, shadcn/ui, Playwright, Lighthouse)';
 
     const promptText = [
       `WEBAPP NAME: ${name}`,
@@ -3102,6 +3144,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       `BACKEND & DATA: ${backendStack}`,
       `PRIMARY ACCENT COLOR: ${accentColor}`,
       `REQUESTED FEATURES: ${features.join(', ') || 'Core responsive CRUD & settings'}`,
+      `CONNECTED MCP SERVERS:\n${mcpSummary}`,
     ].join('\n');
 
     const schema = {
@@ -3166,6 +3209,22 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
           },
           required: ['primaryColor', 'surfaceColor', 'fontPairing', 'layoutStyle'],
         },
+        mcpPlan: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              server: { type: 'string' },
+              phase: { type: 'string' },
+              usage: { type: 'string' },
+            },
+            required: ['server', 'phase', 'usage'],
+          },
+        },
+        modernCapabilities: {
+          type: 'array',
+          items: { type: 'string' },
+        },
         deploymentChecklist: { type: 'array', items: { type: 'string' } },
         readmeSnippet: { type: 'string' },
       },
@@ -3177,6 +3236,8 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         'dataModel',
         'apiEndpoints',
         'designTokens',
+        'mcpPlan',
+        'modernCapabilities',
         'deploymentChecklist',
         'readmeSnippet',
       ],
@@ -3369,6 +3430,8 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         accentColor?: unknown;
         features?: unknown;
         blueprint?: unknown;
+        mcpConfigJson?: unknown;
+        mcpEnvKeys?: unknown;
       };
     };
 
@@ -3563,7 +3626,20 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         2
       );
 
-      const envExample = `# Environment variables for ${appName}\nAPP_URL=\n`;
+      const mcpEnvKeys = Array.isArray(w.mcpEnvKeys)
+        ? w.mcpEnvKeys
+            .filter((k): k is string => typeof k === 'string' && /^[A-Z0-9_]{1,64}$/.test(k.trim()))
+            .map((k) => k.trim())
+            .slice(0, 20)
+        : [];
+      const envExampleLines = [`# Environment variables for ${appName}`, 'APP_URL='];
+      if (mcpEnvKeys.length > 0) {
+        envExampleLines.push('', '# Optional MCP Server Secrets');
+        for (const key of mcpEnvKeys) {
+          envExampleLines.push(`${key}=`);
+        }
+      }
+      const envExample = `${envExampleLines.join('\n')}\n`;
 
       const filesToCommit: Array<{ path: string; content: string }> = [
         { path: 'README.md', content: readmeContent },
@@ -3572,6 +3648,20 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         { path: 'package.json', content: packageJson },
         { path: '.env.example', content: envExample },
       ];
+
+      if (typeof w.mcpConfigJson === 'string' && w.mcpConfigJson.trim().length > 0) {
+        try {
+          const parsedMcp = JSON.parse(w.mcpConfigJson);
+          if (parsedMcp && typeof parsedMcp === 'object') {
+            filesToCommit.push({
+              path: '.mcp.json',
+              content: JSON.stringify(parsedMcp, null, 2),
+            });
+          }
+        } catch {
+          // Skip invalid .mcp.json payloads safely
+        }
+      }
 
       // 4. Upsert files sequentially so GitHub doesn't race branch HEAD updates
       const committedPaths: string[] = [];
@@ -3831,6 +3921,9 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         : {}),
       ...(typeof body.deployedToWebApps === 'boolean'
         ? { deployedToWebApps: body.deployedToWebApps }
+        : {}),
+      ...(typeof body.deployedToAppProjects === 'boolean'
+        ? { deployedToAppProjects: body.deployedToAppProjects }
         : {}),
       ...(typeof body.githubAutoSave === 'boolean'
         ? { githubAutoSave: body.githubAutoSave }
@@ -4147,6 +4240,62 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     }
     return parsed;
   };
+
+  app.post('/api/webapps/mcp/probe', async (req: Request, res: Response) => {
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    if (!rawUrl) {
+      res.status(400).json({ error: 'HTTPS MCP endpoint URL is required.' });
+      return;
+    }
+
+    const safeUrl = await validatePublicHttpsUrl(rawUrl);
+    if (!safeUrl) {
+      res.status(400).json({
+        error: 'Blocked URL. Only public https:// MCP endpoints are allowed (no localhost or private IPs).',
+      });
+      return;
+    }
+
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(safeUrl.toString(), {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json, text/event-stream, text/plain;q=0.8',
+          'User-Agent': 'ElFabriX-WebApp-MCP-Probe',
+        },
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      const latencyMs = Date.now() - startedAt;
+      const contentType = response.headers.get('content-type') || 'unknown';
+      const reachable = response.status >= 200 && response.status < 500;
+      res.json({
+        ok: true,
+        reachable,
+        status: response.status,
+        latencyMs,
+        contentType,
+        message: `HTTP ${response.status} · ${latencyMs} ms (${contentType.split(';')[0]})`,
+      });
+    } catch (err: any) {
+      const latencyMs = Date.now() - startedAt;
+      res.json({
+        ok: true,
+        reachable: false,
+        status: 0,
+        latencyMs,
+        message:
+          err?.name === 'AbortError'
+            ? 'Timed out after 5 s while reaching MCP endpoint.'
+            : `Endpoint unreachable (${err?.message || 'network error'}).`,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
 
   const resolveIntegrationSecret = (item: ApiIntegrationRecord): string => {
     if (item.id === 'api-freellmapi') {
@@ -5358,6 +5507,11 @@ Response rules:
       `${isDownload ? 'attachment' : 'inline'}; filename="${filename}"`
     );
     fs.createReadStream(pdfPath).pipe(res);
+  });
+
+  registerLaptopManagerRoutes(app, {
+    getGeminiClient,
+    rootDir: __dirname,
   });
 
   // Serve frontend

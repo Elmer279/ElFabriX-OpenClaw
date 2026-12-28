@@ -1,6 +1,12 @@
 export type NavSection =
   | 'dashboard'
   | 'elfabrix'
+  | 'live-activity'
+  | 'agent-communication'
+  | 'messaging-center'
+  | 'telegram'
+  | 'performance'
+  | 'diagnostics'
   | 'efx-mod-b'
   | 'efx-mod-c'
   | 'efx-mod-d'
@@ -32,7 +38,8 @@ export type NavSection =
   | 'arch-storage'
   | 'arch-development'
   | `portfolio-${string}`
-  | `webapp-${string}`;
+  | `webapp-${string}`
+  | `app-project-${string}`;
 
 export type AgentRole =
   | 'Orchestrator'
@@ -264,6 +271,7 @@ export interface ProjectApplication {
   applicationType?: 'single' | 'multi' | 'mobile' | 'webapp';
   deployedToPortfolio?: boolean;
   deployedToWebApps?: boolean;
+  deployedToAppProjects?: boolean;
   openClawIntegrations?: string[];
   openClawSpecialists?: string[];
   gate8Approved?: boolean;

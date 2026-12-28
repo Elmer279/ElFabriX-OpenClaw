@@ -24,6 +24,8 @@ export interface WebAppSyncPayload {
   accentColor: string;
   features: string[];
   blueprint: unknown;
+  mcpConfigJson?: string;
+  mcpEnvKeys?: string[];
 }
 
 interface IntegrationStatus {

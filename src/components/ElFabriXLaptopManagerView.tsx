@@ -1,0 +1,828 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  AppWindow,
+  ArrowLeft,
+  BatteryCharging,
+  Bell,
+  Bot,
+  CalendarClock,
+  Download,
+  Gauge,
+  HardDrive,
+  LayoutDashboard,
+  Moon,
+  Network,
+  ScrollText,
+  Settings,
+  ShieldCheck,
+  Sun,
+  Wrench,
+  X,
+} from 'lucide-react';
+import {
+  DEFAULT_LAPTOP_SCHEDULES,
+  DEFAULT_TELEGRAM_SETTINGS,
+  findAllowlistAction,
+  type LaptopActivityLog,
+  type LaptopCommandResult,
+  type LaptopNavId,
+  type LaptopRepairTicket,
+  type LaptopScheduleItem,
+  type LaptopTelegramSettings,
+  type LaptopTelemetrySnapshot,
+} from '../data/laptopManagerData';
+import { downloadJson } from '../utils/export';
+import {
+  LaptopAutomationPanel,
+  LaptopCommandCenterPanel,
+  LaptopFixRepairPanel,
+  LaptopLogsPanel,
+  LaptopSettingsPanel,
+  LaptopTelegramPanel,
+} from './laptop/LaptopFixCommandPanels';
+import {
+  LaptopDomainModulePanel,
+  LaptopOverviewPanel,
+  LaptopProcessesPanel,
+  LaptopStorageFilesPanel,
+  type FileEntry,
+  type TelemetryPoint,
+} from './laptop/LaptopOpsPanels';
+
+interface ElFabriXLaptopManagerViewProps {
+  onBackToCommandCenter: () => void;
+}
+
+const NAV_ITEMS: Array<{ id: LaptopNavId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'system-monitor', label: 'System Monitor', icon: Activity },
+  { id: 'performance', label: 'Performance Optimizer', icon: Gauge },
+  { id: 'storage', label: 'Storage Manager', icon: HardDrive },
+  { id: 'applications', label: 'Application Manager', icon: AppWindow },
+  { id: 'security', label: 'Security Center', icon: ShieldCheck },
+  { id: 'battery', label: 'Battery Manager', icon: BatteryCharging },
+  { id: 'network', label: 'Network Manager', icon: Network },
+  { id: 'windows', label: 'Windows Manager', icon: AppWindow },
+  { id: 'fix-repair', label: 'AI Fix & Repair', icon: Wrench },
+  { id: 'command-center', label: 'AI Command Center', icon: Bot },
+  { id: 'automation', label: 'Automation & Scheduling', icon: CalendarClock },
+  { id: 'telegram', label: 'Telegram Notifications', icon: Bell },
+  { id: 'logs', label: 'Activity Logs', icon: ScrollText },
+  { id: 'settings', label: 'Settings', icon: Settings },
+];
+
+export function ElFabriXLaptopManagerView({
+  onBackToCommandCenter,
+}: ElFabriXLaptopManagerViewProps) {
+  const [nav, setNav] = useState<LaptopNavId>('overview');
+  const [light, setLight] = useState(false);
+
+  // Local Windows Agent pairing (token kept strictly in memory!)
+  const [agentUrl, setAgentUrl] = useState('http://127.0.0.1:8787');
+  const [agentToken, setAgentToken] = useState('');
+  const [agentConnected, setAgentConnected] = useState(false);
+  const [agentStatusMessage, setAgentStatusMessage] = useState<string | null>(null);
+  const [approvedDirs, setApprovedDirs] = useState<string[]>(['Downloads', 'Documents', 'Desktop']);
+
+  // Real telemetry state (starts null — zero simulated data)
+  const [telemetry, setTelemetry] = useState<LaptopTelemetrySnapshot | null>(null);
+  const [history, setHistory] = useState<TelemetryPoint[]>([]);
+
+  // Persisted backend state
+  const [logs, setLogs] = useState<LaptopActivityLog[]>([]);
+  const [repairs, setRepairs] = useState<LaptopRepairTicket[]>([]);
+  const [schedules, setSchedules] = useState<LaptopScheduleItem[]>(DEFAULT_LAPTOP_SCHEDULES);
+  const [telegramConfigured, setTelegramConfigured] = useState(false);
+  const [telegramSettings, setTelegramSettings] = useState<LaptopTelegramSettings>(
+    DEFAULT_TELEGRAM_SETTINGS
+  );
+
+  // Interactive workflow state
+  const [commandResults, setCommandResults] = useState<LaptopCommandResult[]>([]);
+  const [commandLoading, setCommandLoading] = useState(false);
+  const [runningActionId, setRunningActionId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null);
+  const [approvalModal, setApprovalModal] = useState<{
+    actionId: string;
+    label: string;
+    commandPreview: string;
+    params?: Record<string, unknown>;
+    ticket?: LaptopRepairTicket;
+    createRestorePoint: boolean;
+  } | null>(null);
+
+  const showNotice = useCallback((kind: 'ok' | 'warn' | 'err', text: string) => {
+    setNotice({ kind, text });
+    window.setTimeout(() => {
+      setNotice((prev) => (prev?.text === text ? null : prev));
+    }, 4500);
+  }, []);
+
+  const loadBackendState = useCallback(async () => {
+    try {
+      const [statusRes, logsRes, repairsRes, schedRes] = await Promise.all([
+        fetch('/api/laptop-manager/status'),
+        fetch('/api/laptop-manager/logs'),
+        fetch('/api/laptop-manager/repairs'),
+        fetch('/api/laptop-manager/schedules'),
+      ]);
+      if (statusRes.ok) {
+        const s = await statusRes.json();
+        setTelegramConfigured(Boolean(s.telegramConfigured));
+        if (s.telegramSettings) setTelegramSettings(s.telegramSettings);
+        if (Array.isArray(s.approvedDirs)) setApprovedDirs(s.approvedDirs);
+      }
+      if (logsRes.ok) {
+        const l = await logsRes.json();
+        if (Array.isArray(l.logs)) setLogs(l.logs);
+      }
+      if (repairsRes.ok) {
+        const r = await repairsRes.json();
+        if (Array.isArray(r.repairs)) setRepairs(r.repairs);
+      }
+      if (schedRes.ok) {
+        const sc = await schedRes.json();
+        if (Array.isArray(sc.schedules)) setSchedules(sc.schedules);
+      }
+    } catch {
+      // keep existing state on transient error
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadBackendState();
+  }, [loadBackendState]);
+
+  const appendServerLog = useCallback(
+    async (entry: {
+      kind: LaptopActivityLog['kind'];
+      severity: LaptopActivityLog['severity'];
+      actor: string;
+      action: string;
+      detail: string;
+      status: LaptopActivityLog['status'];
+    }) => {
+      try {
+        await fetch('/api/laptop-manager/logs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(entry),
+        });
+        const res = await fetch('/api/laptop-manager/logs');
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.logs)) setLogs(data.logs);
+        }
+      } catch {
+        // ignore logging error
+      }
+    },
+    []
+  );
+
+  const normalizeAgentBase = useCallback(() => agentUrl.trim().replace(/\/+$/, ''), [agentUrl]);
+
+  const fetchLiveTelemetry = useCallback(async (): Promise<boolean> => {
+    const base = normalizeAgentBase();
+    if (!base || !agentToken.trim()) return false;
+    try {
+      const res = await fetch(`${base}/telemetry`, {
+        headers: { Authorization: `Bearer ${agentToken.trim()}` },
+      });
+      if (!res.ok) {
+        setAgentConnected(false);
+        setAgentStatusMessage(
+          res.status === 401
+            ? 'Unauthorized: verify the session token printed by laptop_agent.py.'
+            : `Agent returned HTTP ${res.status}.`
+        );
+        return false;
+      }
+      const snap = (await res.json()) as LaptopTelemetrySnapshot;
+      setTelemetry(snap);
+      setAgentConnected(true);
+      setAgentStatusMessage(
+        `Connected to ${snap.hostname || 'Windows Laptop'} · Updated ${new Date(snap.capturedAt).toLocaleTimeString()}`
+      );
+      if (typeof snap.cpuPercent === 'number' && typeof snap.ramPercent === 'number') {
+        const label = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        setHistory((prev) => [
+          ...prev.slice(-19),
+          {
+            time: label,
+            cpu: snap.cpuPercent ?? 0,
+            ram: snap.ramPercent ?? 0,
+            disk: snap.diskPercent ?? 0,
+          },
+        ]);
+      }
+      return true;
+    } catch {
+      setAgentConnected(false);
+      setAgentStatusMessage('Could not reach Local Windows Agent at that URL. Ensure laptop_agent.py is running.');
+      return false;
+    }
+  }, [normalizeAgentBase, agentToken]);
+
+  const handleConnectAgent = async () => {
+    const ok = await fetchLiveTelemetry();
+    if (ok) {
+      try {
+        const dirRes = await fetch(`${normalizeAgentBase()}/approved-dirs`, {
+          headers: { Authorization: `Bearer ${agentToken.trim()}` },
+        });
+        if (dirRes.ok) {
+          const d = await dirRes.json();
+          if (Array.isArray(d.approvedDirs) && d.approvedDirs.length > 0) {
+            setApprovedDirs(d.approvedDirs);
+          }
+        }
+      } catch {
+        // ignore
+      }
+      await appendServerLog({
+        kind: 'telemetry',
+        severity: 'success',
+        actor: 'Local Agent Bridge',
+        action: 'Connected to Windows Local Agent',
+        detail: `Verified live telemetry stream from ${normalizeAgentBase()}`,
+        status: 'Completed',
+      });
+      showNotice('ok', 'Connected to live Windows laptop telemetry.');
+    } else {
+      showNotice('err', 'Could not connect to Local Windows Agent.');
+    }
+  };
+
+  useEffect(() => {
+    if (!agentConnected) return;
+    const timer = window.setInterval(() => {
+      void fetchLiveTelemetry();
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [agentConnected, fetchLiveTelemetry]);
+
+  const executeOnAgent = useCallback(
+    async (
+      actionId: string,
+      approved: boolean,
+      createRestorePoint: boolean,
+      params?: Record<string, unknown>,
+      ticket?: LaptopRepairTicket
+    ) => {
+      if (!agentConnected) {
+        showNotice('warn', 'Connect your Local Windows Agent in Settings first.');
+        setNav('settings');
+        return;
+      }
+
+      setRunningActionId(actionId);
+      try {
+        const res = await fetch(`${normalizeAgentBase()}/execute`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${agentToken.trim()}`,
+          },
+          body: JSON.stringify({
+            actionId,
+            approved,
+            createRestorePoint,
+            params: params ?? {},
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+          output?: string;
+          verification?: string;
+          restorePointCreated?: boolean;
+          data?: Partial<LaptopTelemetrySnapshot>;
+        };
+
+        if (!res.ok) {
+          showNotice('err', data.error || `Action ${actionId} failed.`);
+          if (ticket) {
+            await fetch(`/api/laptop-manager/repairs/${ticket.id}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                status: 'Failed',
+                executionOutput: data.error || `HTTP ${res.status}`,
+                verificationResult: 'Verification incomplete — action rejected or failed.',
+              }),
+            });
+            await loadBackendState();
+          }
+          return;
+        }
+
+        if (actionId === 'sys_health_snapshot' && data.data) {
+          setTelemetry(data.data as LaptopTelemetrySnapshot);
+        } else {
+          void fetchLiveTelemetry();
+        }
+
+        if (ticket) {
+          await fetch(`/api/laptop-manager/repairs/${ticket.id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              status: data.ok ? 'Verified Fixed' : 'Failed',
+              restorePointCreated: Boolean(data.restorePointCreated),
+              executionOutput: data.output || '',
+              verificationResult: data.verification || '',
+            }),
+          });
+        } else {
+          await appendServerLog({
+            kind: approved ? 'repair' : 'diagnosis',
+            severity: data.ok ? 'success' : 'error',
+            actor: 'OpenClaw IT Agent',
+            action: `Executed ${actionId}`,
+            detail: data.verification || data.output?.slice(0, 220) || 'Completed',
+            status: data.ok ? 'Completed' : 'Failed',
+          });
+        }
+
+        await loadBackendState();
+        showNotice(
+          data.ok ? 'ok' : 'warn',
+          data.verification || `Action ${actionId} finished.`
+        );
+      } catch {
+        showNotice('err', 'Lost connection to Local Windows Agent during execution.');
+      } finally {
+        setRunningActionId(null);
+      }
+    },
+    [agentConnected, normalizeAgentBase, agentToken, fetchLiveTelemetry, appendServerLog, loadBackendState, showNotice]
+  );
+
+  const handleRunAction = (actionId: string, params?: Record<string, unknown>) => {
+    const spec = findAllowlistAction(actionId);
+    if (!spec) {
+      showNotice('err', `Blocked unauthorized action: ${actionId}`);
+      return;
+    }
+    if (spec.riskLevel === 'requires_approval') {
+      setApprovalModal({
+        actionId: spec.id,
+        label: spec.label,
+        commandPreview: spec.commandPreview,
+        params,
+        createRestorePoint: Boolean(spec.supportsRestorePoint),
+      });
+      return;
+    }
+    void executeOnAgent(spec.id, false, false, params);
+  };
+
+  const handleQueueRepair = async (actionId: string) => {
+    const res = await fetch('/api/laptop-manager/repairs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actionId }),
+    });
+    if (res.ok) {
+      await loadBackendState();
+      setNav('fix-repair');
+      showNotice('ok', 'Repair ticket added to queue.');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showNotice('err', err.error || 'Could not queue repair.');
+    }
+  };
+
+  const handleApproveRepair = (ticket: LaptopRepairTicket, createRestorePoint: boolean) => {
+    setApprovalModal({
+      actionId: ticket.actionId,
+      label: ticket.title,
+      commandPreview: ticket.commandPreview,
+      ticket,
+      createRestorePoint,
+    });
+  };
+
+  const handleRejectRepair = async (ticket: LaptopRepairTicket) => {
+    await fetch(`/api/laptop-manager/repairs/${ticket.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'Rejected', verificationResult: 'Rejected by user.' }),
+    });
+    await loadBackendState();
+    showNotice('warn', `Rejected repair: ${ticket.title}`);
+  };
+
+  const handleSendCommand = async (command: string) => {
+    setCommandLoading(true);
+    try {
+      const res = await fetch('/api/laptop-manager/command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          command,
+          agentConnected,
+          telemetry,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showNotice('err', data.error || 'OpenClaw could not process command.');
+        return;
+      }
+      setCommandResults((prev) => [data as LaptopCommandResult, ...prev]);
+      await loadBackendState();
+    } catch {
+      showNotice('err', 'Failed to reach OpenClaw command route.');
+    } finally {
+      setCommandLoading(false);
+    }
+  };
+
+  const handleSaveSchedules = async (next: LaptopScheduleItem[]) => {
+    setSchedules(next);
+    await fetch('/api/laptop-manager/schedules', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ schedules: next }),
+    });
+    await loadBackendState();
+    showNotice('ok', 'Maintenance schedules updated.');
+  };
+
+  const handleSaveTelegramSettings = async (next: LaptopTelegramSettings) => {
+    setTelegramSettings(next);
+    await fetch('/api/laptop-manager/telegram/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(next),
+    });
+  };
+
+  const handleSendTelegram = async (title: string, message: string) => {
+    const res = await fetch('/api/laptop-manager/telegram/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, message }),
+    });
+    const data = await res.json().catch(() => ({}));
+    await loadBackendState();
+    if (res.ok) {
+      showNotice('ok', 'Telegram notification sent.');
+    } else {
+      showNotice('err', data.error || 'Telegram notification could not be sent.');
+    }
+  };
+
+  const handleListFiles = async (dirPath: string): Promise<FileEntry[]> => {
+    if (!agentConnected) return [];
+    const res = await fetch(`${normalizeAgentBase()}/files/list`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${agentToken.trim()}`,
+      },
+      body: JSON.stringify({ path: dirPath }),
+    });
+    if (!res.ok) {
+      showNotice('err', 'Folder access denied or unavailable.');
+      return [];
+    }
+    const data = await res.json();
+    return Array.isArray(data.items) ? data.items : [];
+  };
+
+  const handleCreateFolder = async (parentPath: string, name: string) => {
+    if (!agentConnected) return;
+    await fetch(`${normalizeAgentBase()}/files/mkdir`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${agentToken.trim()}`,
+      },
+      body: JSON.stringify({ parentPath, name }),
+    });
+  };
+
+  const handleMoveFile = async (sourcePath: string, destDir: string) => {
+    if (!agentConnected) return;
+    const res = await fetch(`${normalizeAgentBase()}/files/move`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${agentToken.trim()}`,
+      },
+      body: JSON.stringify({ sourcePath, destDir }),
+    });
+    if (res.ok) showNotice('ok', 'File moved inside approved directory.');
+    else showNotice('err', 'Move rejected by path confinement policy.');
+  };
+
+  const handleExportReport = () => {
+    downloadJson('elfabrix-laptop-health-report.json', {
+      generatedAt: new Date().toISOString(),
+      agentConnected,
+      telemetry,
+      repairs,
+      schedules,
+      recentLogs: logs.slice(0, 50),
+    });
+  };
+
+  return (
+    <div
+      className={`rounded-2xl p-4 sm:p-6 space-y-5 transition-colors ${
+        light ? 'bg-slate-100 text-slate-900' : 'bg-[#060f24] text-slate-100'
+      }`}
+    >
+      {/* Header */}
+      <header
+        className={`rounded-2xl border p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+          light ? 'border-slate-200 bg-white shadow-sm' : 'border-sky-400/25 bg-[#0b1836]'
+        }`}
+      >
+        <div className="space-y-1">
+          <button
+            type="button"
+            onClick={onBackToCommandCenter}
+            className="text-xs font-medium text-sky-400 hover:underline inline-flex items-center gap-1"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to ElFabriX Command Center
+          </button>
+          <h1 className="text-2xl font-bold tracking-tight">ElFabriX AI Laptop Manager</h1>
+          <p className={`text-xs ${light ? 'text-slate-600' : 'text-slate-300'}`}>
+            Intelligent Laptop Monitoring, Management &amp; Repair · OpenClaw AI Agent · Windows Laptop · Python / PowerShell / Windows Utilities
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <span
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold ${
+              agentConnected
+                ? 'bg-emerald-500/15 text-emerald-400'
+                : 'bg-amber-500/15 text-amber-400'
+            }`}
+          >
+            {agentConnected ? 'Live Agent Connected' : 'Local Agent Offline'}
+          </span>
+          <button
+            type="button"
+            onClick={handleExportReport}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium border inline-flex items-center gap-1.5 ${
+              light ? 'border-slate-300 hover:bg-slate-100' : 'border-white/15 hover:bg-white/10'
+            }`}
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export Report
+          </button>
+          <button
+            type="button"
+            onClick={() => setLight((v) => !v)}
+            aria-label="Toggle dark or light theme"
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium border inline-flex items-center gap-1.5 ${
+              light ? 'border-slate-300 hover:bg-slate-100' : 'border-white/15 hover:bg-white/10'
+            }`}
+          >
+            {light ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+            {light ? 'Dark' : 'Light'}
+          </button>
+        </div>
+      </header>
+
+      {notice && (
+        <div
+          role="status"
+          className={`rounded-xl border px-4 py-2.5 text-xs font-medium ${
+            notice.kind === 'ok'
+              ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-400'
+              : notice.kind === 'warn'
+              ? 'border-amber-400/40 bg-amber-500/10 text-amber-400'
+              : 'border-rose-400/40 bg-rose-500/10 text-rose-400'
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
+
+      {/* 15-section layout */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        <nav
+          aria-label="Laptop Manager Sections"
+          className={`xl:col-span-3 rounded-2xl border p-2.5 flex xl:flex-col gap-1 overflow-x-auto ${
+            light ? 'border-slate-200 bg-white' : 'border-white/10 bg-[#0b1836]'
+          }`}
+        >
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = nav === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setNav(item.id)}
+                className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 text-left transition-colors ${
+                  active
+                    ? 'bg-sky-500 text-slate-950 font-semibold'
+                    : light
+                    ? 'text-slate-700 hover:bg-slate-100'
+                    : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <main className="xl:col-span-9 min-w-0">
+          {nav === 'overview' && (
+            <LaptopOverviewPanel
+              light={light}
+              agentConnected={agentConnected}
+              telemetry={telemetry}
+              history={history}
+              runningActionId={runningActionId}
+              onRunAction={handleRunAction}
+              onOpenSettings={() => setNav('settings')}
+            />
+          )}
+
+          {(nav === 'system-monitor' || nav === 'performance') && (
+            <LaptopProcessesPanel
+              mode={nav}
+              light={light}
+              agentConnected={agentConnected}
+              telemetry={telemetry}
+              history={history}
+              runningActionId={runningActionId}
+              onRunAction={handleRunAction}
+              onOpenSettings={() => setNav('settings')}
+            />
+          )}
+
+          {nav === 'storage' && (
+            <LaptopStorageFilesPanel
+              light={light}
+              agentConnected={agentConnected}
+              telemetry={telemetry}
+              history={history}
+              runningActionId={runningActionId}
+              onRunAction={handleRunAction}
+              onOpenSettings={() => setNav('settings')}
+              approvedDirs={approvedDirs}
+              onListFiles={handleListFiles}
+              onCreateFolder={handleCreateFolder}
+              onMoveFile={handleMoveFile}
+            />
+          )}
+
+          {(nav === 'applications' ||
+            nav === 'security' ||
+            nav === 'battery' ||
+            nav === 'network' ||
+            nav === 'windows') && (
+            <LaptopDomainModulePanel
+              moduleKey={nav}
+              light={light}
+              agentConnected={agentConnected}
+              telemetry={telemetry}
+              history={history}
+              runningActionId={runningActionId}
+              onRunAction={handleRunAction}
+              onOpenSettings={() => setNav('settings')}
+            />
+          )}
+
+          {nav === 'fix-repair' && (
+            <LaptopFixRepairPanel
+              light={light}
+              agentConnected={agentConnected}
+              repairs={repairs}
+              runningActionId={runningActionId}
+              onQueueRepair={(id) => void handleQueueRepair(id)}
+              onApproveRepair={handleApproveRepair}
+              onRejectRepair={(ticket) => void handleRejectRepair(ticket)}
+              onRunAction={handleRunAction}
+            />
+          )}
+
+          {nav === 'command-center' && (
+            <LaptopCommandCenterPanel
+              light={light}
+              agentConnected={agentConnected}
+              results={commandResults}
+              submitting={commandLoading}
+              onSendCommand={(cmd) => void handleSendCommand(cmd)}
+              onRunAction={handleRunAction}
+              onQueueRepair={(id) => void handleQueueRepair(id)}
+            />
+          )}
+
+          {nav === 'automation' && (
+            <LaptopAutomationPanel
+              light={light}
+              schedules={schedules}
+              onSaveSchedules={(next) => void handleSaveSchedules(next)}
+            />
+          )}
+
+          {nav === 'telegram' && (
+            <LaptopTelegramPanel
+              light={light}
+              configured={telegramConfigured}
+              settings={telegramSettings}
+              onSaveSettings={(next) => void handleSaveTelegramSettings(next)}
+              onSendTest={handleSendTelegram}
+            />
+          )}
+
+          {nav === 'logs' && <LaptopLogsPanel light={light} logs={logs} />}
+
+          {nav === 'settings' && (
+            <LaptopSettingsPanel
+              light={light}
+              agentUrl={agentUrl}
+              agentToken={agentToken}
+              agentConnected={agentConnected}
+              agentStatusMessage={agentStatusMessage}
+              onChangeAgentUrl={setAgentUrl}
+              onChangeAgentToken={setAgentToken}
+              onConnect={() => void handleConnectAgent()}
+              onDisconnect={() => {
+                setAgentConnected(false);
+                setTelemetry(null);
+                setHistory([]);
+                setAgentToken('');
+                setAgentStatusMessage('Disconnected. In-memory session token cleared.');
+              }}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Explicit Approval Modal for Sensitive System Repairs */}
+      {approvalModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+          <div
+            role="dialog"
+            aria-modal="true"
+            className={`w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl ${
+              light ? 'bg-white border-slate-300 text-slate-900' : 'bg-[#0b1836] border-amber-400/40 text-white'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold">Approve Sensitive System Action</h2>
+              <button
+                type="button"
+                onClick={() => setApprovalModal(null)}
+                aria-label="Close approval modal"
+                className="p-1 rounded hover:bg-white/10"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2 text-xs">
+              <p className="font-semibold">{approvalModal.label}</p>
+              <p className="font-mono text-[11px] text-amber-400 bg-black/20 rounded-lg p-2.5">
+                {approvalModal.commandPreview}
+              </p>
+              <p className="opacity-80">
+                Restore point option: {approvalModal.createRestorePoint ? 'Enabled (Checkpoint-Computer)' : 'Disabled'}.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setApprovalModal(null)}
+                className="px-4 py-2 rounded-lg text-xs border border-white/15"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const modal = approvalModal;
+                  setApprovalModal(null);
+                  void executeOnAgent(
+                    modal.actionId,
+                    true,
+                    modal.createRestorePoint,
+                    modal.params,
+                    modal.ticket
+                  );
+                }}
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-amber-500 text-slate-950 hover:bg-amber-400"
+              >
+                Confirm &amp; Execute
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

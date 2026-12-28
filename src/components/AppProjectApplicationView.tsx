@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowUpRight,
   Calendar,
   Check,
   CheckCircle2,
   Copy,
   Database,
   Download,
+  Folder,
   FolderKanban,
   GitBranch,
   KeyRound,
@@ -48,6 +50,7 @@ import type {
   WorkflowPipeline,
 } from '../types';
 import { downloadCsv } from '../utils/export';
+import { CalendarDatePicker } from './CalendarDatePicker';
 import { HeroBannerBackdrop } from './OpenClawArt';
 import { MobileAppDeployerTab, type DeployAgentMessage } from './MobileAppDeployerTab';
 import { MobileAppInputTab } from './MobileAppInputTab';
@@ -73,11 +76,14 @@ interface AppProjectApplicationViewProps {
     budgetUsd: number;
     dueDate: string;
     applicationType?: 'single' | 'multi' | 'mobile' | 'webapp';
+    deployedToAppProjects?: boolean;
   }) => void;
   onToggleStatus: (id: string) => void;
   onLaunch: (id: string) => void;
   onDelete: (id: string) => void;
   onOpenWorkflows: () => void;
+  onToggleDeployToAppProject?: (id: string) => void;
+  onOpenAppProject?: (id: string) => void;
 }
 
 type WorkspaceTab =
@@ -141,6 +147,8 @@ export function AppProjectApplicationView({
   onLaunch,
   onDelete,
   onOpenWorkflows,
+  onToggleDeployToAppProject,
+  onOpenAppProject,
 }: AppProjectApplicationViewProps) {
   const cached = useMemo(() => loadMobileWorkspace(), []);
 
@@ -200,7 +208,7 @@ export function AppProjectApplicationView({
   const [summary, setSummary] = useState('');
   const [workflowId, setWorkflowId] = useState(workflows[0]?.id ?? '');
   const [budgetUsd, setBudgetUsd] = useState(1500);
-  const [dueDate, setDueDate] = useState('15 Feb 2027');
+  const [dueDate, setDueDate] = useState('2027-02-15');
   const [primaryAgentId, setPrimaryAgentId] = useState<string>(agents[0]?.id ?? '');
 
   const persistWorkspace = (patch: Partial<CachedMobileState>) => {
@@ -542,10 +550,42 @@ export function AppProjectApplicationView({
       budgetUsd: Math.max(200, budgetUsd),
       dueDate: dueDate.trim() || 'TBD',
       applicationType: 'mobile',
+      deployedToAppProjects: true,
     });
     setName('');
     setSummary('');
     setCreateOpen(false);
+  };
+
+  const handleSaveCurrentAppToFolder = () => {
+    const chosenId = primaryAgentId || agents[0]?.id;
+    const appTitle = config.appName.trim() || 'Completed Mobile App';
+    const existingApp = applications.find(
+      (a) =>
+        a.applicationType === 'mobile' &&
+        a.name.trim().toLowerCase() === appTitle.toLowerCase()
+    );
+    if (existingApp) {
+      if (!existingApp.deployedToAppProjects && onToggleDeployToAppProject) {
+        onToggleDeployToAppProject(existingApp.id);
+      }
+      onOpenAppProject?.(existingApp.id);
+      return;
+    }
+    onCreate({
+      name: appTitle,
+      owner: owner.trim() || 'Mobile Team',
+      status: 'Active',
+      summary:
+        acceptedInput.trim().slice(0, 220) ||
+        `Completed mobile app (${config.platformTarget} · ${config.techStack} · Android API ${config.minAndroidApi}+ & Apple iOS ${config.minIosVersion}+).`,
+      assignedAgentIds: chosenId ? [chosenId] : [],
+      workflowId: workflowId || workflows[0]?.id || '',
+      budgetUsd: Math.max(200, budgetUsd),
+      dueDate: dueDate.trim() || 'TBD',
+      applicationType: 'mobile',
+      deployedToAppProjects: true,
+    });
   };
 
   return (
@@ -570,6 +610,14 @@ export function AppProjectApplicationView({
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reset Workspace
+          </button>
+          <button
+            type="button"
+            onClick={handleSaveCurrentAppToFolder}
+            className="px-4 py-2 rounded-lg text-xs font-semibold bg-amber-500/18 border border-amber-400/40 text-amber-200 hover:bg-amber-500/28 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+          >
+            <Folder className="w-3.5 h-3.5" />
+            Save to APP PROJECT
           </button>
           <button
             type="button"
@@ -1435,7 +1483,30 @@ export function AppProjectApplicationView({
 
                   <div className="flex items-center justify-between pt-3 border-t border-white/[0.07] text-[11.5px]">
                     <span className="text-slate-400">Last build: {app.lastRun}</span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {app.applicationType === 'mobile' &&
+                        (app.deployedToAppProjects && onOpenAppProject ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenAppProject(app.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500/15 border border-amber-400/40 text-amber-200 hover:bg-amber-500/25"
+                          >
+                            <Folder className="w-3 h-3" />
+                            Open Folder
+                            <ArrowUpRight className="w-3 h-3" />
+                          </button>
+                        ) : (
+                          onToggleDeployToAppProject && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleDeployToAppProject(app.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500/15 border border-amber-400/35 text-amber-200 hover:bg-amber-500/25"
+                            >
+                              <Folder className="w-3 h-3" />
+                              Add to APP PROJECT
+                            </button>
+                          )
+                        ))}
                       <button
                         type="button"
                         onClick={() => onToggleStatus(app.id)}
@@ -1593,12 +1664,13 @@ export function AppProjectApplicationView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Target Release Date</label>
-                  <input
-                    type="text"
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Target Date (Finish Date)
+                  </label>
+                  <CalendarDatePicker
                     value={dueDate}
-                    onChange={(e) => setDueDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
+                    onChange={setDueDate}
+                    ariaLabel="Target Date (Finish Date)"
                   />
                 </div>
               </div>
