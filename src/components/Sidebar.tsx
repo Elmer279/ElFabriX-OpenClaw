@@ -8,13 +8,9 @@ import {
   Database,
   Folder,
   FolderKanban,
-  Gauge,
   Globe,
   Home,
-  Inbox,
-  MessageSquareShare,
   Plug,
-  ScrollText,
   Send,
   Settings,
   Smartphone,
@@ -24,7 +20,7 @@ import {
 import type { ApplicationStatus, NavSection, ProjectApplication } from '../types';
 import { PLATFORM_ARCHITECTURE_LAYERS } from '../data/architectureData';
 import { TASK_MODULES } from '../data/elfabrixCommandData';
-import { ELFABRIX_LOGO_SRC } from './OpenClawArt';
+const BRAND_CREST_LOGO_SRC = '/assets/aistudio/Logo_ko__1__5063b60d.png';
 
 interface SidebarProps {
   activeSection: NavSection;
@@ -74,21 +70,14 @@ export function Sidebar({
       id: 'elfabrix',
       label: 'ElFabriX',
       icon: Crown,
-      subItems: [
-        { label: 'Music Playlist', section: 'efx-music-playlist' as NavSection },
-        ...TASK_MODULES.map((mod) => ({
-          label: mod.name,
-          section: `efx-mod-${mod.code.toLowerCase()}` as NavSection,
-        })),
-      ],
+      subItems: TASK_MODULES.map((mod) => ({
+        label: mod.name,
+        section: `efx-mod-${mod.code.toLowerCase()}` as NavSection,
+      })),
     },
     { id: 'agents', label: 'Single Agent Monitor', icon: Bot, count: activeAgentCount },
-    { id: 'live-activity', label: 'Live Activity', icon: Activity },
-    { id: 'agent-communication', label: 'Agent Communication', icon: MessageSquareShare },
-    { id: 'messaging-center', label: 'Messaging Center', icon: Inbox },
+    { id: 'logs', label: 'Activity & Logs', icon: Activity },
     { id: 'telegram', label: 'Telegram', icon: Send },
-    { id: 'performance', label: 'Performance', icon: Gauge },
-    { id: 'logs', label: 'Logs & History', icon: ScrollText },
     { id: 'diagnostics', label: 'Diagnostics & Fix', icon: Wrench },
     { id: 'api', label: 'Integrations', icon: Plug },
   ];
@@ -576,12 +565,12 @@ export function Sidebar({
 
       {/* Bottom Brand Crest */}
       <div className="px-4 py-4 border-t border-white/[0.07] flex flex-col items-center text-center">
-        <div className="logo-float-wrap w-[2cm] h-[2cm] mb-1">
+        <div className="ex-brand-logo-wrap w-[3cm] h-[3cm] mb-2">
           <img
-            src={ELFABRIX_LOGO_SRC}
+            src={BRAND_CREST_LOGO_SRC}
             alt="ElFabriX AI Automation & Development logo"
             referrerPolicy="no-referrer"
-            className="logo-wing-img w-full h-full object-contain select-none"
+            className="ex-brand-logo-img w-full h-full object-contain select-none"
           />
         </div>
         <p className="text-xs font-bold tracking-tight text-white">

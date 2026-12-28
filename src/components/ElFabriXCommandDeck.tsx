@@ -508,7 +508,7 @@ export function ElFabriXCommandDeck({
               })}
             </div>
 
-            {/* Holographic Metallic AI Orb */}
+            {/* Holographic Metallic ElFabriX */}
             <div className="flex-1 flex flex-col items-center justify-center min-w-0">
               <ElFabriXOrb
                 state={orbState}
@@ -537,7 +537,7 @@ export function ElFabriXCommandDeck({
                 {apiHealthy === false
                   ? 'Backend API unreachable.'
                   : liveStatus?.geminiConfigured
-                  ? 'AI Orb is ready.'
+                  ? 'ElFabriX is ready.'
                   : 'Add API key for live AI replies.'}
               </p>
               <p className="text-sm font-semibold text-cyan-300">How may I assist you?</p>
@@ -633,10 +633,10 @@ export function ElFabriXCommandDeck({
               </h2>
               <button
                 type="button"
-                onClick={() => onNavigate?.('messaging-center')}
+                onClick={() => onNavigate?.('telegram')}
                 className="text-[11px] font-medium text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1"
               >
-                View All <ArrowRight className="w-3 h-3" />
+                Open Telegram <ArrowRight className="w-3 h-3" />
               </button>
             </div>
 
@@ -652,24 +652,24 @@ export function ElFabriXCommandDeck({
                 },
                 {
                   name: 'Internal Chat',
-                  detail: liveStatus?.geminiConfigured ? 'AI Orb connected via backend' : 'Needs Gemini API key',
+                  detail: liveStatus?.geminiConfigured ? 'ElFabriX connected via backend' : 'Needs Gemini API key',
                   icon: MessageSquare,
                   iconBg: 'bg-emerald-500 text-slate-950 shadow-[0_0_12px_rgba(16,185,129,0.5)]',
-                  target: 'messaging-center' as NavSection,
+                  target: 'elfabrix' as NavSection,
                 },
                 {
                   name: 'Email',
-                  detail: 'Adapter pending provider setup',
+                  detail: 'Managed via Google Workspace Gmail',
                   icon: Mail,
                   iconBg: 'bg-indigo-500 text-white shadow-[0_0_12px_rgba(99,102,241,0.45)]',
-                  target: 'messaging-center' as NavSection,
+                  target: 'workspace' as NavSection,
                 },
                 {
-                  name: 'Multi-Agent Chat',
-                  detail: 'Operational workflow handoffs',
+                  name: 'Workflows',
+                  detail: 'Multi-agent execution pipelines',
                   icon: Bot,
                   iconBg: 'bg-cyan-500 text-slate-950 shadow-[0_0_12px_rgba(34,211,238,0.45)]',
-                  target: 'agent-communication' as NavSection,
+                  target: 'workflows' as NavSection,
                 },
               ].map((ch) => {
                 const Icon = ch.icon;
@@ -701,10 +701,10 @@ export function ElFabriXCommandDeck({
           </section>
         </div>
 
-        {/* ROW 3 — 3-COLUMN BOTTOM DECK */}
+        {/* ROW 3 — 2-COLUMN BOTTOM DECK */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
           {/* Multi-Agent Applications */}
-          <section className={`lg:col-span-4 ${glassCard} p-4 space-y-3`}>
+          <section className={`lg:col-span-6 ${glassCard} p-4 space-y-3`}>
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-white">Multi-Agent Applications</h2>
               <button
@@ -772,7 +772,7 @@ export function ElFabriXCommandDeck({
           </section>
 
           {/* Live Activity Feed */}
-          <section className={`lg:col-span-4 ${glassCard} p-4 flex flex-col justify-between gap-3`}>
+          <section className={`lg:col-span-6 ${glassCard} p-4 flex flex-col justify-between gap-3`}>
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-white flex items-center gap-1.5">
                 <Activity className="w-4 h-4 text-cyan-300" />
@@ -826,48 +826,11 @@ export function ElFabriXCommandDeck({
             <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() => onNavigate?.('live-activity')}
+                onClick={() => onNavigate?.('logs')}
                 className="text-[11px] font-medium text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1"
               >
                 View All Logs <ArrowRight className="w-3 h-3" />
               </button>
-            </div>
-          </section>
-
-          {/* Performance Monitor */}
-          <section className={`lg:col-span-4 ${glassCard} p-4 flex flex-col justify-between gap-3`}>
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-white">Performance Monitor</h2>
-              <button
-                type="button"
-                onClick={() => onNavigate?.('performance')}
-                className="text-[11px] font-medium text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1"
-              >
-                View Details <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-4 gap-2 py-1">
-              <RadialRing valuePct={null} label="CPU" displayText="N/A" color="#22c55e" size={62} stroke={6} />
-              <RadialRing valuePct={null} label="RAM" displayText="N/A" color="#38bdf8" size={62} stroke={6} />
-              <RadialRing valuePct={null} label="Disk" displayText="N/A" color="#a855f7" size={62} stroke={6} />
-              <RadialRing valuePct={null} label="Network" displayText="N/A" color="#2dd4bf" size={62} stroke={6} />
-            </div>
-
-            <div className="space-y-1">
-              <svg viewBox="0 0 320 34" className="w-full h-8 overflow-visible" aria-hidden="true">
-                <path
-                  d="M0,26 Q20,26 32,18 T64,22 T96,10 T128,24 T160,16 T192,26 T224,14 T256,22 T288,18 T320,24"
-                  fill="none"
-                  stroke="#22d3ee"
-                  strokeOpacity="0.45"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                />
-              </svg>
-              <p className="text-[10px] font-mono text-slate-400 text-center">
-                Connect local Windows agent in Laptop Manager for live CPU/RAM/Disk/Network
-              </p>
             </div>
           </section>
         </div>

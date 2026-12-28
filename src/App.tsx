@@ -16,7 +16,6 @@ import { GoogleWorkspaceView } from './components/GoogleWorkspaceView';
 import { HeaderBar } from './components/HeaderBar';
 import {
   AgentRegistryView,
-  AuditLogsView,
   EvaluationsView,
   MemoryToolsView,
   ModelRoutingView,
@@ -27,22 +26,14 @@ import {
 } from './components/ModulesViews';
 import { OverviewView } from './components/OverviewView';
 import { ElFabriXCommandCenterView } from './components/ElFabriXCommandCenterView';
-import {
-  ElFabriXModulePageView,
-  getElFabriXModuleBySection,
-} from './components/ElFabriXModulePageView';
 import { ElFabriXLaptopManagerView } from './components/ElFabriXLaptopManagerView';
-import { ElFabriXMusicPlaylistView } from './components/ElFabriXMusicPlaylistView';
 import { AppProjectApplicationView } from './components/AppProjectApplicationView';
 import { WebAppProjectApplicationView } from './components/WebAppProjectApplicationView';
 import { ProjectApplicationsView } from './components/ProjectApplicationsView';
 import { PortfolioAppView } from './components/PortfolioAppView';
 import { PlatformArchitectureView } from './components/PlatformArchitectureView';
 import { LiveActivityView } from './components/commandCenter/LiveActivityView';
-import { AgentCommunicationView } from './components/commandCenter/AgentCommunicationView';
-import { MessagingCenterView } from './components/commandCenter/MessagingCenterView';
 import { TelegramView } from './components/commandCenter/TelegramView';
-import { PerformanceView } from './components/commandCenter/PerformanceView';
 import { DiagnosticsFixView } from './components/commandCenter/DiagnosticsFixView';
 import { PersistentOrbLauncher } from './components/PersistentOrbLauncher';
 import { isArchitectureSection } from './data/architectureData';
@@ -996,39 +987,8 @@ export default function App() {
               />
             )}
 
-            {activeSection === 'live-activity' && (
-              <LiveActivityView
-                initialActivity={activity}
-                agents={agents}
-                onNavigate={(section) => setActiveSection(section)}
-                onInspectAgent={(agent) => setInspectedAgentId(agent.id)}
-              />
-            )}
-
-            {activeSection === 'agent-communication' && (
-              <AgentCommunicationView
-                workflows={workflows}
-                tasks={tasks}
-                agents={agents}
-                onNavigate={(section) => setActiveSection(section)}
-                onInspectAgent={(agent) => setInspectedAgentId(agent.id)}
-              />
-            )}
-
-            {activeSection === 'messaging-center' && (
-              <MessagingCenterView
-                onNavigate={(section) => setActiveSection(section)}
-              />
-            )}
-
             {activeSection === 'telegram' && (
               <TelegramView
-                onNavigate={(section) => setActiveSection(section)}
-              />
-            )}
-
-            {activeSection === 'performance' && (
-              <PerformanceView
                 onNavigate={(section) => setActiveSection(section)}
               />
             )}
@@ -1039,31 +999,12 @@ export default function App() {
               />
             )}
 
-            {activeSection === 'efx-music-playlist' && (
-              <ElFabriXMusicPlaylistView
+            {activeSection === 'efx-mod-i' && (
+              <ElFabriXLaptopManagerView
+                key="efx-laptop-manager"
                 onBackToCommandCenter={() => setActiveSection('elfabrix')}
               />
             )}
-
-            {(() => {
-              const efxMod = getElFabriXModuleBySection(activeSection);
-              if (!efxMod) return null;
-              if (efxMod.code === 'I') {
-                return (
-                  <ElFabriXLaptopManagerView
-                    key="efx-laptop-manager"
-                    onBackToCommandCenter={() => setActiveSection('elfabrix')}
-                  />
-                );
-              }
-              return (
-                <ElFabriXModulePageView
-                  key={efxMod.code}
-                  module={efxMod}
-                  onBackToCommandCenter={() => setActiveSection('elfabrix')}
-                />
-              );
-            })()}
 
             {activeSection === 'agents' && (
               <AgentRegistryView
@@ -1302,28 +1243,22 @@ export default function App() {
             )}
 
             {activeSection === 'logs' && (
-              <AuditLogsView
-                activity={activity}
+              <LiveActivityView
+                initialActivity={activity}
+                agents={agents}
+                onNavigate={(section) => setActiveSection(section)}
+                onInspectAgent={(agent) => setInspectedAgentId(agent.id)}
                 onExportJson={handleExportSnapshot}
               />
             )}
 
             {activeSection === 'settings' && (
-              <div className="space-y-8">
-                <SettingsView
-                  settings={settings}
-                  agents={agents}
-                  onSave={handleSaveSettings}
-                  onResetDefaults={handleResetDefaults}
-                />
-                <div className="pt-6 border-t border-white/[0.08]">
-                  <MemoryToolsView
-                    tools={tools}
-                    onToggleRoleTool={handleToggleRoleTool}
-                    onNavigateSection={(section) => setActiveSection(section)}
-                  />
-                </div>
-              </div>
+              <SettingsView
+                settings={settings}
+                agents={agents}
+                onSave={handleSaveSettings}
+                onResetDefaults={handleResetDefaults}
+              />
             )}
 
             {isArchitectureSection(activeSection) && (
@@ -1389,7 +1324,7 @@ export default function App() {
         onDelete={handleDeleteAgent}
       />
 
-      {/* Persistent AI Orb Launcher (PDF Layout Requirement) */}
+      {/* Persistent ElFabriX Launcher (PDF Layout Requirement) */}
       <PersistentOrbLauncher
         activeSection={activeSection}
         onOpenOrbWorkspace={() => setActiveSection('elfabrix')}

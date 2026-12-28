@@ -181,13 +181,6 @@ export function TelegramView({ onNavigate }: TelegramViewProps) {
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             <span>Refresh Diagnostics</span>
           </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('messaging-center')}
-            className="px-3 py-2 rounded-lg text-xs font-semibold bg-cyan-500/20 border border-cyan-400/40 text-cyan-100 hover:bg-cyan-500/30"
-          >
-            Open Messaging Center
-          </button>
         </div>
       </section>
 

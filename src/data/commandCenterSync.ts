@@ -34,7 +34,7 @@ export const COMMAND_CENTER_AREAS: CommandCenterArea[] = [
   {
     order: 2,
     id: 'cc-orb',
-    name: 'AI Orb',
+    name: 'ElFabriX',
     purpose: 'Primary voice & text conversational interface with transcript preview and confirmation.',
     targetSection: 'elfabrix',
     sourceLabel: '/api/elfabrix/orb & /api/elfabrix/orb/speak',
@@ -66,39 +66,17 @@ export const COMMAND_CENTER_AREAS: CommandCenterArea[] = [
   },
   {
     order: 5,
-    id: 'cc-live-activity',
-    name: 'Live Activity',
-    purpose: 'Chronological normalized event stream across applications and agents.',
-    targetSection: 'live-activity',
+    id: 'cc-logs',
+    name: 'Activity & Logs',
+    purpose: 'Live event stream, searchable audit trail, and JSON export across agents and apps.',
+    targetSection: 'logs',
     sourceLabel: '/api/activity',
     defaultStatus: 'Live Verified',
     category: 'Monitoring',
-    linkedOffice: 'Operations Telemetry',
+    linkedOffice: 'Operations Telemetry & Audit',
   },
   {
     order: 6,
-    id: 'cc-agent-comm',
-    name: 'Agent Communication',
-    purpose: 'Operational handoffs and workflow pipelines without exposing private reasoning.',
-    targetSection: 'agent-communication',
-    sourceLabel: '/api/workflows',
-    defaultStatus: 'Live Verified',
-    category: 'Monitoring',
-    linkedOffice: 'Orchestration Mesh',
-  },
-  {
-    order: 7,
-    id: 'cc-messaging',
-    name: 'Messaging Center',
-    purpose: 'Unified inbox routing Orb chat, Telegram, internal agents, webhooks, and email.',
-    targetSection: 'messaging-center',
-    sourceLabel: 'Channel Adapters Hub',
-    defaultStatus: 'Needs Setup',
-    category: 'Messaging',
-    linkedOffice: 'Communications Desk',
-  },
-  {
-    order: 8,
     id: 'cc-telegram',
     name: 'Telegram',
     purpose: 'Server-side Bot API connection, test alerts, allowlist policy, and delivery audit.',
@@ -109,29 +87,7 @@ export const COMMAND_CENTER_AREAS: CommandCenterArea[] = [
     linkedOffice: 'External Alerts Bridge',
   },
   {
-    order: 9,
-    id: 'cc-performance',
-    name: 'Performance',
-    purpose: 'Host/service latency, usage, uptime, and trends where a trusted source exists.',
-    targetSection: 'performance',
-    sourceLabel: '/api/health + Local Agent',
-    defaultStatus: 'Unavailable',
-    category: 'Operations',
-    linkedOffice: 'IT Operations',
-  },
-  {
-    order: 10,
-    id: 'cc-logs',
-    name: 'Logs & History',
-    purpose: 'Searchable audit, execution, system, and integration logs with secret redaction.',
-    targetSection: 'logs',
-    sourceLabel: '/api/activity + /api/laptop-manager/logs',
-    defaultStatus: 'Live Verified',
-    category: 'Operations',
-    linkedOffice: 'Audit & Compliance',
-  },
-  {
-    order: 11,
+    order: 7,
     id: 'cc-diagnostics',
     name: 'Diagnostics & Fix',
     purpose: 'Evidence-based 8-step recovery center with allowlisted utilities and verification.',
@@ -142,7 +98,7 @@ export const COMMAND_CENTER_AREAS: CommandCenterArea[] = [
     linkedOffice: 'IT & Repair Office',
   },
   {
-    order: 12,
+    order: 8,
     id: 'cc-integrations',
     name: 'Integrations',
     purpose: 'OpenClaw gateway, Telegram, AI providers, FreeLLMAPI, webhooks, and Workspace.',
@@ -153,7 +109,7 @@ export const COMMAND_CENTER_AREAS: CommandCenterArea[] = [
     linkedOffice: 'Platform Architecture',
   },
   {
-    order: 13,
+    order: 9,
     id: 'cc-settings',
     name: 'Settings',
     purpose: 'RBAC roles, preferences, notifications, retention, security, and appearance.',
@@ -162,76 +118,6 @@ export const COMMAND_CENTER_AREAS: CommandCenterArea[] = [
     defaultStatus: 'Live Verified',
     category: 'Governance',
     linkedOffice: 'Security & Governance',
-  },
-];
-
-export interface MessagingChannelAdapter {
-  id: string;
-  name: string;
-  priority: string;
-  scope: string;
-  approach: string;
-  status: TruthStatus;
-  envRequirement?: string;
-}
-
-export const MESSAGING_CHANNELS: MessagingChannelAdapter[] = [
-  {
-    id: 'ch-telegram',
-    name: 'Telegram Bot API',
-    priority: 'Priority 1',
-    scope: 'Bot conversations, system alerts, repair reports, and allowlisted commands.',
-    approach: 'Server-side Bot API token via Settings → Secrets (never exposed to browser).',
-    status: 'Needs Setup',
-    envRequirement: 'TELEGRAM_BOT_TOKEN · TELEGRAM_CHAT_ID',
-  },
-  {
-    id: 'ch-orb',
-    name: 'Internal Orb Chat',
-    priority: 'Active Core',
-    scope: 'Direct voice and text sessions with the ElFabriX AI Orb.',
-    approach: 'Authenticated server-side Gemini Interactions route with transcript confirmation.',
-    status: 'Live Verified',
-  },
-  {
-    id: 'ch-agent-internal',
-    name: 'Internal Agent Messages',
-    priority: 'Active Core',
-    scope: 'Operational handoffs and approval requests across Head Agents.',
-    approach: 'Application messaging store with operational metadata only (no private CoT).',
-    status: 'Live Verified',
-  },
-  {
-    id: 'ch-webhook',
-    name: 'Webhook / API Events',
-    priority: 'Recommended',
-    scope: 'Inbound alerts and outbound notifications to external systems.',
-    approach: 'Signed HTTPS endpoints with server-side URL validation and audit logging.',
-    status: 'Needs Setup',
-  },
-  {
-    id: 'ch-email',
-    name: 'Email (Gmail / Workspace)',
-    priority: 'Optional',
-    scope: 'Thread triage, reply drafts, and approval-gated sending.',
-    approach: 'Client-scoped Google Workspace OAuth without persisting raw mailbox tokens.',
-    status: 'Needs Setup',
-  },
-  {
-    id: 'ch-whatsapp',
-    name: 'WhatsApp Business',
-    priority: 'Future',
-    scope: 'Customer support and operational notifications.',
-    approach: 'Official supported Business API adapter.',
-    status: 'Planned',
-  },
-  {
-    id: 'ch-discord-slack',
-    name: 'Discord / Slack',
-    priority: 'Future',
-    scope: 'Team operations rooms and incident threads.',
-    approach: 'Official bot/app integrations with scoped least-privilege permissions.',
-    status: 'Planned',
   },
 ];
 
@@ -261,7 +147,7 @@ export const RBAC_ROLES = [
   },
   {
     role: 'Operator',
-    permissions: 'Can talk to AI Orb, run safe read-only diagnostics, and manage inbox drafts.',
+    permissions: 'Can talk to ElFabriX, run safe read-only diagnostics, and manage inbox drafts.',
   },
   {
     role: 'Administrator',

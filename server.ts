@@ -5180,7 +5180,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       : [];
     const currentTime = typeof ctx.manilaTime === 'string' ? ctx.manilaTime.slice(0, 80) : '';
 
-    const systemInstruction = `You are the ElFabriX Command Center AI Orb speaking directly to Project Owner Sir Elmer (Developer & Chief Executive, Asia/Manila).
+    const systemInstruction = `You are the ElFabriX Command Center speaking directly to Project Owner Sir Elmer (Developer & Chief Executive, Asia/Manila).
 
 Response rules:
 1. Language: Reply naturally in ${language}. Keep replies concise, crisp, warm, and voice-friendly (2 to 4 short sentences unless Sir Elmer asks for a detailed breakdown or list). No markdown bullets or asterisks inside "reply" so it sounds clean when spoken aloud.

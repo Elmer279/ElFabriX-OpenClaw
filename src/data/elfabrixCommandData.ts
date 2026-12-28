@@ -257,45 +257,6 @@ export interface TaskModule {
 
 export const TASK_MODULES: TaskModule[] = [
   {
-    code: 'B',
-    name: 'Agent Orchestration',
-    status: 'READY',
-    owner: 'ElFabriX',
-    summary: 'Centralized delegation, broadcast, status tracking, priorities, and consolidated reporting.',
-    operations: ['Direct agent command', 'Broadcast to all head agents', 'Subtask delegation', 'Progress & retry tracking', 'Report consolidation'],
-    currentTasks: ['Morning briefing routed to Admin Agent'],
-    recentActivity: ['Sample: 4 head agents synchronized in Phase 1 UI'],
-    connectedServices: ['Internal Command Center Router'],
-    permissions: 'ElFabriX coordinates; agents cannot self-escalate permissions.',
-    requiredSetup: 'Connect live OpenClaw runtime endpoints in Phase 4.',
-  },
-  {
-    code: 'C',
-    name: 'Email Management',
-    status: 'NEEDS SETUP',
-    owner: 'Admin Agent',
-    summary: 'Inbox sorting, urgent detection, thread summaries, reply drafts, and approved sending.',
-    operations: ['Categorize & sort', 'Urgent flagging', 'Thread summaries', 'Draft routine replies', 'Send after approval'],
-    currentTasks: ['1 reply draft waiting in Pending Approvals'],
-    recentActivity: ['Sample: Identified 2 high-priority partner messages'],
-    connectedServices: ['Gmail / IMAP (Pending)'],
-    permissions: 'No vault access. External sends require explicit approval from Sir Elmer.',
-    requiredSetup: 'Authorize OAuth mailbox read/draft scopes.',
-  },
-  {
-    code: 'D',
-    name: 'Calendar & Scheduling',
-    status: 'NEEDS SETUP',
-    owner: 'Admin Agent',
-    summary: 'Event management, conflict detection, reminders, daily summaries, and morning briefings.',
-    operations: ['Read & create events', 'Conflict detection', 'Reminders', 'Morning briefings', 'Weather & news digest'],
-    currentTasks: ['Daily schedule sample loaded for Asia/Manila'],
-    recentActivity: ['Sample: 5 items queued for today'],
-    connectedServices: ['Google Calendar (Pending)'],
-    permissions: 'Calendar read/create scoped to authorized account only.',
-    requiredSetup: 'Connect Google Calendar API in Phase 6.',
-  },
-  {
     code: 'I',
     name: 'Laptop & Server Management',
     status: 'NEEDS SETUP',
@@ -307,19 +268,6 @@ export const TASK_MODULES: TaskModule[] = [
     connectedServices: ['OpenClaw AI Agent', 'Local Windows Agent (Pair in Settings)', 'Telegram Bot (Secrets)'],
     permissions: 'Strict allowlist; sensitive repairs require user approval & optional restore point.',
     requiredSetup: 'Download and run laptop_agent.py on your Windows laptop and connect via Settings.',
-  },
-  {
-    code: 'J',
-    name: 'Business Operations',
-    status: 'NEEDS SETUP',
-    owner: 'Marketing Agent',
-    summary: 'Social content, Facebook Pages, customer inquiries, quotations, invoices, and subscriptions.',
-    operations: ['Content scheduling', 'Facebook Page management', 'Inquiry drafts', 'Quotations & invoices', 'Subscription tracking'],
-    currentTasks: ['3 Facebook Page posts queued for approval'],
-    recentActivity: ['Sample: Personal Facebook automation disabled by policy'],
-    connectedServices: ['Facebook Page API (Pending)', 'Finance Ledger (Sample)'],
-    permissions: 'No mass messaging; no personal Facebook automation.',
-    requiredSetup: 'Link business Page token and invoice numbering template.',
   },
 ];
 
@@ -383,59 +331,4 @@ export interface CommandHistoryItem {
   outcome: string;
 }
 
-export const AUTHORITY_LEVELS = [
-  {
-    level: 'Level 1',
-    name: 'Sir Elmer',
-    title: 'Developer & Chief Executive',
-    summary: 'Highest authority, owner, final decision-maker, approves sensitive actions & phase gates.',
-  },
-  {
-    level: 'Level 2',
-    name: 'ElFabriX',
-    title: 'Primary AI Assistant & Central Command Agent',
-    summary: 'Receives instructions, coordinates head agents, enforces policies, consolidates reports.',
-  },
-  {
-    level: 'Level 3',
-    name: 'Head Agents',
-    title: 'Admin · Finance · Marketing · IT',
-    summary: 'Manage assigned operational domains within least-privilege boundaries.',
-  },
-  {
-    level: 'Level 4',
-    name: 'Specialized Agents & Tools',
-    title: 'Task, Research, Dev, Media, Automation',
-    summary: 'Execute scoped subtasks under strict permission and approval rules.',
-  },
-];
 
-export const PHASE_1_REPORT = {
-  completed: [
-    'Synchronized 13-area ElFabriX Command Center architecture mapped directly to real Dashboard sections.',
-    'Animated ElFabriX AI Orb with 8 operational states, push-to-talk + MediaRecorder fallback, and backend Gemini chat/transcribe.',
-    'ElFabriX AI Laptop Manager (Module I) with 15 management sections, strict 20-action allowlist, and downloadable Python Windows Agent.',
-    'WebApp Project Application with MCP Design & Build Hub, AI blueprint generator, and GitHub/Hostinger sync.',
-    'Multi-Agent Project Application, App Project Application, and Calendar Picker target-date workflow.',
-    'Unified Messaging & Telegram Bot API hub (server-side Secrets only, zero token exposure).',
-  ],
-  operational: [
-    'Real backend status checks for AI Orb (GEMINI_API_KEY) and Telegram Bot (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID).',
-    'Approval-gated sensitive actions, redacted audit logs, and explicit Demo Data labeling.',
-    'Dark/light theme toggle and responsive navigation across Command Center and Laptop Manager.',
-  ],
-  failed: ['No build errors. Demo rows in Head Agents and Schedule are explicitly labeled until live OpenClaw runtime pairing.'],
-  pending: [
-    'Pair Local Windows Agent (laptop_agent.py) on Windows laptop for real CPU/RAM/GPU/Battery/Defender telemetry.',
-    'Configure TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Settings → Secrets for live Telegram alerts.',
-    'Connect live OpenClaw gateway runtime events & mailbox OAuth scopes where desired.',
-    'Future messaging adapters: WhatsApp Business, Discord, and Slack.',
-  ],
-  requiredFromOwner: [
-    'Set required API keys strictly in Settings → Secrets (never in chat or source files).',
-    'Run laptop_agent.py on your Windows laptop when ready for real device administration.',
-    'Confirm RBAC operator/admin access policy before external deployment.',
-  ],
-  cost: 'Uses existing platform runtime and user-configured API secrets only.',
-  nextPhase: 'Live OpenClaw Gateway Pairing & Verified Production Telemetry.',
-};

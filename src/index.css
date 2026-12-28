@@ -190,6 +190,121 @@
     drop-shadow(0 0 30px rgba(167, 139, 250, 0.58));
 }
 
+/* Updated 3cm × 3cm ElFabriX circuit brand crest animation */
+@keyframes ex-logo-levitate {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg) scale(1);
+    filter: drop-shadow(0 0 6px rgba(20, 184, 166, 0.52))
+      drop-shadow(0 0 16px rgba(59, 130, 246, 0.34));
+  }
+  25% {
+    transform: translateY(-3px) rotate(1.4deg) scale(1.035);
+    filter: drop-shadow(0 0 11px rgba(34, 211, 238, 0.78))
+      drop-shadow(0 0 22px rgba(139, 92, 246, 0.45));
+  }
+  50% {
+    transform: translateY(-5px) rotate(0deg) scale(1.055);
+    filter: drop-shadow(0 0 14px rgba(56, 189, 248, 0.82))
+      drop-shadow(0 0 24px rgba(251, 191, 36, 0.36));
+  }
+  75% {
+    transform: translateY(-2px) rotate(-1.4deg) scale(1.028);
+    filter: drop-shadow(0 0 10px rgba(139, 92, 246, 0.72))
+      drop-shadow(0 0 20px rgba(20, 184, 166, 0.42));
+  }
+}
+
+@keyframes ex-logo-aura {
+  0%,
+  100% {
+    transform: scale(0.86);
+    opacity: 0.4;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 0.78;
+  }
+}
+
+@keyframes ex-logo-ring-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ex-brand-logo-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  isolation: isolate;
+}
+
+.ex-brand-logo-wrap::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    rgba(34, 211, 238, 0.32) 0%,
+    rgba(139, 92, 246, 0.2) 44%,
+    rgba(251, 191, 36, 0.08) 62%,
+    transparent 76%
+  );
+  animation: ex-logo-aura 3.8s ease-in-out infinite;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.ex-brand-logo-wrap::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 9999px;
+  padding: 1.5px;
+  background: conic-gradient(
+    from 0deg,
+    rgba(34, 211, 238, 0.72) 0deg,
+    rgba(59, 130, 246, 0.2) 70deg,
+    transparent 125deg,
+    rgba(139, 92, 246, 0.65) 195deg,
+    rgba(251, 191, 36, 0.55) 245deg,
+    transparent 305deg,
+    rgba(20, 184, 166, 0.65) 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: 0.72;
+  animation: ex-logo-ring-orbit 9s linear infinite;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.ex-brand-logo-img {
+  animation: ex-logo-levitate 4.4s ease-in-out infinite;
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform, filter;
+}
+
+.ex-brand-logo-wrap:hover .ex-brand-logo-img {
+  transform: translateY(-4px) scale(1.08);
+  filter: drop-shadow(0 0 16px rgba(34, 211, 238, 0.9))
+    drop-shadow(0 0 28px rgba(139, 92, 246, 0.62));
+}
+
+.ex-brand-logo-wrap:hover::after {
+  opacity: 1;
+  animation-duration: 4.5s;
+}
+
 @keyframes claw-bounce-sway {
   0%,
   100% {
@@ -274,6 +389,9 @@
   .claw-logo-img,
   .logo-float-wrap::before,
   .logo-wing-img,
+  .ex-brand-logo-wrap::before,
+  .ex-brand-logo-wrap::after,
+  .ex-brand-logo-img,
   .mesh-flow-dash,
   .mesh-flow-dash-reverse,
   .mesh-hub-dash,

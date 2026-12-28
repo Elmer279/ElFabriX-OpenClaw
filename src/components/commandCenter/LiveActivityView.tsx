@@ -5,6 +5,7 @@ import {
   Bot,
   Calendar,
   CheckCircle2,
+  Download,
   Pause,
   Play,
   RefreshCw,
@@ -18,6 +19,7 @@ interface LiveActivityViewProps {
   agents: AgentRecord[];
   onNavigate: (section: NavSection) => void;
   onInspectAgent: (agent: AgentRecord) => void;
+  onExportJson?: () => void;
 }
 
 const KIND_META: Record<
@@ -59,8 +61,8 @@ const KIND_META: Record<
 export function LiveActivityView({
   initialActivity,
   agents,
-  onNavigate,
   onInspectAgent,
+  onExportJson,
 }: LiveActivityViewProps) {
   const [events, setEvents] = useState<ActivityEvent[]>(initialActivity);
   const [feedPaused, setFeedPaused] = useState(false);
@@ -138,7 +140,7 @@ export function LiveActivityView({
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <Activity className="w-5 h-5 text-cyan-300" />
-            <h1 className="text-xl font-bold text-white tracking-tight">Live Activity Feed</h1>
+            <h1 className="text-xl font-bold text-white tracking-tight">Activity &amp; Logs</h1>
             <span
               className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold border ${
                 connectionState === 'Connected'
@@ -156,7 +158,7 @@ export function LiveActivityView({
             </span>
           </div>
           <p className="text-xs text-slate-400">
-            Normalized, deduplicated event stream across agents, workflows, routing, and system alerts.
+            Unified live event stream and chronological audit trail across agents, workflows, routing, and system alerts.
             {lastRefreshed ? ` · Last refreshed: ${lastRefreshed}` : ''}
           </p>
         </div>
@@ -179,6 +181,16 @@ export function LiveActivityView({
             <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             <span>Refresh Now</span>
           </button>
+          {onExportJson && (
+            <button
+              type="button"
+              onClick={onExportJson}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-[#0f2148] border border-white/15 text-slate-100 hover:border-cyan-400/50 transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export JSON</span>
+            </button>
+          )}
         </div>
       </section>
 
@@ -220,13 +232,7 @@ export function LiveActivityView({
             Showing {filtered.length} of {events.length} event(s)
             {feedPaused ? ' · Visual feed paused (backend continues recording)' : ''}
           </span>
-          <button
-            type="button"
-            onClick={() => onNavigate('logs')}
-            className="text-cyan-300 hover:text-cyan-200"
-          >
-            Open Audit Logs &amp; Export →
-          </button>
+          <span>Live polling + audit history</span>
         </div>
 
         {filtered.length === 0 ? (
@@ -254,6 +260,11 @@ export function LiveActivityView({
                         <span className={`px-2 py-0.5 rounded text-[10px] font-mono border ${meta.badgeClass}`}>
                           {meta.label}
                         </span>
+                        {ev.actor && (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-sky-500/10 text-sky-300 border border-sky-400/20">
+                            {ev.actor}
+                          </span>
+                        )}
                         <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-white/[0.05] text-slate-400 border border-white/10">
                           ID: {ev.id}
                         </span>

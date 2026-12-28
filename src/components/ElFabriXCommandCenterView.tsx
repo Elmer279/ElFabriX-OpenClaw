@@ -3,16 +3,11 @@ import {
   Bell,
   Calendar,
   Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   History,
   Laptop,
-  Lock,
   Mic,
   MicOff,
   Moon,
-  Search,
   Send,
   ShieldCheck,
   Square,
@@ -22,16 +17,12 @@ import {
   X,
 } from 'lucide-react';
 import {
-  AUTHORITY_LEVELS,
   INITIAL_APPROVALS,
   INITIAL_COMMAND_LOGS,
   INITIAL_HEAD_AGENTS,
   INITIAL_SCHEDULE,
   ORB_STATES,
-  PHASE_1_REPORT,
-  TASK_MODULES,
   type ApprovalItem,
-  type CapabilityStatus,
   type CommandHistoryItem,
   type CommandLogEntry,
   type HeadAgentId,
@@ -56,7 +47,6 @@ import type {
 
 type ThemeMode = 'dark' | 'light';
 type CommandTarget = 'auto' | 'all' | HeadAgentId;
-type LogFilter = 'All' | CommandLogEntry['kind'];
 
 interface ElFabriXCommandCenterViewProps {
   onOpenWorkspace?: (section: NavSection) => void;
@@ -160,23 +150,6 @@ export function ElFabriXCommandCenterView({
   const [approvals, setApprovals] = useState<ApprovalItem[]>(INITIAL_APPROVALS);
   const [logs, setLogs] = useState<CommandLogEntry[]>(INITIAL_COMMAND_LOGS);
 
-  // Task library A–O
-  const [moduleSearch, setModuleSearch] = useState('');
-  const [moduleFilter, setModuleFilter] = useState<'All' | CapabilityStatus>('All');
-  const [expandedModuleCode, setExpandedModuleCode] = useState<string | null>('B');
-
-  // Collapsible sections
-  const [activityOpen, setActivityOpen] = useState(false);
-  const [logFilter, setLogFilter] = useState<LogFilter>('All');
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [reportOpen, setReportOpen] = useState(false);
-
-  // Settings preferences
-  const [requireApprovalExternal, setRequireApprovalExternal] = useState(true);
-  const [requireApprovalDelete, setRequireApprovalDelete] = useState(true);
-  const [requireApprovalVault, setRequireApprovalVault] = useState(true);
-  const [notifyTelegram, setNotifyTelegram] = useState(false);
-  const [notifyApprovals, setNotifyApprovals] = useState(true);
   const [liveStatus, setLiveStatus] = useState<CommandCenterLiveStatus | null>(null);
   const [apiHealthy, setApiHealthy] = useState<boolean | null>(null);
 
@@ -1013,28 +986,6 @@ export function ElFabriXCommandCenterView({
     );
   };
 
-  const filteredModules = useMemo(() => {
-    const q = moduleSearch.trim().toLowerCase();
-    return TASK_MODULES.filter((mod) => {
-      if (moduleFilter !== 'All' && mod.status !== moduleFilter) return false;
-      if (
-        q &&
-        !mod.name.toLowerCase().includes(q) &&
-        !mod.code.toLowerCase().includes(q) &&
-        !mod.summary.toLowerCase().includes(q) &&
-        !mod.owner.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [moduleSearch, moduleFilter]);
-
-  const filteredLogs = useMemo(() => {
-    if (logFilter === 'All') return logs;
-    return logs.filter((l) => l.kind === logFilter);
-  }, [logs, logFilter]);
-
   // Semantic theme tokens (Section 8: Dark #0B1220 / #141E33 / #22D3EE / #E5E7EB)
   const shellClass = isDark
     ? 'bg-[#0B1220] text-[#E5E7EB] border-slate-800'
@@ -1052,11 +1003,6 @@ export function ElFabriXCommandCenterView({
     ? 'bg-[#0B1220] border border-slate-700 text-[#E5E7EB] placeholder:text-slate-500 focus:border-[#22D3EE]'
     : 'bg-white border border-slate-300 text-[#0F172A] placeholder:text-slate-400 focus:border-cyan-600';
 
-  const statusToneClass = (status: CapabilityStatus) => {
-    if (status === 'READY') return isDark ? 'text-emerald-300' : 'text-emerald-700';
-    if (status === 'NEEDS SETUP') return isDark ? 'text-amber-300' : 'text-amber-700';
-    return isDark ? 'text-rose-300' : 'text-rose-700';
-  };
 
   return (
     <div
@@ -1103,7 +1049,7 @@ export function ElFabriXCommandCenterView({
         onDismissOrbError={() => setOrbError(null)}
         onRefreshHealth={() => {
           refreshDeckHealth();
-          setActiveOperation('Live health probe triggered for Backend API, AI Orb, and Telegram.');
+          setActiveOperation('Live health probe triggered for Backend API, ElFabriX, and Telegram.');
         }}
         onNavigate={onOpenWorkspace}
       />
@@ -1520,435 +1466,7 @@ export function ElFabriXCommandCenterView({
         </section>
       </div>
 
-      {/* 6. TASK LIBRARY */}
-      <section className={`rounded-2xl p-5 space-y-4 ${cardClass}`}>
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold">Task Library</h2>
-            <p className={`text-xs mt-0.5 ${mutedText}`}>
-              Select any capability tile to expand its details directly inside the dashboard.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${mutedText}`} />
-              <input
-                type="search"
-                value={moduleSearch}
-                onChange={(e) => setModuleSearch(e.target.value)}
-                placeholder="Search modules..."
-                className={`h-9 pl-8 pr-3 rounded-lg text-xs w-48 focus:outline-none ${inputClass}`}
-              />
-            </div>
-
-            <div className={`flex items-center gap-1 p-1 rounded-lg border ${subtleBorder}`}>
-              {(['All', 'READY', 'NEEDS SETUP', 'NOT POSSIBLE'] as const).map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  onClick={() => setModuleFilter(status)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-                    moduleFilter === status
-                      ? 'bg-[#22D3EE] text-slate-950 font-semibold'
-                      : mutedText
-                  }`}
-                >
-                  {status === 'All' ? 'All' : status}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {filteredModules.length === 0 ? (
-          <p className={`text-xs py-6 text-center ${mutedText}`}>
-            No modules match your search filter.
-          </p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-            {filteredModules.map((mod) => {
-              const expanded = expandedModuleCode === mod.code;
-              return (
-                <div
-                  key={mod.code}
-                  className={`rounded-xl border transition-colors ${subSurfaceClass} ${
-                    expanded ? (isDark ? 'md:col-span-2 xl:col-span-3 border-[#22D3EE]/60' : 'md:col-span-2 xl:col-span-3 border-cyan-600') : ''
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setExpandedModuleCode(expanded ? null : mod.code)}
-                    aria-expanded={expanded}
-                    className="w-full text-left p-4 flex items-start justify-between gap-3"
-                  >
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-x-2 text-[11px] font-mono">
-                        <span className={`font-bold ${accentText}`}>Module {mod.code}</span>
-                        <span aria-hidden="true" className={mutedText}>·</span>
-                        <span className={`font-semibold ${statusToneClass(mod.status)}`}>
-                          {mod.status}
-                        </span>
-                        <span aria-hidden="true" className={mutedText}>·</span>
-                        <span className={mutedText}>{mod.owner}</span>
-                      </div>
-                      <h3 className="text-sm font-semibold">{mod.name}</h3>
-                      <p className={`text-xs leading-relaxed ${mutedText}`}>{mod.summary}</p>
-                    </div>
-                    {expanded ? (
-                      <ChevronUp className={`w-4 h-4 shrink-0 mt-1 ${accentText}`} />
-                    ) : (
-                      <ChevronDown className={`w-4 h-4 shrink-0 mt-1 ${mutedText}`} />
-                    )}
-                  </button>
-
-                  {expanded && (
-                    <div className={`px-4 pb-4 pt-3 border-t ${subtleBorder} grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs`}>
-                      <div className="space-y-1">
-                        <p className={`font-mono text-[11px] uppercase tracking-wider ${mutedText}`}>
-                          Available Operations
-                        </p>
-                        <ul className="space-y-1">
-                          {mod.operations.map((op) => (
-                            <li key={op} className="flex items-start gap-1.5">
-                              <span className={accentText}>›</span>
-                              <span>{op}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                      <div className="space-y-2">
-                        <div>
-                          <p className={`font-mono text-[11px] uppercase tracking-wider ${mutedText}`}>
-                            Current Tasks
-                          </p>
-                          <p className="mt-1">{mod.currentTasks.join(' · ')}</p>
-                        </div>
-                        <div>
-                          <p className={`font-mono text-[11px] uppercase tracking-wider ${mutedText}`}>
-                            Recent Activity
-                          </p>
-                          <p className="mt-1">{mod.recentActivity.join(' · ')}</p>
-                        </div>
-                        <div>
-                          <p className={`font-mono text-[11px] uppercase tracking-wider ${mutedText}`}>
-                            Connected Services
-                          </p>
-                          <p className="mt-1">{mod.connectedServices.join(' · ')}</p>
-                        </div>
-                      </div>
-                      <div className="space-y-2">
-                        <div>
-                          <p className={`font-mono text-[11px] uppercase tracking-wider ${mutedText}`}>
-                            Configuration &amp; Permissions
-                          </p>
-                          <p className="mt-1">{mod.permissions}</p>
-                        </div>
-                        <div>
-                          <p className={`font-mono text-[11px] uppercase tracking-wider ${mutedText}`}>
-                            Required Setup
-                          </p>
-                          <p className={`mt-1 ${isDark ? 'text-amber-200' : 'text-amber-800'}`}>
-                            {mod.requiredSetup}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* 7. COLLAPSIBLE ACTIVITY LOG & SETTINGS */}
-      <div className="space-y-3">
-        {/* Activity Log */}
-        <section className={`rounded-2xl overflow-hidden ${cardClass}`}>
-          <button
-            type="button"
-            onClick={() => setActivityOpen((v) => !v)}
-            aria-expanded={activityOpen}
-            className="w-full p-5 flex items-center justify-between gap-3 text-left"
-          >
-            <div>
-              <h2 className="text-base font-semibold">Activity Log</h2>
-              <p className={`text-xs mt-0.5 ${mutedText}`}>
-                Commands, agent actions, approvals, integrations, and errors · Never logs plaintext credentials
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className={`font-mono text-xs tabular-nums ${mutedText}`}>{logs.length}</span>
-              {activityOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-            </div>
-          </button>
-
-          {activityOpen && (
-            <div className={`px-5 pb-5 pt-3 border-t space-y-3 ${subtleBorder}`}>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(['All', 'Commands', 'Agents', 'Approvals', 'Integrations', 'Errors'] as const).map(
-                  (kind) => (
-                    <button
-                      key={kind}
-                      type="button"
-                      onClick={() => setLogFilter(kind)}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium ${
-                        logFilter === kind
-                          ? 'bg-[#22D3EE] text-slate-950 font-semibold'
-                          : mutedText
-                      }`}
-                    >
-                      {kind}
-                    </button>
-                  )
-                )}
-              </div>
-
-              <div className={`divide-y ${subtleBorder}`}>
-                {filteredLogs.length === 0 ? (
-                  <p className={`py-4 text-xs ${mutedText}`}>No entries for this filter.</p>
-                ) : (
-                  filteredLogs.map((entry) => (
-                    <div
-                      key={entry.id}
-                      className="py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-1"
-                    >
-                      <div className="min-w-0">
-                        <span className={`font-mono text-[11px] mr-2 ${accentText}`}>{entry.kind}</span>
-                        <span className="font-semibold">{entry.actor}:</span>{' '}
-                        <span>{entry.message}</span>
-                      </div>
-                      <span className={`font-mono text-[11px] tabular-nums shrink-0 ${mutedText}`}>
-                        {entry.source} · {entry.time}
-                      </span>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* Settings */}
-        <section className={`rounded-2xl overflow-hidden ${cardClass}`}>
-          <button
-            type="button"
-            onClick={() => setSettingsOpen((v) => !v)}
-            aria-expanded={settingsOpen}
-            className="w-full p-5 flex items-center justify-between gap-3 text-left"
-          >
-            <div>
-              <h2 className="text-base font-semibold">Settings</h2>
-              <p className={`text-xs mt-0.5 ${mutedText}`}>
-                Connected apps, least-privilege agent permissions, security gates, notifications, voice, and display
-              </p>
-            </div>
-            {settingsOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-          </button>
-
-          {settingsOpen && (
-            <div className={`px-5 pb-5 pt-4 border-t grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 text-xs ${subtleBorder}`}>
-              {/* Security & Approval Rules */}
-              <div className="space-y-2.5">
-                <h3 className="font-semibold flex items-center gap-1.5">
-                  <Lock className={`w-3.5 h-3.5 ${accentText}`} />
-                  Security &amp; Approvals
-                </h3>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={requireApprovalExternal}
-                    onChange={(e) => setRequireApprovalExternal(e.target.checked)}
-                    className="accent-[#22D3EE]"
-                  />
-                  <span>Require approval for external emails &amp; posts</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={requireApprovalDelete}
-                    onChange={(e) => setRequireApprovalDelete(e.target.checked)}
-                    className="accent-[#22D3EE]"
-                  />
-                  <span>Require approval before deleting files/records</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={requireApprovalVault}
-                    onChange={(e) => setRequireApprovalVault(e.target.checked)}
-                    className="accent-[#22D3EE]"
-                  />
-                  <span>Isolate credentials from email/social agents</span>
-                </label>
-              </div>
-
-              {/* Voice & Language */}
-              <div className="space-y-2.5">
-                <h3 className="font-semibold">Voice &amp; Notifications</h3>
-                <div className="space-y-1">
-                  <label className={`block text-[11px] ${mutedText}`}>Preferred Language</label>
-                  <select
-                    value={voiceLanguage}
-                    onChange={(e) =>
-                      setVoiceLanguage(e.target.value as 'English' | 'Filipino' | 'Taglish')
-                    }
-                    className={`w-full h-9 rounded-lg px-2.5 text-xs focus:outline-none ${inputClass}`}
-                  >
-                    <option value="English">English</option>
-                    <option value="Filipino">Filipino</option>
-                    <option value="Taglish">Taglish</option>
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label className={`block text-[11px] ${mutedText}`}>
-                    Speech Rate: {speechRate.toFixed(1)}x
-                  </label>
-                  <input
-                    type="range"
-                    min="0.8"
-                    max="1.4"
-                    step="0.1"
-                    value={speechRate}
-                    onChange={(e) => setSpeechRate(Number(e.target.value))}
-                    className="w-full accent-[#22D3EE]"
-                  />
-                </div>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={notifyApprovals}
-                    onChange={(e) => setNotifyApprovals(e.target.checked)}
-                    className="accent-[#22D3EE]"
-                  />
-                  <span>Highlight pending approval requests</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={notifyTelegram}
-                    onChange={(e) => setNotifyTelegram(e.target.checked)}
-                    className="accent-[#22D3EE]"
-                  />
-                  <span>Telegram alerts (requires Phase 3 pairing)</span>
-                </label>
-              </div>
-
-              {/* Dashboard & Integrations */}
-              <div className="space-y-2.5">
-                <h3 className="font-semibold">Display &amp; Connected Apps</h3>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={reducedMotion}
-                    onChange={(e) => setReducedMotion(e.target.checked)}
-                    className="accent-[#22D3EE]"
-                  />
-                  <span>Reduced motion (pause orb animations)</span>
-                </label>
-                <p className={mutedText}>
-                  Live routes: Orb AI ({liveStatus?.geminiConfigured ? 'Ready' : liveStatus ? 'Needs Key' : 'Unknown'}), Telegram ({liveStatus?.telegramConfigured ? 'Configured' : liveStatus ? 'Needs Setup' : 'Unknown'}), Laptop Manager ({liveStatus ? `${liveStatus.allowlistCount} allowlisted actions` : 'Unavailable'}) · Pending: OpenClaw Gateway live telemetry, Gmail, Google Calendar, Google Drive.
-                </p>
-                {onOpenWorkspace && (
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => onOpenWorkspace('applications')}
-                      className={`px-2.5 py-1 rounded-md border text-[11px] ${subtleBorder} hover:border-cyan-400`}
-                    >
-                      Multi-Agent Studio
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenWorkspace('app-application')}
-                      className={`px-2.5 py-1 rounded-md border text-[11px] ${subtleBorder} hover:border-cyan-400`}
-                    >
-                      App Studio
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Least-Privilege Agent Permissions */}
-              <div className={`md:col-span-2 lg:col-span-3 pt-3 border-t ${subtleBorder}`}>
-                <p className={`font-mono text-[11px] uppercase tracking-wider mb-2 ${mutedText}`}>
-                  Agent Authority &amp; Permissions (Levels 1–4)
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {AUTHORITY_LEVELS.map((lvl) => (
-                    <div key={lvl.level} className={`rounded-lg p-3 ${subSurfaceClass}`}>
-                      <p className={`font-mono text-[11px] ${accentText}`}>{lvl.level}</p>
-                      <p className="font-semibold text-xs mt-0.5">{lvl.name}</p>
-                      <p className={`text-[11px] ${mutedText}`}>{lvl.title}</p>
-                      <p className={`text-[11px] mt-1 ${mutedText}`}>{lvl.summary}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* Collapsible Phase 1 Report & Official Identity */}
-        <section className={`rounded-2xl overflow-hidden ${cardClass}`}>
-          <button
-            type="button"
-            onClick={() => setReportOpen((v) => !v)}
-            aria-expanded={reportOpen}
-            className="w-full p-5 flex items-center justify-between gap-3 text-left"
-          >
-            <div>
-              <h2 className="text-base font-semibold">Synchronization &amp; Readiness Report</h2>
-              <p className={`text-xs mt-0.5 ${mutedText}`}>
-                Completed, Operational, Issues, Pending Integrations, Owner Actions, Cost, and Next Milestone
-              </p>
-            </div>
-            {reportOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-          </button>
-
-          {reportOpen && (
-            <div className={`px-5 pb-5 pt-4 border-t grid grid-cols-1 md:grid-cols-2 gap-4 text-xs ${subtleBorder}`}>
-              <div className="space-y-2">
-                <p className="font-semibold text-emerald-400">1. Completed &amp; 2. Operational</p>
-                <ul className="space-y-1">
-                  {PHASE_1_REPORT.completed.map((item) => (
-                    <li key={item} className="flex items-start gap-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
-                <p className={`pt-1 ${mutedText}`}>
-                  <strong className={isDark ? 'text-slate-200' : 'text-slate-800'}>3. Failed:</strong>{' '}
-                  {PHASE_1_REPORT.failed.join(' ')}
-                </p>
-              </div>
-              <div className="space-y-2">
-                <p className="font-semibold text-amber-400">4. Pending &amp; 5. Required from Sir Elmer</p>
-                <ul className="space-y-1">
-                  {[...PHASE_1_REPORT.pending, ...PHASE_1_REPORT.requiredFromOwner].map((item) => (
-                    <li key={item} className="flex items-start gap-1.5">
-                      <span className="text-amber-400">›</span>
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
-                <p className={`pt-1 ${mutedText}`}>
-                  <strong className={isDark ? 'text-slate-200' : 'text-slate-800'}>6. Cost:</strong>{' '}
-                  {PHASE_1_REPORT.cost}
-                </p>
-                <p className={mutedText}>
-                  <strong className={isDark ? 'text-slate-200' : 'text-slate-800'}>7. Next Phase:</strong>{' '}
-                  {PHASE_1_REPORT.nextPhase}
-                </p>
-              </div>
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* Synchronized 13-Area Command Center Hub */}
+      {/* Synchronized Command Center Hub */}
       <CommandCenterSyncHub
         isDark={isDark}
         liveStatus={liveStatus}

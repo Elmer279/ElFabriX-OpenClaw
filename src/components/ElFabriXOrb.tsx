@@ -109,9 +109,9 @@ export function ElFabriXOrb({
           aria-label={
             micActive
               ? 'Stop listening to voice instruction'
-              : `Tap ElFabriX AI Orb to speak. Current state: ${meta.label}`
+              : `Tap ElFabriX to speak. Current state: ${meta.label}`
           }
-          title={micActive ? 'Tap to stop & send' : 'Tap ElFabriX AI Orb to speak'}
+          title={micActive ? 'Tap to stop & send' : 'Tap ElFabriX to speak'}
           className="relative flex items-center justify-center w-[210px] h-[210px] sm:w-[238px] sm:h-[238px] rounded-full cursor-pointer transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
         >
           {/* Ambient blue halo */}

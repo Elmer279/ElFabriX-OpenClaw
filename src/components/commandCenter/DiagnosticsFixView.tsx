@@ -72,7 +72,7 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
           logs: Number(sData.counts?.logs ?? 0),
         });
         results.push({
-          name: 'AI Orb Service (Gemini)',
+          name: 'ElFabriX Service (Gemini)',
           source: '/api/laptop-manager/status',
           status: sData.geminiConfigured ? 'Healthy' : 'Needs Setup',
           detail: sData.geminiConfigured

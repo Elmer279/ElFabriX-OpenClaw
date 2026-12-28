@@ -3,6 +3,9 @@ import React from 'react';
 export const ELFABRIX_LOGO_SRC =
   '/assets/aistudio/Gemini_Generated_Image_8261ec4ae705a944__1__efb06e92.png';
 
+export const ELFABRIX_CREST_LOGO_SRC =
+  '/assets/aistudio/Logo_ko__1__5063b60d.png';
+
 export const CLAW_HEADER_LOGO_SRC = '/assets/aistudio/Claw_b567a56b.png';
 
 export function OpenClawEmblem({ className = 'w-[2cm] h-[2cm]' }: { className?: string }) {
@@ -20,12 +23,12 @@ export function OpenClawEmblem({ className = 'w-[2cm] h-[2cm]' }: { className?: 
 
 export function OpenClawCrest({ className = 'w-[2cm] h-[2cm]' }: { className?: string }) {
   return (
-    <div className={`logo-float-wrap shrink-0 ${className}`}>
+    <div className={`ex-brand-logo-wrap shrink-0 ${className}`}>
       <img
-        src={ELFABRIX_LOGO_SRC}
+        src={ELFABRIX_CREST_LOGO_SRC}
         alt="ElFabriX crest"
         referrerPolicy="no-referrer"
-        className="logo-wing-img w-full h-full object-contain select-none"
+        className="ex-brand-logo-img w-full h-full object-contain select-none"
       />
     </div>
   );

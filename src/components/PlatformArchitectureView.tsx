@@ -21,9 +21,9 @@ import {
 import { MOBILE_APP_INTEGRATIONS } from '../data/mobileAppSpecData';
 import { ApiExplorerView } from './ApiExplorerView';
 import { GoogleWorkspaceView } from './GoogleWorkspaceView';
+import { LiveActivityView } from './commandCenter/LiveActivityView';
 import {
   AgentRegistryView,
-  AuditLogsView,
   EvaluationsView,
   MemoryToolsView,
   ModelRoutingView,
@@ -440,8 +440,11 @@ export function PlatformArchitectureView({
       case 'arch-channels':
         if (activeTab === 'logs') {
           return (
-            <AuditLogsView
-              activity={activity}
+            <LiveActivityView
+              initialActivity={activity}
+              agents={agents}
+              onNavigate={onNavigate}
+              onInspectAgent={onInspectAgent}
               onExportJson={onExportSnapshot}
             />
           );
@@ -469,8 +472,11 @@ export function PlatformArchitectureView({
       case 'arch-monitoring':
         if (activeTab === 'logs') {
           return (
-            <AuditLogsView
-              activity={activity}
+            <LiveActivityView
+              initialActivity={activity}
+              agents={agents}
+              onNavigate={onNavigate}
+              onInspectAgent={onInspectAgent}
               onExportJson={onExportSnapshot}
             />
           );
