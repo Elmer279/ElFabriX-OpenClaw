@@ -490,6 +490,9 @@ export function ApiIntegrationsPanel({
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] rounded-lg bg-[#050c1d] border border-white/[0.06] px-3 py-2">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <KeyRound className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    {item.id === 'api-freellmapi' && (
+                      <span className="text-slate-400 shrink-0">Unified API Key:</span>
+                    )}
                     <span className="font-mono text-amber-200 truncate">
                       {item.authScheme === 'none' ? 'No Auth' : item.envVarName}
                     </span>

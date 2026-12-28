@@ -147,6 +147,17 @@ const DEFAULT_API_INTEGRATIONS: ApiIntegrationRecord[] = [
     autoCheck: true,
     lastStatus: 'unchecked',
   },
+  {
+    id: 'api-freellmapi',
+    name: 'FreeLLMAPI',
+    category: 'LLM Proxy',
+    endpointUrl: 'http://localhost:3002/v1',
+    envVarName: 'FREELLMAPI_API_KEY',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-atlas', 'ag-kestrel', 'ag-vesper'],
+    autoCheck: false,
+    lastStatus: 'unchecked',
+  },
 ];
 
 interface ServerState {
@@ -4137,12 +4148,24 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     return parsed;
   };
 
+  const resolveIntegrationSecret = (item: ApiIntegrationRecord): string => {
+    const primary = process.env[item.envVarName]?.trim() || '';
+    if (primary) return primary;
+    if (item.id === 'api-freellmapi') {
+      return process.env.FREE_LLM_API_KEY?.trim() || '';
+    }
+    return '';
+  };
+
   const hydrateIntegration = (item: ApiIntegrationRecord): ApiIntegrationRecord => {
     const configured =
       item.authScheme === 'none' || !item.envVarName || item.envVarName === 'NONE'
         ? true
-        : Boolean(process.env[item.envVarName]?.trim());
-    return { ...item, secretConfigured: configured };
+        : Boolean(resolveIntegrationSecret(item));
+    return {
+      ...item,
+      secretConfigured: configured,
+    };
   };
 
   const runIntegrationHealthCheck = async (
@@ -4156,7 +4179,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
 
     const needsSecret =
       item.authScheme !== 'none' && item.envVarName && item.envVarName !== 'NONE';
-    const secretVal = needsSecret ? process.env[item.envVarName]?.trim() || '' : '';
+    const secretVal = needsSecret ? resolveIntegrationSecret(item) : '';
 
     if (needsSecret && !secretVal) {
       return {
@@ -4166,12 +4189,21 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         lastHttpStatus: undefined,
         lastLatencyMs: undefined,
         lastCheckedAt: checkedAt,
-        lastMessage: `Add ${item.envVarName} in Settings → Secrets`,
+        lastMessage:
+          item.id === 'api-freellmapi'
+            ? `Unified API Key: add ${item.envVarName} (or FREE_LLM_API_KEY) in Settings → Secrets`
+            : `Add ${item.envVarName} in Settings → Secrets`,
       };
     }
 
-    const safeUrl = await validatePublicHttpsUrl(item.endpointUrl);
+    const effectiveEndpointUrl =
+      item.id === 'api-freellmapi' && process.env.FREE_LLM_API_BASE_URL?.trim()
+        ? process.env.FREE_LLM_API_BASE_URL.trim()
+        : item.endpointUrl;
+
+    const safeUrl = await validatePublicHttpsUrl(effectiveEndpointUrl);
     if (!safeUrl) {
+      const isLocalProxy = item.id === 'api-freellmapi';
       return {
         ...item,
         secretConfigured: true,
@@ -4179,7 +4211,9 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         lastHttpStatus: undefined,
         lastLatencyMs: undefined,
         lastCheckedAt: checkedAt,
-        lastMessage: 'Endpoint must be a valid public HTTPS URL',
+        lastMessage: isLocalProxy
+          ? 'Local proxy (localhost:3002) — set FREE_LLM_API_BASE_URL to a public HTTPS URL to health-check remotely'
+          : 'Endpoint must be a valid public HTTPS URL',
       };
     }
 
