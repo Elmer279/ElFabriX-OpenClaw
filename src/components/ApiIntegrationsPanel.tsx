@@ -1,16 +1,20 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
   Bot,
   Check,
   CheckCircle2,
+  CloudUpload,
   Copy,
+  ExternalLink,
+  Globe,
   KeyRound,
   Loader2,
   Plug,
   Plus,
   RefreshCw,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -54,6 +58,7 @@ export function ApiIntegrationsPanel({
   const [loading, setLoading] = useState(true);
   const [checkingAll, setCheckingAll] = useState(false);
   const [checkingId, setCheckingId] = useState<string | null>(null);
+  const [syncingId, setSyncingId] = useState<string | null>(null);
   const [autoCheck, setAutoCheck] = useState(true);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
@@ -62,11 +67,17 @@ export function ApiIntegrationsPanel({
 
   // Add API form
   const [name, setName] = useState('');
+  const [generatedUrl, setGeneratedUrl] = useState('');
+  const [urlSources, setUrlSources] = useState<Array<{ title: string; url: string }>>([]);
+  const [generatingUrl, setGeneratingUrl] = useState(false);
+  const [urlError, setUrlError] = useState<string | null>(null);
   const [envVarName, setEnvVarName] = useState('');
   const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>(() =>
     agents.slice(0, 2).map((a) => a.id)
   );
   const [saving, setSaving] = useState(false);
+  const lastLookedUpNameRef = useRef('');
+  const lookupSeqRef = useRef(0);
 
   const loadIntegrations = useCallback(async () => {
     try {
@@ -158,6 +169,89 @@ export function ApiIntegrationsPanel({
     }
   };
 
+  const resetAddForm = useCallback(() => {
+    lookupSeqRef.current += 1;
+    lastLookedUpNameRef.current = '';
+    setName('');
+    setGeneratedUrl('');
+    setUrlSources([]);
+    setUrlError(null);
+    setGeneratingUrl(false);
+    setEnvVarName('');
+  }, []);
+
+  const resolveUrlFromWeb = useCallback(
+    async (rawName: string) => {
+      const trimmed = rawName.trim();
+      if (trimmed.length < 2) return;
+
+      const reqId = ++lookupSeqRef.current;
+      setGeneratingUrl(true);
+      setUrlError(null);
+
+      try {
+        const res = await fetch('/api/api-integrations/resolve-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: trimmed }),
+        });
+        const data = (await res.json()) as {
+          url?: string;
+          envVarName?: string;
+          sources?: Array<{ title: string; url: string }>;
+          error?: string;
+        };
+
+        if (reqId !== lookupSeqRef.current) return;
+
+        if (!res.ok || !data.url) {
+          setGeneratedUrl('');
+          setUrlSources([]);
+          setUrlError(data.error || 'Could not auto-generate API URL from the web.');
+          lastLookedUpNameRef.current = trimmed;
+          return;
+        }
+
+        setGeneratedUrl(data.url);
+        setUrlSources(Array.isArray(data.sources) ? data.sources : []);
+        setUrlError(null);
+        lastLookedUpNameRef.current = trimmed;
+        if (data.envVarName) {
+          setEnvVarName((prev) => (prev.trim() ? prev : data.envVarName!));
+        }
+      } catch {
+        if (reqId !== lookupSeqRef.current) return;
+        setUrlError('Could not reach the web lookup service.');
+      } finally {
+        if (reqId === lookupSeqRef.current) {
+          setGeneratingUrl(false);
+        }
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!showAdd) return;
+    const trimmed = name.trim();
+    if (!trimmed) {
+      lookupSeqRef.current += 1;
+      lastLookedUpNameRef.current = '';
+      setGeneratedUrl('');
+      setUrlSources([]);
+      setUrlError(null);
+      setGeneratingUrl(false);
+      return;
+    }
+    if (trimmed.length < 3 || trimmed === lastLookedUpNameRef.current) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void resolveUrlFromWeb(trimmed);
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [name, showAdd, resolveUrlFromWeb]);
+
   const handleAddIntegration = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || saving) return;
@@ -173,7 +267,7 @@ export function ApiIntegrationsPanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: name.trim(),
-          endpointUrl: '',
+          endpointUrl: generatedUrl.trim(),
           envVarName: trimmedEnvVar || 'NONE',
           authScheme: trimmedEnvVar ? 'bearer' : 'none',
           assignedAgentIds: selectedAgentIds,
@@ -186,18 +280,39 @@ export function ApiIntegrationsPanel({
         return;
       }
       setIntegrations((prev) => [data, ...prev]);
-      setSavedNotice(
-        data.endpointUrl
-          ? `Saved "${data.name}" to database and ran health check (${STATUS_BADGE[data.lastStatus].label}).`
-          : `Saved "${data.name}" to database.`
-      );
-      setName('');
-      setEnvVarName('');
+      const baseSavedMsg = data.endpointUrl
+        ? `Saved "${data.name}" to database and ran health check (${STATUS_BADGE[data.lastStatus].label}).`
+        : `Saved "${data.name}" to database.`;
+      const syncMsg = data.remoteStorage
+        ? data.remoteStorage.synced
+          ? ` Also synced to ${data.remoteStorage.target} storage.`
+          : ` ${data.remoteStorage.target} storage: ${data.remoteStorage.message || 'not synced yet.'}`
+        : '';
+      setSavedNotice(`${baseSavedMsg}${syncMsg}`);
+      resetAddForm();
       setShowAdd(false);
     } catch {
       setError('Could not reach the API registry service.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSyncOne = async (id: string) => {
+    setSyncingId(id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/api-integrations/${id}/sync`, { method: 'POST' });
+      const data = (await res.json()) as ApiIntegrationRecord & { error?: string };
+      if (!res.ok || !data.id) {
+        setError(data.error || 'Storage sync failed.');
+        return;
+      }
+      setIntegrations((prev) => prev.map((item) => (item.id === id ? data : item)));
+    } catch {
+      setError('Could not reach the remote storage sync service.');
+    } finally {
+      setSyncingId(null);
     }
   };
 
@@ -269,7 +384,12 @@ export function ApiIntegrationsPanel({
           </button>
           <button
             type="button"
-            onClick={() => setShowAdd((v) => !v)}
+            onClick={() => {
+              if (showAdd) {
+                resetAddForm();
+              }
+              setShowAdd((v) => !v);
+            }}
             className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 inline-flex items-center gap-1.5"
           >
             {showAdd ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
@@ -335,6 +455,81 @@ export function ApiIntegrationsPanel({
             />
           </div>
 
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
+                <Globe className="w-3.5 h-3.5 text-sky-300" />
+                <span>URL</span>
+              </label>
+              <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-sky-300/90">
+                <Sparkles className="w-3 h-3" />
+                AI auto-generated from Web
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <input
+                  type="text"
+                  readOnly
+                  value={generatedUrl}
+                  placeholder={
+                    generatingUrl
+                      ? 'Searching the web with AI…'
+                      : 'Automatically generated from Web once you enter Name of API'
+                  }
+                  className="w-full h-9 px-3 pr-8 rounded-lg bg-[#050c1d] border border-white/15 text-xs font-mono text-sky-200 placeholder:text-slate-500 focus:outline-none"
+                />
+                {generatingUrl && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-300 absolute right-2.5 top-1/2 -translate-y-1/2" />
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={!name.trim() || name.trim().length < 2 || generatingUrl}
+                onClick={() => void resolveUrlFromWeb(name)}
+                className="h-9 px-3 rounded-lg text-[11px] font-medium bg-[#0e1f44] border border-sky-400/35 text-sky-200 hover:bg-sky-500/15 disabled:opacity-50 inline-flex items-center gap-1.5 shrink-0"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {generatingUrl ? 'Searching…' : generatedUrl ? 'Regenerate' : 'Generate from Web'}
+              </button>
+            </div>
+
+            {urlError && (
+              <p className="text-[11px] text-amber-200 inline-flex items-start gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-300" />
+                <span>{urlError}</span>
+              </p>
+            )}
+
+            {urlSources.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
+                <span className="text-[10.5px] text-slate-400">Sources:</span>
+                {urlSources.map((source) => {
+                  let safeHref = '';
+                  try {
+                    const parsed = new URL(source.url);
+                    if (parsed.protocol === 'https:') safeHref = parsed.toString();
+                  } catch {
+                    safeHref = '';
+                  }
+                  if (!safeHref) return null;
+                  return (
+                    <a
+                      key={safeHref}
+                      href={safeHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[10.5px] text-sky-300 hover:text-sky-200 underline decoration-sky-400/40 inline-flex items-center gap-1 max-w-[200px] truncate"
+                    >
+                      <span className="truncate">{source.title}</span>
+                      <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                    </a>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           <div>
             <label className="block text-[11px] font-medium text-slate-300 mb-1">
               Secret Environment Variable Name (optional — configure its value in Settings → Secrets)
@@ -382,7 +577,10 @@ export function ApiIntegrationsPanel({
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setShowAdd(false)}
+              onClick={() => {
+                resetAddForm();
+                setShowAdd(false);
+              }}
               className="px-3.5 py-2 rounded-lg text-xs text-slate-300 hover:text-white"
             >
               Cancel
@@ -538,7 +736,37 @@ export function ApiIntegrationsPanel({
                   </div>
                 )}
 
+                {item.remoteStorage && (
+                  <p
+                    className={`text-[10.5px] leading-snug inline-flex items-start gap-1.5 ${
+                      item.remoteStorage.synced ? 'text-emerald-300/90' : 'text-amber-200/90'
+                    }`}
+                  >
+                    <CloudUpload className="w-3 h-3 shrink-0 mt-0.5" />
+                    <span>
+                      {item.remoteStorage.synced
+                        ? `${item.remoteStorage.target} synced${
+                            item.remoteStorage.lastSyncedAt ? ` · ${item.remoteStorage.lastSyncedAt}` : ''
+                          }`
+                        : `${item.remoteStorage.target}: ${item.remoteStorage.message || 'Not synced yet'}`}
+                    </span>
+                  </p>
+                )}
+
                 <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-white/[0.06]">
+                  <button
+                    type="button"
+                    disabled={syncingId === item.id}
+                    onClick={() => void handleSyncOne(item.id)}
+                    className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#0e1f44] border border-sky-400/25 text-sky-200 hover:bg-sky-500/15 disabled:opacity-50 inline-flex items-center gap-1"
+                  >
+                    {syncingId === item.id ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <CloudUpload className="w-3 h-3" />
+                    )}
+                    {item.remoteStorage?.synced ? 'Re-sync' : 'Sync Storage'}
+                  </button>
                   {item.endpointUrl && (
                     <button
                       type="button"

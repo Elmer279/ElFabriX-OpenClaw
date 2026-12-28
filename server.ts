@@ -34,6 +34,7 @@ import type {
   AppSettings,
   FreeLlmDiscoveryRecord,
   ModelRoute,
+  PersonalAccountRecord,
   ProjectApplication,
   TaskStatus,
   ToolPermission,
@@ -318,6 +319,7 @@ interface ServerState {
   tools: ToolPermission[];
   notifications: AppNotification[];
   apiIntegrations: ApiIntegrationRecord[];
+  personalAccounts: PersonalAccountRecord[];
   freeLlmDiscoveries: FreeLlmDiscoveryRecord[];
   freeLlmLastScannedAt?: string;
   freeLlmLastQuery?: string;
@@ -336,6 +338,7 @@ function createInitialState(): ServerState {
     tools: structuredClone(INITIAL_TOOLS),
     notifications: structuredClone(INITIAL_NOTIFICATIONS),
     apiIntegrations: structuredClone(DEFAULT_API_INTEGRATIONS),
+    personalAccounts: [],
     freeLlmDiscoveries: [],
     freeLlmSources: [],
   };
@@ -384,6 +387,9 @@ function loadState(): ServerState {
         tools: mergeById(parsed.tools, fallback.tools),
         notifications: loadedNotifications,
         apiIntegrations: mergeById(parsed.apiIntegrations, fallback.apiIntegrations),
+        personalAccounts: Array.isArray(parsed.personalAccounts)
+          ? parsed.personalAccounts
+          : [],
         freeLlmDiscoveries: Array.isArray(parsed.freeLlmDiscoveries)
           ? parsed.freeLlmDiscoveries
           : [],
@@ -4621,6 +4627,112 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     }
   };
 
+  const DEFAULT_REMOTE_STORAGE_URL = 'https://elfabrixopenclaw.site/api/api-integrations';
+
+  const syncIntegrationToRemoteStorage = async (
+    integration: ApiIntegrationRecord
+  ): Promise<NonNullable<ApiIntegrationRecord['remoteStorage']>> => {
+    const rawTargetUrl =
+      process.env.OPENCLAW_STORAGE_SYNC_URL?.trim() || DEFAULT_REMOTE_STORAGE_URL;
+    const targetHost = (() => {
+      try {
+        return new URL(rawTargetUrl).host;
+      } catch {
+        return 'elfabrixopenclaw.site';
+      }
+    })();
+    const token = process.env.OPENCLAW_GATEWAY_TOKEN?.trim() || '';
+    if (!token) {
+      return {
+        target: targetHost,
+        synced: false,
+        message: `Add OPENCLAW_GATEWAY_TOKEN (and optional OPENCLAW_STORAGE_SYNC_URL) in Settings → Secrets to sync with ${targetHost} storage.`,
+      };
+    }
+
+    const safeTargetUrl = await validatePublicHttpsUrl(rawTargetUrl);
+    if (!safeTargetUrl) {
+      return {
+        target: targetHost,
+        synced: false,
+        message: `Configured OPENCLAW_STORAGE_SYNC_URL must be a valid public HTTPS URL.`,
+      };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const payload = {
+        id: integration.id,
+        name: integration.name,
+        category: integration.category,
+        endpointUrl: integration.endpointUrl,
+        envVarName: integration.envVarName,
+        authScheme: integration.authScheme,
+        assignedAgentIds: integration.assignedAgentIds,
+        autoCheck: integration.autoCheck,
+        lastStatus: integration.lastStatus,
+        lastCheckedAt: integration.lastCheckedAt,
+        lastMessage: integration.lastMessage,
+      };
+      const response = await fetch(safeTargetUrl.toString(), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+        redirect: 'manual',
+      });
+      const contentType = response.headers.get('content-type') || '';
+
+      if (response.status >= 300 && response.status < 400) {
+        return {
+          target: safeTargetUrl.host,
+          synced: false,
+          message: `${safeTargetUrl.host} redirected the sync request (HTTP ${response.status}). Check OPENCLAW_STORAGE_SYNC_URL.`,
+        };
+      }
+      if (!contentType.toLowerCase().includes('application/json')) {
+        return {
+          target: safeTargetUrl.host,
+          synced: false,
+          message: `${safeTargetUrl.host} returned a non-JSON response (such as its login page). Configure a JSON API endpoint via OPENCLAW_STORAGE_SYNC_URL.`,
+        };
+      }
+      if (!response.ok) {
+        return {
+          target: safeTargetUrl.host,
+          synced: false,
+          message: `${safeTargetUrl.host} rejected sync (HTTP ${response.status}).`,
+        };
+      }
+
+      return {
+        target: safeTargetUrl.host,
+        synced: true,
+        lastSyncedAt: new Date().toLocaleTimeString('en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        message: `Synced to ${safeTargetUrl.host} storage.`,
+      };
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      return {
+        target: safeTargetUrl.host,
+        synced: false,
+        message: isTimeout
+          ? `Sync to ${safeTargetUrl.host} timed out (8s).`
+          : `Could not reach ${safeTargetUrl.host} storage.`,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   app.get('/api/api-integrations', (_req: Request, res: Response) => {
     res.json({
       integrations: state.apiIntegrations.map(hydrateIntegration),
@@ -4722,10 +4834,153 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
               : 'Saved to database',
         };
 
-    state.apiIntegrations.unshift(saved);
-    logActivity('API integration saved', `${saved.name} (${saved.envVarName})`, 'route');
+    const remoteStorage = await syncIntegrationToRemoteStorage(saved);
+    const persistedRecord: ApiIntegrationRecord = {
+      ...saved,
+      remoteStorage,
+    };
+
+    state.apiIntegrations.unshift(persistedRecord);
+    logActivity(
+      'API integration saved',
+      `${persistedRecord.name} (${persistedRecord.envVarName}) · ${
+        remoteStorage.synced ? `synced to ${remoteStorage.target}` : `local DB (${remoteStorage.target} pending)`
+      }`,
+      'route'
+    );
     persistState();
-    res.status(201).json(saved);
+    res.status(201).json(persistedRecord);
+  });
+
+  app.post('/api/api-integrations/resolve-url', async (req: Request, res: Response) => {
+    const body = req.body as { name?: unknown };
+    const apiName = typeof body?.name === 'string' ? body.name.trim().slice(0, 80) : '';
+    if (apiName.length < 2) {
+      res.status(400).json({ error: 'Enter a valid Name of API (at least 2 characters).' });
+      return;
+    }
+
+    const apiKey =
+      process.env.GEMINI_API_KEY?.trim() || process.env.GEMINI_API_KEY2?.trim() || '';
+    if (!apiKey) {
+      res.status(503).json({
+        error:
+          'GEMINI_API_KEY is not configured. Add it in Settings → Secrets to auto-generate API URLs from the web.',
+      });
+      return;
+    }
+
+    const prompt = [
+      `Search the live web for the official public HTTPS API base URL or health-check endpoint URL for "${apiName}".`,
+      'Prefer a real REST API endpoint URL (for example https://api.stripe.com/v1/balance or https://api.openai.com/v1/models) rather than a marketing homepage.',
+      'Reply with ONLY a valid JSON object (no markdown commentary) with these keys:',
+      '- url (string, official public HTTPS API URL)',
+      '- envVarName (optional string, standard UPPER_SNAKE_CASE environment variable name ending in _KEY, _TOKEN, _SECRET, _PAT, or _APIKEY, or empty string if none)',
+    ].join('\n');
+
+    try {
+      const ai = getGeminiClient(apiKey);
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: prompt,
+        tools: [{ type: 'google_search' }],
+        store: false,
+      });
+
+      const rawText = (interaction.output_text ?? '').trim();
+      const sourcesMap = new Map<string, { title: string; url: string }>();
+      for (const step of interaction.steps ?? []) {
+        if (step.type === 'model_output') {
+          for (const block of step.content ?? []) {
+            if (block.type === 'text') {
+              for (const ann of block.annotations ?? []) {
+                if (ann.type === 'url_citation' && ann.url) {
+                  try {
+                    const parsedCitation = new URL(ann.url);
+                    if (parsedCitation.protocol === 'https:') {
+                      const href = parsedCitation.toString();
+                      if (!sourcesMap.has(href)) {
+                        sourcesMap.set(href, {
+                          title:
+                            typeof ann.title === 'string' && ann.title.trim()
+                              ? ann.title.trim().slice(0, 90)
+                              : parsedCitation.hostname,
+                          url: href,
+                        });
+                      }
+                    }
+                  } catch {
+                    // Ignore malformed citation URLs
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      let candidateUrl = '';
+      let suggestedEnvVar = '';
+
+      const cleaned = rawText
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        try {
+          const parsed = JSON.parse(jsonMatch[0]) as {
+            url?: unknown;
+            envVarName?: unknown;
+          };
+          if (typeof parsed.url === 'string') {
+            candidateUrl = parsed.url.trim();
+          }
+          if (typeof parsed.envVarName === 'string') {
+            const upper = parsed.envVarName.trim().toUpperCase();
+            if (upper && upper !== 'NONE' && isValidSecretEnvVarName(upper)) {
+              suggestedEnvVar = upper;
+            }
+          }
+        } catch {
+          // Fall back to regex extraction below
+        }
+      }
+
+      if (!candidateUrl) {
+        const urlMatch = rawText.match(/https:\/\/[^\s"'`<>)\]]+/i);
+        if (urlMatch) {
+          candidateUrl = urlMatch[0].replace(/[.,;]+$/, '');
+        }
+      }
+
+      if (!candidateUrl) {
+        res.status(502).json({
+          error: `Could not find an official HTTPS API URL for "${apiName}" on the web.`,
+        });
+        return;
+      }
+
+      const safeUrl = await validatePublicHttpsUrl(candidateUrl);
+      if (!safeUrl) {
+        res.status(502).json({
+          error: `Web search did not return a valid public HTTPS endpoint URL for "${apiName}".`,
+        });
+        return;
+      }
+
+      res.json({
+        url: safeUrl.toString(),
+        envVarName: suggestedEnvVar || undefined,
+        sources: Array.from(sourcesMap.values()).slice(0, 6),
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Web search lookup failed.';
+      res.status(502).json({
+        error: `Could not auto-generate URL from the web: ${message}`,
+      });
+    }
   });
 
   app.patch('/api/api-integrations/:id', async (req: Request, res: Response) => {
@@ -4769,7 +5024,13 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
 
   app.post('/api/api-integrations/check-all', async (_req: Request, res: Response) => {
     const results = await Promise.all(
-      state.apiIntegrations.map((item) => runIntegrationHealthCheck(item))
+      state.apiIntegrations.map(async (item) => {
+        const checked = await runIntegrationHealthCheck(item);
+        return {
+          ...checked,
+          ...(item.remoteStorage ? { remoteStorage: item.remoteStorage } : {}),
+        };
+      })
     );
     state.apiIntegrations = results;
     persistState();
@@ -4783,9 +5044,29 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       return;
     }
     const checked = await runIntegrationHealthCheck(state.apiIntegrations[idx]);
-    state.apiIntegrations[idx] = checked;
+    state.apiIntegrations[idx] = {
+      ...checked,
+      remoteStorage: state.apiIntegrations[idx].remoteStorage,
+    };
     persistState();
-    res.json(checked);
+    res.json(state.apiIntegrations[idx]);
+  });
+
+  app.post('/api/api-integrations/:id/sync', async (req: Request, res: Response) => {
+    const idx = state.apiIntegrations.findIndex((i) => i.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'API integration not found' });
+      return;
+    }
+    const existing = hydrateIntegration(state.apiIntegrations[idx]);
+    const remoteStorage = await syncIntegrationToRemoteStorage(existing);
+    const updated: ApiIntegrationRecord = {
+      ...existing,
+      remoteStorage,
+    };
+    state.apiIntegrations[idx] = updated;
+    persistState();
+    res.json(updated);
   });
 
   // Free LLM API Discovery Agent (Google Search grounding + SSRF-safe live page scraping + workspace auto-registration)
@@ -5711,6 +5992,195 @@ Response rules:
       `${isDownload ? 'attachment' : 'inline'}; filename="${filename}"`
     );
     fs.createReadStream(pdfPath).pipe(res);
+  });
+
+  // Personal Accounts (persisted to data/elfabrix-openclaw-state.json)
+  const inferServerAccountType = (name: string, url: string): string => {
+    const raw = `${name} ${url}`.toLowerCase().trim();
+    if (!raw) return 'Web Account';
+    if (/\b(github|gitlab|bitbucket|codeberg|gitea)\b/.test(raw)) return 'Code & DevOps';
+    if (/\b(vercel|netlify|hostinger|cloudflare|render\.com|railway\.app|digitalocean|fly\.io|heroku|godaddy|namecheap)\b/.test(raw)) return 'Hosting & Cloud';
+    if (/\b(aws\.amazon|console\.cloud\.google|azure|gcp|linode)\b/.test(raw)) return 'Cloud Infrastructure';
+    if (/\b(openai|anthropic|claude|gemini|groq|mistral|openrouter|huggingface|hugging face|deepseek|ollama|cohere|perplexity|together|nvidia)\b/.test(raw)) return 'AI & LLM Platform';
+    if (/\b(gmail|google workspace|drive\.google|docs\.google|sheets\.google|calendar\.google|google\.com)\b/.test(raw)) return 'Google Workspace';
+    if (/\b(linkedin)\b/.test(raw)) return 'Professional Network';
+    if (/\b(twitter|x\.com|facebook|instagram|tiktok|youtube|reddit|threads\.net|bluesky|pinterest)\b/.test(raw)) return 'Social Media';
+    if (/\b(telegram|t\.me|discord|slack|whatsapp|messenger|signal|zoom|teams\.microsoft)\b/.test(raw)) return 'Messaging & Community';
+    if (/\b(stripe|paypal|wise|payoneer|gcash|maya|square|paddle|lemonsqueezy)\b/.test(raw)) return 'Payments & Billing';
+    if (/\b(supabase|firebase|mongodb|planetscale|neon\.tech|redis|pinecone|turso)\b/.test(raw)) return 'Database & Backend';
+    if (/\b(notion|linear|figma|jira|trello|asana|clickup|airtable|miro|canva)\b/.test(raw)) return 'Productivity & Design';
+    if (/\b(shopify|amazon|woocommerce|etsy|ebay|lazada|shopee)\b/.test(raw)) return 'E-Commerce';
+    if (/\b(mail|outlook|yahoo|proton|resend|sendgrid|postmark|mailgun)\b/.test(raw)) return 'Email Service';
+    return 'Web Account';
+  };
+
+  const normalizeAccountUrl = (input: string): string | null => {
+    const trimmed = input.trim();
+    if (!trimmed) return '';
+    const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  };
+
+  const verifyAccountConnected = async (
+    name: string,
+    normalizedUrl: string
+  ): Promise<'Connected' | 'Not Connected'> => {
+    if (normalizedUrl) {
+      const safeUrl = await validatePublicHttpsUrl(normalizedUrl);
+      if (!safeUrl) return 'Not Connected';
+
+      const probe = async (method: 'HEAD' | 'GET') => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        try {
+          const response = await fetch(safeUrl.toString(), {
+            method,
+            redirect: 'manual',
+            headers: { 'User-Agent': 'ElFabriX-AccountCheck/1.0' },
+            signal: controller.signal,
+          });
+          clearTimeout(timer);
+          return response.status;
+        } catch {
+          clearTimeout(timer);
+          return null;
+        }
+      };
+
+      let httpStatus = await probe('HEAD');
+      if (httpStatus === null || httpStatus === 405 || httpStatus === 403) {
+        httpStatus = await probe('GET');
+      }
+      if (httpStatus !== null && httpStatus >= 200 && httpStatus < 400) {
+        return 'Connected';
+      }
+      if (httpStatus === 401 || httpStatus === 403 || httpStatus === 405) {
+        return 'Connected';
+      }
+      return 'Not Connected';
+    }
+
+    // No URL provided: check if a matching API integration has its secret configured
+    const lowered = name.toLowerCase().trim();
+    const matchedIntegration = state.apiIntegrations.find((item) => {
+      const itemName = item.name.toLowerCase();
+      return itemName.includes(lowered) || lowered.includes(itemName.replace(/\s+api$/i, ''));
+    });
+    if (matchedIntegration) {
+      const hydrated = hydrateIntegration(matchedIntegration);
+      return hydrated.secretConfigured ? 'Connected' : 'Not Connected';
+    }
+    return 'Not Connected';
+  };
+
+  app.get('/api/personal-accounts', (_req: Request, res: Response) => {
+    res.json({ accounts: state.personalAccounts });
+  });
+
+  app.post('/api/personal-accounts', async (req: Request, res: Response) => {
+    const body = req.body as {
+      name?: unknown;
+      url?: unknown;
+      accountType?: unknown;
+    };
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 100) : '';
+    const rawUrl = typeof body.url === 'string' ? body.url.trim().slice(0, 300) : '';
+    if (!name) {
+      res.status(400).json({ error: 'Name of Account is required.' });
+      return;
+    }
+    const normalizedUrl = normalizeAccountUrl(rawUrl);
+    if (normalizedUrl === null) {
+      res.status(400).json({ error: 'Provide a valid http(s) URL/Link.' });
+      return;
+    }
+    const status = await verifyAccountConnected(name, normalizedUrl);
+    const accountType =
+      typeof body.accountType === 'string' && body.accountType.trim()
+        ? body.accountType.trim().slice(0, 60)
+        : inferServerAccountType(name, normalizedUrl);
+
+    const record: PersonalAccountRecord = {
+      id: `acc-${Date.now()}`,
+      name,
+      url: normalizedUrl,
+      accountType,
+      status,
+      createdAt: new Date().toISOString(),
+    };
+    state.personalAccounts.unshift(record);
+    logActivity('Personal account saved', `${record.name} (${record.accountType}) — ${record.status}`, 'route');
+    persistState();
+    res.status(201).json(record);
+  });
+
+  app.post('/api/personal-accounts/:id/verify', async (req: Request, res: Response) => {
+    const idx = state.personalAccounts.findIndex((a) => a.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    const existing = state.personalAccounts[idx];
+    const verifiedStatus = await verifyAccountConnected(existing.name, existing.url);
+    const updated: PersonalAccountRecord = {
+      ...existing,
+      status: verifiedStatus,
+    };
+    state.personalAccounts[idx] = updated;
+    persistState();
+    res.json(updated);
+  });
+
+  app.patch('/api/personal-accounts/:id', async (req: Request, res: Response) => {
+    const idx = state.personalAccounts.findIndex((a) => a.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    const existing = state.personalAccounts[idx];
+    const body = req.body as { name?: unknown; url?: unknown };
+    const nextName =
+      typeof body.name === 'string' && body.name.trim()
+        ? body.name.trim().slice(0, 100)
+        : existing.name;
+    let nextUrl = existing.url;
+    if (typeof body.url === 'string') {
+      const normalized = normalizeAccountUrl(body.url);
+      if (normalized === null) {
+        res.status(400).json({ error: 'Provide a valid http(s) URL/Link.' });
+        return;
+      }
+      nextUrl = normalized;
+    }
+    const verifiedStatus = await verifyAccountConnected(nextName, nextUrl);
+    const updated: PersonalAccountRecord = {
+      ...existing,
+      name: nextName,
+      url: nextUrl,
+      accountType: inferServerAccountType(nextName, nextUrl),
+      status: verifiedStatus,
+    };
+    state.personalAccounts[idx] = updated;
+    persistState();
+    res.json(updated);
+  });
+
+  app.delete('/api/personal-accounts/:id', (req: Request, res: Response) => {
+    const idx = state.personalAccounts.findIndex((a) => a.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    const [removed] = state.personalAccounts.splice(idx, 1);
+    logActivity('Personal account removed', removed.name, 'alert');
+    persistState();
+    res.json({ ok: true, id: removed.id });
   });
 
   registerLaptopManagerRoutes(app, {

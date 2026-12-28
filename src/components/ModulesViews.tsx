@@ -48,6 +48,7 @@ import type {
 import { downloadCsv, downloadJson } from '../utils/export';
 import { ApiIntegrationsPanel } from './ApiIntegrationsPanel';
 import { FreeLlmAgentPanel } from './FreeLlmAgentPanel';
+import { PersonalAccountsPanel } from './PersonalAccountsPanel';
 import { auth, googleSignIn, googleSignOut } from '../services/googleAuth';
 
 const ALL_ROLES: AgentRole[] = [
@@ -2084,6 +2085,8 @@ export function SettingsView({
               </button>
             </div>
           </form>
+
+          <PersonalAccountsPanel />
         </div>
       )}
     </div>

@@ -284,6 +284,13 @@ export interface ProjectApplication {
 export type ApiIntegrationAuthScheme = 'bearer' | 'x-api-key' | 'query-key' | 'none';
 export type ApiIntegrationHealthStatus = 'working' | 'missing-secret' | 'error' | 'unchecked';
 
+export interface ApiIntegrationRemoteSync {
+  target: string;
+  synced: boolean;
+  lastSyncedAt?: string;
+  message?: string;
+}
+
 export interface ApiIntegrationRecord {
   id: string;
   name: string;
@@ -299,6 +306,7 @@ export interface ApiIntegrationRecord {
   lastLatencyMs?: number;
   lastCheckedAt?: string;
   lastMessage?: string;
+  remoteStorage?: ApiIntegrationRemoteSync;
 }
 
 export interface FreeLlmDiscoveryRecord {
@@ -329,4 +337,15 @@ export interface FreeLlmScanResult {
   discoveries: FreeLlmDiscoveryRecord[];
   sources: Array<{ title: string; url: string }>;
   autoRegisteredCount?: number;
+}
+
+export type PersonalAccountStatus = 'Connected' | 'Not Connected';
+
+export interface PersonalAccountRecord {
+  id: string;
+  name: string;
+  url: string;
+  accountType: string;
+  status: PersonalAccountStatus;
+  createdAt: string;
 }
