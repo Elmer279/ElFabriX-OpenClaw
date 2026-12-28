@@ -5028,7 +5028,11 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Web search lookup failed.';
-      res.status(502).json({
+      // 200 + empty url: edge proxies rewrite 5xx bodies with their own error
+      // page, which the UI cannot parse. The panel displays `error` whenever
+      // `url` is empty, so this always reaches the user intact.
+      res.status(200).json({
+        url: '',
         error: `Could not auto-generate URL from the web: ${message}`,
       });
     }
