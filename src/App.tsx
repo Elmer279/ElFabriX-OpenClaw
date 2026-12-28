@@ -319,30 +319,19 @@ export default function App() {
   const handleRunAgentTest = async (id: string) => {
     const target = agents.find((a) => a.id === id);
     if (!target) return;
-    showToast(`${target.name} completed diagnostic test`);
 
     try {
       const res = await fetch(`/api/agents/${id}/test`, { method: 'POST' });
-      if (res.ok) {
-        await hydrateFromApi();
+      const result = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        showToast(result.error ?? `Could not diagnose ${target.name}`);
         return;
       }
+      await hydrateFromApi();
+      showToast(`${target.name} diagnostic completed`);
     } catch {
-      // Fallback below
+      showToast(`Could not reach the server to diagnose ${target.name}`);
     }
-    setAgents((prev) =>
-      prev.map((a) =>
-        a.id === id
-          ? {
-              ...a,
-              tasksCompleted: a.tasksCompleted + 1,
-              monthlyTokensM: Number((a.monthlyTokensM + 0.04).toFixed(2)),
-              lastActive: 'Just now',
-            }
-          : a
-      )
-    );
-    appendActivity('Diagnostic run passed', `${target.name} · verified tool schema`, 'complete', target.name);
   };
 
   const handleDeleteAgent = async (id: string) => {
