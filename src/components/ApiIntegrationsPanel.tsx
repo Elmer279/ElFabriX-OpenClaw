@@ -28,6 +28,28 @@ interface ApiIntegrationsPanelProps {
   refreshToken?: number;
 }
 
+const ENV_VAR_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
+const ENV_VAR_SUFFIXES = ['_KEY', '_TOKEN', '_SECRET', '_PAT', '_APIKEY'];
+
+const isValidEnvVarName = (value: string): boolean => {
+  const trimmed = value.trim().toUpperCase();
+  if (!trimmed) return true; // empty → server picks the known template or NONE
+  return ENV_VAR_RE.test(trimmed) && ENV_VAR_SUFFIXES.some((s) => trimmed.endsWith(s));
+};
+
+/** Best-effort suggestion, e.g. "Firecrawl API" → FIRECRAWL_API_KEY. */
+const suggestEnvVarName = (rawName: string): string => {
+  const slug = rawName
+    .trim()
+    .toUpperCase()
+    .replace(/\bAPI\b/g, '')
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (!slug) return '';
+  const base = slug.endsWith('_') ? slug.slice(0, -1) : slug;
+  return `${base}_API_KEY`;
+};
+
 const STATUS_BADGE: Record<
   ApiIntegrationRecord['lastStatus'],
   { label: string; className: string }
@@ -99,21 +121,27 @@ export function ApiIntegrationsPanel({
     setError(null);
     try {
       const res = await fetch('/api/api-integrations/check-all', { method: 'POST' });
-      const data = (await res.json()) as {
-        integrations?: ApiIntegrationRecord[];
-        error?: string;
-      };
+      let data: { integrations?: ApiIntegrationRecord[]; error?: string } = {};
+      try {
+        data = (await res.json()) as { integrations?: ApiIntegrationRecord[]; error?: string };
+      } catch {
+        setError('Health check service returned an invalid response — showing last saved status.');
+        void loadIntegrations();
+        return;
+      }
       if (!res.ok || !Array.isArray(data.integrations)) {
         setError(data.error || 'Could not complete health check.');
         return;
       }
       setIntegrations(data.integrations);
     } catch {
-      setError('Could not reach the API health check service.');
+      // Don't alarm on a transient hiccup: refresh last known statuses instead.
+      void loadIntegrations();
+      setError('Automatic health check is temporarily unavailable — showing last saved status.');
     } finally {
       setCheckingAll(false);
     }
-  }, []);
+  }, [loadIntegrations]);
 
   // Load and run an immediate automatic health check on mount and when new APIs are registered
   useEffect(() => {
@@ -538,9 +566,18 @@ export function ApiIntegrationsPanel({
               type="text"
               value={envVarName}
               onChange={(e) => setEnvVarName(e.target.value.toUpperCase())}
-              placeholder="e.g. OPENAI_API_KEY, RESEND_API_KEY, STRIPE_SECRET_KEY"
-              className="w-full h-9 px-3 rounded-lg bg-[#050c1d] border border-white/15 text-xs font-mono text-amber-200 focus:outline-none focus:border-sky-400"
+              placeholder={
+                suggestEnvVarName(name) || 'e.g. OPENAI_API_KEY, RESEND_API_KEY, STRIPE_SECRET_KEY'
+              }
+              className={`w-full h-9 px-3 rounded-lg bg-[#050c1d] border text-xs font-mono text-amber-200 focus:outline-none focus:border-sky-400 ${
+                isValidEnvVarName(envVarName) ? 'border-white/15' : 'border-rose-400/70'
+              }`}
             />
+            {!isValidEnvVarName(envVarName) && (
+              <p className="text-[11px] text-rose-300 mt-1">
+                Must be UPPER_SNAKE_CASE ending in _KEY, _TOKEN, _SECRET, _PAT, or _APIKEY — paste only the variable name, not a CLI command.
+              </p>
+            )}
           </div>
 
           {agents.length > 0 && (

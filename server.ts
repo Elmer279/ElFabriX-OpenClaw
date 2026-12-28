@@ -7,6 +7,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import dotenv from 'dotenv';
 import { registerLaptopManagerRoutes } from './server/laptopManagerRoutes';
 import { GoogleGenAI } from '@google/genai';
 import {
@@ -40,6 +41,10 @@ import type {
   ToolPermission,
   WorkflowPipeline,
 } from './src/types';
+
+// Load .env from the deployment root. Hostinger archive deploys ship one; real
+// environment variables (hPanel) still win because dotenv never overrides them.
+dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -270,6 +275,17 @@ const DEFAULT_API_INTEGRATIONS: ApiIntegrationRecord[] = [
     autoCheck: true,
     lastStatus: 'unchecked',
   },
+  {
+    id: 'api-firecrawl',
+    name: 'Firecrawl API',
+    category: 'Scraping',
+    endpointUrl: 'https://api.firecrawl.dev/v1/team/credit-usage',
+    envVarName: 'FIRECRAWL_API_KEY',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-atlas', 'ag-kestrel'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
 ];
 
 interface ApiTemplate {
@@ -296,7 +312,7 @@ const KNOWN_API_TEMPLATES: ApiTemplate[] = [
     authScheme: item.authScheme,
   })),
   { pattern: /perplexity/i, category: 'Search & LLM', endpointUrl: 'https://api.perplexity.ai/chat/completions', envVarName: 'PERPLEXITY_API_KEY', authScheme: 'bearer' },
-  { pattern: /firecrawl/i, category: 'Scraping', endpointUrl: 'https://api.firecrawl.dev/v1/scrape', envVarName: 'FIRECRAWL_API_KEY', authScheme: 'bearer' },
+  { pattern: /firecrawl/i, category: 'Scraping', endpointUrl: 'https://api.firecrawl.dev/v1/team/credit-usage', envVarName: 'FIRECRAWL_API_KEY', authScheme: 'bearer' },
   { pattern: /tavily/i, category: 'Search', endpointUrl: 'https://api.tavily.com/search', envVarName: 'TAVILY_API_KEY', authScheme: 'bearer' },
   { pattern: /slack/i, category: 'Messaging', endpointUrl: 'https://slack.com/api/auth.test', envVarName: 'SLACK_BOT_TOKEN', authScheme: 'bearer' },
   { pattern: /vercel/i, category: 'Hosting', endpointUrl: 'https://api.vercel.com/v2/user', envVarName: 'VERCEL_TOKEN', authScheme: 'bearer' },
@@ -4557,6 +4573,8 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       headers.Authorization = `Bearer ${secretVal}`;
     } else if (item.authScheme === 'x-api-key' && secretVal) {
       headers['x-api-key'] = secretVal;
+      // Anthropic requires this version header; every other x-api-key provider ignores it.
+      headers['anthropic-version'] = '2023-06-01';
     } else if (item.authScheme === 'query-key' && secretVal) {
       safeUrl.searchParams.set('key', secretVal);
     }
@@ -4756,10 +4774,19 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         ? body.category.trim().slice(0, 40)
         : 'Custom API';
     const endpointUrl = typeof body.endpointUrl === 'string' ? body.endpointUrl.trim() : '';
-    const rawEnvVar =
+    let rawEnvVar =
       typeof body.envVarName === 'string' && body.envVarName.trim().toUpperCase() !== 'NONE'
         ? body.envVarName.trim().toUpperCase()
         : '';
+    // Tolerate pasted CLI commands or notes: recover a valid secret variable
+    // token (e.g. "claude mcp add firecrawl --env FIRECRAWL_API_KEY=FC-... "
+    // → FIRECRAWL_API_KEY) instead of failing validation outright.
+    if (rawEnvVar && !isValidSecretEnvVarName(rawEnvVar)) {
+      const candidates = rawEnvVar.match(/[A-Z][A-Z0-9_]{1,63}(?:_KEY|_TOKEN|_SECRET|_PAT|_APIKEY)/g);
+      if (candidates && candidates.length > 0) {
+        rawEnvVar = candidates.reduce((a, b) => (b.length > a.length ? b : a));
+      }
+    }
     const bodyAuthScheme: ApiIntegrationAuthScheme | undefined =
       typeof body.authScheme === 'string' &&
       VALID_AUTH_SCHEMES.has(body.authScheme as ApiIntegrationAuthScheme)
@@ -4860,6 +4887,17 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       return;
     }
 
+    // Fast path: well-known providers resolve instantly, without a slow web
+    // search (which can outlive edge proxy timeouts and surface as 502s).
+    const knownTemplate = matchKnownApiTemplate(apiName, '');
+    if (knownTemplate) {
+      const safeKnownUrl = await validatePublicHttpsUrl(knownTemplate.endpointUrl);
+      if (safeKnownUrl) {
+        res.json({ url: safeKnownUrl.toString(), envVarName: knownTemplate.envVarName, sources: [] });
+        return;
+      }
+    }
+
     const apiKey =
       process.env.GEMINI_API_KEY?.trim() || process.env.GEMINI_API_KEY2?.trim() || '';
     if (!apiKey) {
@@ -4880,12 +4918,23 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
 
     try {
       const ai = getGeminiClient(apiKey);
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        input: prompt,
-        tools: [{ type: 'google_search' }],
-        store: false,
-      });
+      // Hard 20 s cap: without it a slow web-search call outlives the edge
+      // proxy timeout and surfaces to the UI as an opaque network error.
+      let lookupTimer: ReturnType<typeof setTimeout> | undefined;
+      const interaction = await Promise.race([
+        ai.interactions.create({
+          model: 'gemini-helium',
+          input: prompt,
+          tools: [{ type: 'google_search' }],
+          store: false,
+        }),
+        new Promise<never>((_, reject) => {
+          lookupTimer = setTimeout(
+            () => reject(new Error('web lookup timed out after 20 s — enter the URL manually or try again')),
+            20000
+          );
+        }),
+      ]).finally(() => clearTimeout(lookupTimer));
 
       const rawText = (interaction.output_text ?? '').trim();
       const sourcesMap = new Map<string, { title: string; url: string }>();
