@@ -159,7 +159,153 @@ const DEFAULT_API_INTEGRATIONS: ApiIntegrationRecord[] = [
     autoCheck: false,
     lastStatus: 'unchecked',
   },
+  {
+    id: 'api-ollama',
+    name: 'Ollama Cloud API',
+    category: 'LLM',
+    endpointUrl: 'https://ollama.com/api/tags',
+    envVarName: 'OLLAMA_API_KEY',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-atlas', 'ag-vesper'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
+  {
+    id: 'api-telegram',
+    name: 'Telegram Bot API',
+    category: 'Messaging',
+    endpointUrl: 'https://api.telegram.org',
+    envVarName: 'TELEGRAM_BOT_TOKEN',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-atlas', 'ag-sable'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
+  {
+    id: 'api-openai',
+    name: 'OpenAI API',
+    category: 'LLM',
+    endpointUrl: 'https://api.openai.com/v1/models',
+    envVarName: 'OPENAI_API_KEY',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-atlas', 'ag-kestrel'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
+  {
+    id: 'api-anthropic',
+    name: 'Anthropic Claude API',
+    category: 'LLM',
+    endpointUrl: 'https://api.anthropic.com/v1/models',
+    envVarName: 'ANTHROPIC_API_KEY',
+    authScheme: 'x-api-key',
+    assignedAgentIds: ['ag-atlas', 'ag-kestrel'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
+  {
+    id: 'api-deepseek',
+    name: 'DeepSeek API',
+    category: 'LLM',
+    endpointUrl: 'https://api.deepseek.com/v1/models',
+    envVarName: 'DEEPSEEK_API_KEY',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-kestrel'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
+  {
+    id: 'api-together',
+    name: 'Together AI',
+    category: 'LLM',
+    endpointUrl: 'https://api.together.xyz/v1/models',
+    envVarName: 'TOGETHER_API_KEY',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-vesper'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
+  {
+    id: 'api-cohere',
+    name: 'Cohere API',
+    category: 'LLM',
+    endpointUrl: 'https://api.cohere.com/v1/models',
+    envVarName: 'COHERE_API_KEY',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-marrow'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
+  {
+    id: 'api-huggingface',
+    name: 'Hugging Face API',
+    category: 'LLM',
+    endpointUrl: 'https://huggingface.co/api/whoami-v2',
+    envVarName: 'HUGGINGFACE_API_KEY',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-vesper'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
+  {
+    id: 'api-resend',
+    name: 'Resend Email API',
+    category: 'Email',
+    endpointUrl: 'https://api.resend.com/domains',
+    envVarName: 'RESEND_API_KEY',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-sable'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
+  {
+    id: 'api-stripe',
+    name: 'Stripe API',
+    category: 'Payments',
+    endpointUrl: 'https://api.stripe.com/v1/account',
+    envVarName: 'STRIPE_SECRET_KEY',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-sable'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
 ];
+
+interface ApiTemplate {
+  pattern: RegExp;
+  category: string;
+  endpointUrl: string;
+  envVarName: string;
+  authScheme: ApiIntegrationAuthScheme;
+}
+
+const KNOWN_API_TEMPLATES: ApiTemplate[] = [
+  ...DEFAULT_API_INTEGRATIONS.filter((item) => item.endpointUrl.startsWith('https://')).map((item) => ({
+    pattern: new RegExp(
+      item.id
+        .replace('api-', '')
+        .replace('huggingface', 'hugging[-\\s]?face')
+        .replace('openrouter', 'open[-\\s]?router')
+        .replace('-', '[-\\s]?'),
+      'i'
+    ),
+    category: item.category,
+    endpointUrl: item.endpointUrl,
+    envVarName: item.envVarName,
+    authScheme: item.authScheme,
+  })),
+  { pattern: /perplexity/i, category: 'Search & LLM', endpointUrl: 'https://api.perplexity.ai/chat/completions', envVarName: 'PERPLEXITY_API_KEY', authScheme: 'bearer' },
+  { pattern: /firecrawl/i, category: 'Scraping', endpointUrl: 'https://api.firecrawl.dev/v1/scrape', envVarName: 'FIRECRAWL_API_KEY', authScheme: 'bearer' },
+  { pattern: /tavily/i, category: 'Search', endpointUrl: 'https://api.tavily.com/search', envVarName: 'TAVILY_API_KEY', authScheme: 'bearer' },
+  { pattern: /slack/i, category: 'Messaging', endpointUrl: 'https://slack.com/api/auth.test', envVarName: 'SLACK_BOT_TOKEN', authScheme: 'bearer' },
+  { pattern: /vercel/i, category: 'Hosting', endpointUrl: 'https://api.vercel.com/v2/user', envVarName: 'VERCEL_TOKEN', authScheme: 'bearer' },
+  { pattern: /cloudflare/i, category: 'Infrastructure', endpointUrl: 'https://api.cloudflare.com/client/v4/user/tokens/verify', envVarName: 'CLOUDFLARE_API_TOKEN', authScheme: 'bearer' },
+];
+
+function matchKnownApiTemplate(name: string, envVarName: string): ApiTemplate | undefined {
+  const haystack = `${name} ${envVarName}`.trim();
+  return KNOWN_API_TEMPLATES.find((tpl) => tpl.pattern.test(haystack));
+}
 
 interface ServerState {
   settings: AppSettings;
@@ -4306,6 +4452,12 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         ''
       );
     }
+    if (item.id === 'api-gemini' || item.envVarName === 'GEMINI_API_KEY') {
+      return process.env.GEMINI_API_KEY?.trim() || process.env.GEMINI_API_KEY2?.trim() || '';
+    }
+    if (item.id === 'api-huggingface' || item.envVarName === 'HUGGINGFACE_API_KEY') {
+      return process.env.HUGGINGFACE_API_KEY?.trim() || process.env.HF_TOKEN?.trim() || '';
+    }
     return process.env[item.envVarName]?.trim() || '';
   };
 
@@ -4357,7 +4509,19 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         ? process.env.FREE_LLM_API_BASE_URL.trim()
         : item.endpointUrl;
 
-    const safeUrl = await validatePublicHttpsUrl(effectiveEndpointUrl);
+    if (!effectiveEndpointUrl) {
+      return {
+        ...item,
+        secretConfigured: true,
+        lastStatus: 'unchecked',
+        lastHttpStatus: undefined,
+        lastLatencyMs: undefined,
+        lastCheckedAt: item.lastCheckedAt,
+        lastMessage: 'Saved to database',
+      };
+    }
+
+    let safeUrl = await validatePublicHttpsUrl(effectiveEndpointUrl);
     if (!safeUrl) {
       const isLocalProxy = item.id === 'api-freellmapi';
       return {
@@ -4378,12 +4542,21 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       'User-Agent': 'ElFabriX-HealthCheck/1.0',
     };
 
-    if (item.authScheme === 'bearer' && secretVal) {
+    const isTelegramBot =
+      (item.id === 'api-telegram' || safeUrl.hostname === 'api.telegram.org') && Boolean(secretVal);
+
+    if (isTelegramBot) {
+      safeUrl = new URL(`https://api.telegram.org/bot${encodeURIComponent(secretVal)}/getMe`);
+    } else if (item.authScheme === 'bearer' && secretVal) {
       headers.Authorization = `Bearer ${secretVal}`;
     } else if (item.authScheme === 'x-api-key' && secretVal) {
       headers['x-api-key'] = secretVal;
     } else if (item.authScheme === 'query-key' && secretVal) {
       safeUrl.searchParams.set('key', secretVal);
+    }
+
+    if (safeUrl.hostname === 'api.anthropic.com') {
+      headers['anthropic-version'] = '2023-06-01';
     }
 
     const startedAt = Date.now();
@@ -4472,13 +4645,25 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         : 'Custom API';
     const endpointUrl = typeof body.endpointUrl === 'string' ? body.endpointUrl.trim() : '';
     const rawEnvVar =
-      typeof body.envVarName === 'string' ? body.envVarName.trim().toUpperCase() : '';
-    const authScheme: ApiIntegrationAuthScheme =
+      typeof body.envVarName === 'string' && body.envVarName.trim().toUpperCase() !== 'NONE'
+        ? body.envVarName.trim().toUpperCase()
+        : '';
+    const bodyAuthScheme: ApiIntegrationAuthScheme | undefined =
       typeof body.authScheme === 'string' &&
       VALID_AUTH_SCHEMES.has(body.authScheme as ApiIntegrationAuthScheme)
         ? (body.authScheme as ApiIntegrationAuthScheme)
-        : 'bearer';
-    const envVarName = authScheme === 'none' ? 'NONE' : rawEnvVar;
+        : undefined;
+    const matchedTemplate = matchKnownApiTemplate(name, rawEnvVar);
+    const resolvedCategory =
+      category !== 'Custom API' ? category : matchedTemplate?.category || 'Custom API';
+    const resolvedAuthScheme: ApiIntegrationAuthScheme =
+      bodyAuthScheme && bodyAuthScheme !== 'none'
+        ? bodyAuthScheme
+        : matchedTemplate?.authScheme || (rawEnvVar ? 'bearer' : 'none');
+    const envVarName =
+      resolvedAuthScheme === 'none'
+        ? 'NONE'
+        : rawEnvVar || matchedTemplate?.envVarName || 'NONE';
 
     if (!name) {
       res.status(400).json({ error: 'API name is required.' });
@@ -4491,12 +4676,17 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       });
       return;
     }
-    const safeUrl = await validatePublicHttpsUrl(endpointUrl);
-    if (!safeUrl) {
-      res.status(400).json({
-        error: 'Provide a valid public HTTPS endpoint URL (no localhost or private IPs).',
-      });
-      return;
+    let resolvedEndpointUrl = '';
+    const candidateEndpointUrl = endpointUrl || matchedTemplate?.endpointUrl || '';
+    if (candidateEndpointUrl) {
+      const safeUrl = await validatePublicHttpsUrl(candidateEndpointUrl);
+      if (!safeUrl) {
+        res.status(400).json({
+          error: 'Provide a valid public HTTPS endpoint URL (no localhost or private IPs).',
+        });
+        return;
+      }
+      resolvedEndpointUrl = safeUrl.toString();
     }
 
     const assignedAgentIds = Array.isArray(body.assignedAgentIds)
@@ -4508,20 +4698,34 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     const draft: ApiIntegrationRecord = {
       id: `api-${Date.now()}`,
       name,
-      category,
-      endpointUrl: safeUrl.toString(),
+      category: resolvedCategory,
+      endpointUrl: resolvedEndpointUrl,
       envVarName,
-      authScheme,
+      authScheme: resolvedAuthScheme,
       assignedAgentIds,
-      autoCheck: body.autoCheck !== false,
+      autoCheck: Boolean(resolvedEndpointUrl),
       lastStatus: 'unchecked',
     };
 
-    const checked = await runIntegrationHealthCheck(draft);
-    state.apiIntegrations.unshift(checked);
-    logActivity('API integration added', `${checked.name} (${checked.envVarName})`, 'route');
+    const hydratedDraft = hydrateIntegration(draft);
+    const saved: ApiIntegrationRecord = resolvedEndpointUrl
+      ? await runIntegrationHealthCheck(draft)
+      : {
+          ...hydratedDraft,
+          lastStatus:
+            resolvedAuthScheme !== 'none' && envVarName !== 'NONE' && !hydratedDraft.secretConfigured
+              ? 'missing-secret'
+              : 'unchecked',
+          lastMessage:
+            resolvedAuthScheme !== 'none' && envVarName !== 'NONE' && !hydratedDraft.secretConfigured
+              ? `Saved to database · Add ${envVarName} in Settings → Secrets`
+              : 'Saved to database',
+        };
+
+    state.apiIntegrations.unshift(saved);
+    logActivity('API integration saved', `${saved.name} (${saved.envVarName})`, 'route');
     persistState();
-    res.status(201).json(checked);
+    res.status(201).json(saved);
   });
 
   app.patch('/api/api-integrations/:id', async (req: Request, res: Response) => {
@@ -5537,6 +5741,15 @@ Response rules:
   const PORT = Number(process.env.PORT ?? 3000);
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`ElFabriX AI Automation & Development server running at http://localhost:${PORT}`);
+    // Automatically run an initial health check across all registered API integrations
+    void Promise.all(state.apiIntegrations.map((item) => runIntegrationHealthCheck(item)))
+      .then((results) => {
+        state.apiIntegrations = results;
+        persistState();
+      })
+      .catch((err) => {
+        console.warn('Initial API integration health check failed:', err);
+      });
   });
 }
 

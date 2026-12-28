@@ -5,7 +5,6 @@ import {
   ChevronRight,
   Cloud,
   Crown,
-  Database,
   Folder,
   FolderKanban,
   Globe,
@@ -123,7 +122,6 @@ export function Sidebar({
   const systemNavItems: NavItemDef[] = [
     { id: 'workspace', label: 'Google Workspace', icon: Cloud },
     { id: 'settings', label: 'Settings', icon: Settings },
-    { id: 'tools', label: 'Memory & Tools', icon: Database },
   ];
 
   const handleSelect = (section: NavSection) => {

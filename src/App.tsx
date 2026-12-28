@@ -17,9 +17,9 @@ import { HeaderBar } from './components/HeaderBar';
 import {
   AgentRegistryView,
   EvaluationsView,
-  MemoryToolsView,
   ModelRoutingView,
   SettingsView,
+  type SettingsTab,
   ProviderDiscoveryView,
   TaskQueueView,
   WorkflowsView,
@@ -135,7 +135,17 @@ export default function App() {
   const [taskWorkflowFilter, setTaskWorkflowFilter] = useState<string>('All');
 
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('api-settings');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const handleNavigateSection = (section: NavSection) => {
+    if (section === 'tools') {
+      setSettingsTab('memory-tools');
+      setActiveSection('settings');
+      return;
+    }
+    setActiveSection(section);
+  };
 
   const [settings, setSettings] = useState<AppSettings>(fallback?.settings ?? INITIAL_SETTINGS);
   const [agents, setAgents] = useState<AgentRecord[]>(fallback?.agents ?? INITIAL_AGENTS);
@@ -910,7 +920,7 @@ export default function App() {
         workflows={workflows}
         notifications={notifications}
         onToggleMobileMenu={() => setMobileMenuOpen(true)}
-        onNavigate={(sec) => setActiveSection(sec)}
+        onNavigate={handleNavigateSection}
         onInspectAgent={(agent) => setInspectedAgentId(agent.id)}
         onMarkAllNotificationsRead={() => {
           setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
@@ -926,7 +936,7 @@ export default function App() {
         {/* Persistent Sidebar */}
         <Sidebar
           activeSection={activeSection}
-          onSelect={setActiveSection}
+          onSelect={handleNavigateSection}
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
           activeAgentCount={activeAgentCount}
@@ -943,11 +953,11 @@ export default function App() {
           )}
           onQuickLink={(label) => {
             if (label === 'Gateway API') {
-              setActiveSection('api');
+              handleNavigateSection('api');
             } else if (label === 'OpenClaw Docs') {
-              setActiveSection('tools');
+              handleNavigateSection('tools');
             } else {
-              setActiveSection('settings');
+              handleNavigateSection('settings');
             }
             showToast(`Opened ${label} view`);
           }}
@@ -1230,14 +1240,6 @@ export default function App() {
               <EvaluationsView evals={INITIAL_EVALS} />
             )}
 
-            {activeSection === 'tools' && (
-              <MemoryToolsView
-                tools={tools}
-                onToggleRoleTool={handleToggleRoleTool}
-                onNavigateSection={(section) => setActiveSection(section)}
-              />
-            )}
-
             {activeSection === 'api' && (
               <ApiExplorerView onMutationSuccess={hydrateFromApi} />
             )}
@@ -1256,6 +1258,11 @@ export default function App() {
               <SettingsView
                 settings={settings}
                 agents={agents}
+                tools={tools}
+                activeTab={settingsTab}
+                onTabChange={setSettingsTab}
+                onToggleRoleTool={handleToggleRoleTool}
+                onNavigateSection={handleNavigateSection}
                 onSave={handleSaveSettings}
                 onResetDefaults={handleResetDefaults}
               />
@@ -1274,7 +1281,7 @@ export default function App() {
                 activity={activity}
                 evals={INITIAL_EVALS}
                 scheduledRuns={INITIAL_SCHEDULED_RUNS}
-                onNavigate={(section) => setActiveSection(section)}
+                onNavigate={handleNavigateSection}
                 onOpenDeployAgent={() => setDeployOpen(true)}
                 onInspectAgent={(agent) => setInspectedAgentId(agent.id)}
                 onToggleAgentStatus={handleToggleAgentStatus}

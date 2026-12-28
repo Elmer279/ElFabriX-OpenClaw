@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import type {
   AgentRecord,
-  ApiIntegrationAuthScheme,
   ApiIntegrationRecord,
 } from '../types';
 
@@ -59,13 +58,11 @@ export function ApiIntegrationsPanel({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   // Add API form
   const [name, setName] = useState('');
-  const [category, setCategory] = useState('Custom API');
-  const [endpointUrl, setEndpointUrl] = useState('');
   const [envVarName, setEnvVarName] = useState('');
-  const [authScheme, setAuthScheme] = useState<ApiIntegrationAuthScheme>('bearer');
   const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>(() =>
     agents.slice(0, 2).map((a) => a.id)
   );
@@ -163,9 +160,12 @@ export function ApiIntegrationsPanel({
 
   const handleAddIntegration = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !endpointUrl.trim() || saving) return;
+    if (!name.trim() || saving) return;
     setSaving(true);
     setError(null);
+    setSavedNotice(null);
+
+    const trimmedEnvVar = envVarName.trim().toUpperCase();
 
     try {
       const res = await fetch('/api/api-integrations', {
@@ -173,22 +173,25 @@ export function ApiIntegrationsPanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: name.trim(),
-          category: category.trim() || 'Custom API',
-          endpointUrl: endpointUrl.trim(),
-          envVarName: authScheme === 'none' ? 'NONE' : envVarName.trim().toUpperCase(),
-          authScheme,
+          endpointUrl: '',
+          envVarName: trimmedEnvVar || 'NONE',
+          authScheme: trimmedEnvVar ? 'bearer' : 'none',
           assignedAgentIds: selectedAgentIds,
-          autoCheck: true,
+          autoCheck: false,
         }),
       });
       const data = (await res.json()) as ApiIntegrationRecord & { error?: string };
       if (!res.ok || !data.id) {
-        setError(data.error || 'Could not add API integration.');
+        setError(data.error || 'Could not save API integration.');
         return;
       }
       setIntegrations((prev) => [data, ...prev]);
+      setSavedNotice(
+        data.endpointUrl
+          ? `Saved "${data.name}" to database and ran health check (${STATUS_BADGE[data.lastStatus].label}).`
+          : `Saved "${data.name}" to database.`
+      );
       setName('');
-      setEndpointUrl('');
       setEnvVarName('');
       setShowAdd(false);
     } catch {
@@ -285,6 +288,26 @@ export function ApiIntegrationsPanel({
         </div>
       )}
 
+      {savedNotice && (
+        <div
+          role="status"
+          className="rounded-xl border border-emerald-400/40 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200 flex items-center justify-between gap-2"
+        >
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            {savedNotice}
+          </span>
+          <button
+            type="button"
+            onClick={() => setSavedNotice(null)}
+            aria-label="Dismiss saved confirmation"
+            className="text-emerald-200/80 hover:text-white"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Add API Integration Form */}
       {showAdd && (
         <form
@@ -298,80 +321,32 @@ export function ApiIntegrationsPanel({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                Integration Name
-              </label>
-              <input
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. OpenAI API or Resend Email"
-                className="w-full h-9 px-3 rounded-lg bg-[#050c1d] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                Category
-              </label>
-              <input
-                type="text"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                placeholder="e.g. LLM, Email, Payments"
-                className="w-full h-9 px-3 rounded-lg bg-[#050c1d] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
-              />
-            </div>
+          <div>
+            <label className="block text-[11px] font-medium text-slate-300 mb-1">
+              Name of API
+            </label>
+            <input
+              type="text"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. OpenAI API or Resend Email"
+              className="w-full h-9 px-3 rounded-lg bg-[#050c1d] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+            />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="md:col-span-2">
-              <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                Health Check / Base Endpoint URL (HTTPS)
-              </label>
-              <input
-                type="url"
-                required
-                value={endpointUrl}
-                onChange={(e) => setEndpointUrl(e.target.value)}
-                placeholder="https://api.example.com/v1/models"
-                className="w-full h-9 px-3 rounded-lg bg-[#050c1d] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-sky-400"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                Auth Scheme
-              </label>
-              <select
-                value={authScheme}
-                onChange={(e) => setAuthScheme(e.target.value as ApiIntegrationAuthScheme)}
-                className="w-full h-9 px-3 rounded-lg bg-[#050c1d] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
-              >
-                <option value="bearer">Bearer Token</option>
-                <option value="x-api-key">X-API-Key Header</option>
-                <option value="query-key">Query Param (?key=)</option>
-                <option value="none">No Auth</option>
-              </select>
-            </div>
+          <div>
+            <label className="block text-[11px] font-medium text-slate-300 mb-1">
+              Secret Environment Variable Name (optional — configure its value in Settings → Secrets)
+            </label>
+            <input
+              type="text"
+              value={envVarName}
+              onChange={(e) => setEnvVarName(e.target.value.toUpperCase())}
+              placeholder="e.g. OPENAI_API_KEY, RESEND_API_KEY, STRIPE_SECRET_KEY"
+              className="w-full h-9 px-3 rounded-lg bg-[#050c1d] border border-white/15 text-xs font-mono text-amber-200 focus:outline-none focus:border-sky-400"
+            />
           </div>
-
-          {authScheme !== 'none' && (
-            <div>
-              <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                Secret Environment Variable Name (configure its value in Settings → Secrets)
-              </label>
-              <input
-                type="text"
-                required
-                value={envVarName}
-                onChange={(e) => setEnvVarName(e.target.value.toUpperCase())}
-                placeholder="e.g. OPENAI_API_KEY, RESEND_API_KEY, STRIPE_SECRET_KEY"
-                className="w-full h-9 px-3 rounded-lg bg-[#050c1d] border border-white/15 text-xs font-mono text-amber-200 focus:outline-none focus:border-sky-400"
-              />
-            </div>
-          )}
 
           {agents.length > 0 && (
             <div className="space-y-1.5">
@@ -414,18 +389,17 @@ export function ApiIntegrationsPanel({
             </button>
             <button
               type="submit"
-              disabled={saving || !name.trim() || !endpointUrl.trim()}
+              disabled={saving || !name.trim()}
               className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-50 inline-flex items-center gap-1.5"
             >
               {saving ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Adding &amp; Checking…
+                  Saving…
                 </>
               ) : (
                 <>
-                  <Plus className="w-3.5 h-3.5" />
-                  Add &amp; Run Health Check
+                  Add &amp; Save
                 </>
               )}
             </button>
@@ -459,9 +433,11 @@ export function ApiIntegrationsPanel({
                       <h3 className="text-sm font-bold text-white truncate">{item.name}</h3>
                       <span className="text-[11px] text-slate-400">{item.category}</span>
                     </div>
-                    <p className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
-                      {item.endpointUrl}
-                    </p>
+                    {item.endpointUrl && (
+                      <p className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
+                        {item.endpointUrl}
+                      </p>
+                    )}
                   </div>
 
                   <span
@@ -563,15 +539,17 @@ export function ApiIntegrationsPanel({
                 )}
 
                 <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-white/[0.06]">
-                  <button
-                    type="button"
-                    disabled={isChecking}
-                    onClick={() => void handleCheckOne(item.id)}
-                    className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 disabled:opacity-50 inline-flex items-center gap-1"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${isChecking ? 'animate-spin' : ''}`} />
-                    Check Now
-                  </button>
+                  {item.endpointUrl && (
+                    <button
+                      type="button"
+                      disabled={isChecking}
+                      onClick={() => void handleCheckOne(item.id)}
+                      className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 disabled:opacity-50 inline-flex items-center gap-1"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isChecking ? 'animate-spin' : ''}`} />
+                      Check Now
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void handleDelete(item.id)}

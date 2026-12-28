@@ -6,15 +6,21 @@ import {
   CheckCircle2,
   Database,
   Download,
+  ExternalLink,
   GitBranch,
+  KeyRound,
+  LogOut,
   Pause,
   Play,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
+  ShieldCheck,
   Trash2,
+  UserCircle,
 } from 'lucide-react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Bar,
   BarChart,
@@ -42,6 +48,7 @@ import type {
 import { downloadCsv, downloadJson } from '../utils/export';
 import { ApiIntegrationsPanel } from './ApiIntegrationsPanel';
 import { FreeLlmAgentPanel } from './FreeLlmAgentPanel';
+import { auth, googleSignIn, googleSignOut } from '../services/googleAuth';
 
 const ALL_ROLES: AgentRole[] = [
   'Orchestrator',
@@ -1319,10 +1326,12 @@ export function MemoryToolsView({
   tools,
   onToggleRoleTool,
   onNavigateSection,
+  embedded = false,
 }: {
   tools: ToolPermission[];
   onToggleRoleTool: (toolId: string, role: AgentRole) => void;
   onNavigateSection?: (section: NavSection) => void;
+  embedded?: boolean;
 }) {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
@@ -1383,10 +1392,14 @@ export function MemoryToolsView({
 
   return (
     <div className="space-y-4">
-      <SectionHeader
-        title="Memory & Tools"
-        subtitle="Synchronized role-scoped access matrix for MCP connectors, discovery scouts, mobile CI, and studio memory stores."
-        action={
+      {embedded ? (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold tracking-tight text-white">Memory &amp; Tools</h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Synchronized role-scoped access matrix for MCP connectors, discovery scouts, mobile CI, and studio memory stores.
+            </p>
+          </div>
           <button
             type="button"
             onClick={() =>
@@ -1401,13 +1414,39 @@ export function MemoryToolsView({
                 }))
               )
             }
-            className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
             Export Matrix CSV
           </button>
-        }
-      />
+        </div>
+      ) : (
+        <SectionHeader
+          title="Memory & Tools"
+          subtitle="Synchronized role-scoped access matrix for MCP connectors, discovery scouts, mobile CI, and studio memory stores."
+          action={
+            <button
+              type="button"
+              onClick={() =>
+                downloadCsv(
+                  'elfabrix-memory-tools.csv',
+                  tools.map((t) => ({
+                    Name: t.name,
+                    Category: t.category,
+                    Endpoint: t.endpoint,
+                    DailyCalls: t.dailyCalls,
+                    ...Object.fromEntries(ALL_ROLES.map((r) => [r, t.enabledRoles[r] ? 'Yes' : 'No'])),
+                  }))
+                )
+              }
+              className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export Matrix CSV
+            </button>
+          }
+        />
+      )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="kpi-blue rounded-2xl p-4">
@@ -1657,25 +1696,92 @@ export function ProviderDiscoveryView({ settings, onRefresh }: { settings: AppSe
   );
 }
 
+export type SettingsTab = 'api-settings' | 'memory-tools' | 'personal-account';
+
 /* 9. Settings View */
 export function SettingsView({
   settings,
   agents = [],
+  tools = [],
+  activeTab: controlledTab,
+  onTabChange,
+  onToggleRoleTool,
+  onNavigateSection,
   onSave,
   onResetDefaults,
 }: {
   settings: AppSettings;
   agents?: AgentRecord[];
+  tools?: ToolPermission[];
+  activeTab?: SettingsTab;
+  onTabChange?: (tab: SettingsTab) => void;
+  onToggleRoleTool?: (toolId: string, role: AgentRole) => void;
+  onNavigateSection?: (section: NavSection) => void;
   onSave: (next: AppSettings) => void;
   onResetDefaults: () => void;
 }) {
+  const [internalTab, setInternalTab] = useState<SettingsTab>('api-settings');
+  const activeTab = controlledTab ?? internalTab;
+  const setActiveTab = (tab: SettingsTab) => {
+    setInternalTab(tab);
+    onTabChange?.(tab);
+  };
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [integrationsRefreshToken, setIntegrationsRefreshToken] = useState(0);
+  const [googleUser, setGoogleUser] = useState<User | null>(() => auth.currentUser);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    return onAuthStateChanged(auth, (user) => {
+      setGoogleUser(user);
+    });
+  }, []);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onSave(draft);
   };
+
+  const handleGoogleSignIn = async () => {
+    setAuthError(null);
+    setAuthBusy(true);
+    try {
+      const { user } = await googleSignIn();
+      setGoogleUser(user);
+    } catch (err: any) {
+      setAuthError(err?.message || 'Google sign-in was cancelled or failed.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    setAuthError(null);
+    setAuthBusy(true);
+    try {
+      await googleSignOut();
+      setGoogleUser(null);
+    } catch (err: any) {
+      setAuthError(err?.message || 'Could not sign out.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const settingsTabs: Array<{
+    id: SettingsTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'api-settings', label: 'API Settings', icon: KeyRound },
+    { id: 'memory-tools', label: 'Memory & Tools', icon: Database },
+    { id: 'personal-account', label: 'Personal Account', icon: UserCircle },
+  ];
 
   return (
     <div className="space-y-5 max-w-5xl">
@@ -1684,166 +1790,302 @@ export function SettingsView({
         subtitle="Configure OpenClaw workspace identity, concurrency defaults, and alert policies."
       />
 
-      <form onSubmit={handleSubmit} className="panel-surface rounded-2xl p-6 space-y-5">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Workspace Name</label>
-            <input
-              type="text"
-              value={draft.workspaceName}
-              onChange={(e) => setDraft({ ...draft, workspaceName: e.target.value })}
-              className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Routing Provider</label>
-            <select
-              value={draft.defaultProvider}
-              onChange={(e) =>
-                setDraft({ ...draft, defaultProvider: e.target.value as ModelProvider })
-              }
-              className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
+      <nav
+        aria-label="Settings sections"
+        className="flex flex-wrap items-center gap-1.5 border-b border-white/[0.08] pb-3"
+      >
+        {settingsTabs.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              aria-current={isActive ? 'page' : undefined}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                isActive
+                  ? 'bg-sky-500/20 text-white border border-sky-400/45 shadow-sm'
+                  : 'text-slate-300 border border-transparent hover:text-white hover:bg-white/[0.06]'
+              }`}
             >
-              {(['Automatic', 'FreeLLMAPI', 'Groq', 'Gemini', 'Mistral', 'OpenRouter', 'Ollama'] as ModelProvider[]).map(
-                (p) => (
-                  <option key={p} value={p}>
-                    {p === 'Automatic' ? 'Automatic — best healthy provider' : p}
-                  </option>
-                )
-              )}
-            </select>
-          </div>
-          <p className="text-[11px] text-sky-300 sm:col-span-2 -mt-2">
-            Automatic routing uses the discovery registry, health checks, latency ranking, cooldowns, and local fallback providers.
-          </p>
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Operator Name</label>
-            <input
-              type="text"
-              value={draft.operatorName}
-              onChange={(e) => setDraft({ ...draft, operatorName: e.target.value })}
-              className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Operator Role</label>
-            <input
-              type="text"
-              value={draft.operatorRole}
-              onChange={(e) => setDraft({ ...draft, operatorRole: e.target.value })}
-              className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
-              Max Global Concurrency
-            </label>
-            <input
-              type="number"
-              min={4}
-              max={256}
-              value={draft.maxGlobalConcurrency}
-              onChange={(e) =>
-                setDraft({ ...draft, maxGlobalConcurrency: Number(e.target.value) })
-              }
-              className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white tabular-nums focus:outline-none focus:border-sky-400"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
-              Audit Retention (Days)
-            </label>
-            <input
-              type="number"
-              min={7}
-              max={365}
-              value={draft.auditRetentionDays}
-              onChange={(e) =>
-                setDraft({ ...draft, auditRetentionDays: Number(e.target.value) })
-              }
-              className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white tabular-nums focus:outline-none focus:border-sky-400"
-            />
-          </div>
-        </div>
+              <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-sky-300' : 'text-slate-400'}`} />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
 
-        <div className="space-y-4 pt-4 border-t border-white/[0.08]">
-          <div>
-            <p className="text-sm font-semibold text-white">LLM Provider Discovery Agent</p>
-            <p className="text-[11.5px] text-slate-400 mt-1">Maintain approved provider/model inventories and local endpoints. New remote providers remain pending approval.</p>
-          </div>
-          {[
-            ['providerDiscoveryEnabled', 'Enable provider discovery', 'Maintain the provider registry.'],
-            ['providerDiscoveryAutoRefresh', 'Automatic refresh', 'Refresh provider and model inventories automatically.'],
-            ['providerDiscoveryApprovalRequired', 'Approval required', 'Keep new remote providers pending until approved.'],
-          ].map(([key, label, help]) => (
-            <label key={key} className="flex items-center justify-between gap-3 cursor-pointer">
-              <div><p className="text-xs font-semibold text-white">{label}</p><p className="text-[11.5px] text-slate-400">{help}</p></div>
-              <input type="checkbox" checked={Boolean(draft[key as keyof AppSettings])} onChange={(e) => setDraft({ ...draft, [key]: e.target.checked })} className="w-4 h-4 accent-sky-500" />
-            </label>
-          ))}
-          <label className="flex items-center justify-between gap-3">
-            <div><p className="text-xs font-semibold text-white">Refresh interval</p><p className="text-[11.5px] text-slate-400">Minutes between automatic discovery runs.</p></div>
-            <input type="number" min={5} max={1440} value={draft.providerDiscoveryIntervalMinutes} onChange={(e) => setDraft({ ...draft, providerDiscoveryIntervalMinutes: Number(e.target.value) })} className="w-24 px-2 py-1.5 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white tabular-nums" />
-          </label>
-        </div>
+      {activeTab === 'api-settings' && (
+        <div className="space-y-5">
+          <form onSubmit={handleSubmit} className="panel-surface rounded-2xl p-6 space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-300 mb-1">Routing Provider</label>
+                <select
+                  value={draft.defaultProvider}
+                  onChange={(e) =>
+                    setDraft({ ...draft, defaultProvider: e.target.value as ModelProvider })
+                  }
+                  className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
+                >
+                  {(['Automatic', 'FreeLLMAPI', 'Groq', 'Gemini', 'Mistral', 'OpenRouter', 'Ollama'] as ModelProvider[]).map(
+                    (p) => (
+                      <option key={p} value={p}>
+                        {p === 'Automatic' ? 'Automatic — best healthy provider' : p}
+                      </option>
+                    )
+                  )}
+                </select>
+              </div>
+              <p className="text-[11px] text-sky-300 sm:col-span-2 -mt-2">
+                Automatic routing uses the discovery registry, health checks, latency ranking, cooldowns, and local fallback providers.
+              </p>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Max Global Concurrency
+                </label>
+                <input
+                  type="number"
+                  min={4}
+                  max={256}
+                  value={draft.maxGlobalConcurrency}
+                  onChange={(e) =>
+                    setDraft({ ...draft, maxGlobalConcurrency: Number(e.target.value) })
+                  }
+                  className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white tabular-nums focus:outline-none focus:border-sky-400"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Audit Retention (Days)
+                </label>
+                <input
+                  type="number"
+                  min={7}
+                  max={365}
+                  value={draft.auditRetentionDays}
+                  onChange={(e) =>
+                    setDraft({ ...draft, auditRetentionDays: Number(e.target.value) })
+                  }
+                  className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white tabular-nums focus:outline-none focus:border-sky-400"
+                />
+              </div>
+            </div>
 
-        <div className="space-y-3 pt-2 border-t border-white/[0.08]">
-          <label className="flex items-center justify-between gap-3 cursor-pointer">
+            <div className="space-y-4 pt-4 border-t border-white/[0.08]">
+              <div>
+                <p className="text-sm font-semibold text-white">LLM Provider Discovery Agent</p>
+                <p className="text-[11.5px] text-slate-400 mt-1">Maintain approved provider/model inventories and local endpoints. New remote providers remain pending approval.</p>
+              </div>
+              {[
+                ['providerDiscoveryEnabled', 'Enable provider discovery', 'Maintain the provider registry.'],
+                ['providerDiscoveryAutoRefresh', 'Automatic refresh', 'Refresh provider and model inventories automatically.'],
+                ['providerDiscoveryApprovalRequired', 'Approval required', 'Keep new remote providers pending until approved.'],
+              ].map(([key, label, help]) => (
+                <label key={key} className="flex items-center justify-between gap-3 cursor-pointer">
+                  <div><p className="text-xs font-semibold text-white">{label}</p><p className="text-[11.5px] text-slate-400">{help}</p></div>
+                  <input type="checkbox" checked={Boolean(draft[key as keyof AppSettings])} onChange={(e) => setDraft({ ...draft, [key]: e.target.checked })} className="w-4 h-4 accent-sky-500" />
+                </label>
+              ))}
+              <label className="flex items-center justify-between gap-3">
+                <div><p className="text-xs font-semibold text-white">Refresh interval</p><p className="text-[11.5px] text-slate-400">Minutes between automatic discovery runs.</p></div>
+                <input type="number" min={5} max={1440} value={draft.providerDiscoveryIntervalMinutes} onChange={(e) => setDraft({ ...draft, providerDiscoveryIntervalMinutes: Number(e.target.value) })} className="w-24 px-2 py-1.5 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white tabular-nums" />
+              </label>
+            </div>
+
+            <div className="space-y-3 pt-2 border-t border-white/[0.08]">
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <div>
+                  <p className="text-xs font-semibold text-white">Auto-Retry Failed Tasks</p>
+                  <p className="text-[11.5px] text-slate-400">
+                    Automatically route transient timeouts to fallback providers.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.autoRetryFailed}
+                  onChange={(e) => setDraft({ ...draft, autoRetryFailed: e.target.checked })}
+                  className="w-4 h-4 accent-sky-500"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <div>
+                  <p className="text-xs font-semibold text-white">Failure Alert Notifications</p>
+                  <p className="text-[11.5px] text-slate-400">
+                    Surface degraded agents and schema mismatches in header alerts.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draft.emailAlerts}
+                  onChange={(e) => setDraft({ ...draft, emailAlerts: e.target.checked })}
+                  className="w-4 h-4 accent-sky-500"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/[0.08]">
+              <button
+                type="button"
+                onClick={onResetDefaults}
+                className="px-3.5 py-2 rounded-lg text-xs font-medium text-rose-300 hover:bg-rose-500/15 transition-colors"
+              >
+                Reset Demo Data
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110"
+              >
+                Save Preferences
+              </button>
+            </div>
+          </form>
+
+          <FreeLlmAgentPanel
+            agents={agents}
+            onIntegrationsChanged={() => setIntegrationsRefreshToken((n) => n + 1)}
+          />
+
+          <ApiIntegrationsPanel
+            agents={agents}
+            refreshToken={integrationsRefreshToken}
+          />
+        </div>
+      )}
+
+      {activeTab === 'memory-tools' && (
+        <MemoryToolsView
+          tools={tools}
+          onToggleRoleTool={onToggleRoleTool ?? (() => {})}
+          onNavigateSection={onNavigateSection}
+          embedded
+        />
+      )}
+
+      {activeTab === 'personal-account' && (
+        <div className="space-y-5">
+          <div className="panel-surface rounded-2xl p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5 min-w-0">
+                {googleUser?.photoURL ? (
+                  <img
+                    src={googleUser.photoURL}
+                    alt={googleUser.displayName || 'Connected account'}
+                    referrerPolicy="no-referrer"
+                    className="w-12 h-12 rounded-full border border-sky-400/40 object-cover shrink-0"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-full bg-sky-500/15 border border-sky-400/30 flex items-center justify-center shrink-0">
+                    <UserCircle className="w-6 h-6 text-sky-300" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-sm font-bold text-white truncate">
+                      {googleUser?.displayName || draft.operatorName || 'Personal Account'}
+                    </p>
+                    {googleUser && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-emerald-500/15 border border-emerald-400/35 text-emerald-300">
+                        <ShieldCheck className="w-3 h-3" />
+                        Connected
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-400 truncate mt-0.5">
+                    {googleUser?.email || 'No Google account signed in yet.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {onNavigateSection && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateSection('workspace')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10"
+                  >
+                    <span>Google Workspace</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {googleUser ? (
+                  <button
+                    type="button"
+                    onClick={handleGoogleSignOut}
+                    disabled={authBusy}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-rose-400/35 text-rose-200 hover:bg-rose-500/15 disabled:opacity-50"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>{authBusy ? 'Signing out…' : 'Sign Out'}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleGoogleSignIn}
+                    disabled={authBusy}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-50"
+                  >
+                    <span>{authBusy ? 'Connecting…' : 'Sign in with Google'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {authError && (
+              <p className="text-xs text-rose-200 bg-rose-500/15 border border-rose-400/35 rounded-lg px-3 py-2">
+                {authError}
+              </p>
+            )}
+          </div>
+
+          <form onSubmit={handleSubmit} className="panel-surface rounded-2xl p-6 space-y-5">
             <div>
-              <p className="text-xs font-semibold text-white">Auto-Retry Failed Tasks</p>
-              <p className="text-[11.5px] text-slate-400">
-                Automatically route transient timeouts to fallback providers.
+              <h2 className="text-sm font-semibold text-white">Workspace Identity &amp; Operator Profile</h2>
+              <p className="text-[11.5px] text-slate-400 mt-0.5">
+                Update how your workspace and operator identity appear across ElFabriX.
               </p>
             </div>
-            <input
-              type="checkbox"
-              checked={draft.autoRetryFailed}
-              onChange={(e) => setDraft({ ...draft, autoRetryFailed: e.target.checked })}
-              className="w-4 h-4 accent-sky-500"
-            />
-          </label>
-          <label className="flex items-center justify-between gap-3 cursor-pointer">
-            <div>
-              <p className="text-xs font-semibold text-white">Failure Alert Notifications</p>
-              <p className="text-[11.5px] text-slate-400">
-                Surface degraded agents and schema mismatches in header alerts.
-              </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-300 mb-1">Workspace Name</label>
+                <input
+                  type="text"
+                  value={draft.workspaceName}
+                  onChange={(e) => setDraft({ ...draft, workspaceName: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Operator Name</label>
+                <input
+                  type="text"
+                  value={draft.operatorName}
+                  onChange={(e) => setDraft({ ...draft, operatorName: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Operator Role</label>
+                <input
+                  type="text"
+                  value={draft.operatorRole}
+                  onChange={(e) => setDraft({ ...draft, operatorRole: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
+                />
+              </div>
             </div>
-            <input
-              type="checkbox"
-              checked={draft.emailAlerts}
-              onChange={(e) => setDraft({ ...draft, emailAlerts: e.target.checked })}
-              className="w-4 h-4 accent-sky-500"
-            />
-          </label>
+            <div className="flex justify-end pt-3 border-t border-white/[0.08]">
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110"
+              >
+                Save Account
+              </button>
+            </div>
+          </form>
         </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/[0.08]">
-          <button
-            type="button"
-            onClick={onResetDefaults}
-            className="px-3.5 py-2 rounded-lg text-xs font-medium text-rose-300 hover:bg-rose-500/15 transition-colors"
-          >
-            Reset Demo Data
-          </button>
-          <button
-            type="submit"
-            className="px-5 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110"
-          >
-            Save Preferences
-          </button>
-        </div>
-      </form>
-
-      <FreeLlmAgentPanel
-        agents={agents}
-        onIntegrationsChanged={() => setIntegrationsRefreshToken((n) => n + 1)}
-      />
-
-      <ApiIntegrationsPanel
-        agents={agents}
-        refreshToken={integrationsRefreshToken}
-      />
+      )}
     </div>
   );
 }
