@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Activity,
+  ChevronRight,
   Cloud,
   Crown,
   ExternalLink,
@@ -52,7 +53,10 @@ export function Sidebar({
   webAppNavItems = [],
   onQuickLink,
 }: SidebarProps) {
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({ elfabrix: true });
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({
+    elfabrix: true,
+    'platform-architecture': false,
+  });
 
   const chiefExecutiveNavItems: NavItemDef[] = [
     {
@@ -396,45 +400,79 @@ export function Sidebar({
 
         {/* PLATFORM ARCHITECTURE Group */}
         <div className="pt-2 border-t border-white/[0.07]">
-          <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-400">
-            PLATFORM ARCHITECTURE
-          </p>
-          <nav className="space-y-1" aria-label="PLATFORM ARCHITECTURE">
-            {architectureNavItems.map((item) => {
-              const isActive = activeSection === item.id;
-              return (
+          {(() => {
+            const isArchOpen = Boolean(expanded['platform-architecture']);
+            const isArchActive = architectureNavItems.some((item) => item.id === activeSection);
+            return (
+              <>
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => handleSelect(item.id)}
-                  className={`w-full text-left px-2.5 py-2 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                    isActive
-                      ? 'bg-sky-500/18 text-white border border-sky-400/30'
-                      : 'text-slate-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
+                  onClick={() => toggleExpand('platform-architecture')}
+                  aria-expanded={isArchOpen}
+                  aria-controls="platform-architecture-nav"
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg text-[11px] font-semibold tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                    isArchActive
+                      ? 'text-sky-300 hover:bg-white/[0.05]'
+                      : 'text-slate-400 hover:text-white hover:bg-white/[0.05]'
                   }`}
-                  title={`${item.number} ${item.title} — ${item.subtitle}`}
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`inline-flex items-center justify-center min-w-[22px] px-1 py-0.5 rounded-full text-[10px] font-mono font-semibold shrink-0 ${
-                        isActive
-                          ? 'bg-sky-500/30 text-sky-200 border border-sky-400/40'
-                          : 'bg-white/[0.06] text-slate-300 border border-white/[0.08]'
+                  <span className="truncate">PLATFORM ARCHITECTURE</span>
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[10.5px] font-mono tabular-nums text-slate-500">
+                      {architectureNavItems.length}
+                    </span>
+                    <ChevronRight
+                      className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                        isArchOpen ? 'rotate-90 text-sky-300' : 'text-slate-500'
                       }`}
-                    >
-                      {item.number}
-                    </span>
-                    <span className="text-[12.5px] font-semibold truncate">
-                      {item.title}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 pl-[30px] text-[10px] leading-snug text-slate-400 truncate">
-                    {item.subtitle}
-                  </p>
+                    />
+                  </span>
                 </button>
-              );
-            })}
-          </nav>
+                {isArchOpen && (
+                  <nav
+                    id="platform-architecture-nav"
+                    className="mt-1.5 space-y-1"
+                    aria-label="PLATFORM ARCHITECTURE"
+                  >
+                    {architectureNavItems.map((item) => {
+                      const isActive = activeSection === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleSelect(item.id)}
+                          className={`w-full text-left px-2.5 py-2 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                            isActive
+                              ? 'bg-sky-500/18 text-white border border-sky-400/30'
+                              : 'text-slate-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
+                          }`}
+                          title={`${item.number} ${item.title} — ${item.subtitle}`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`inline-flex items-center justify-center min-w-[22px] px-1 py-0.5 rounded-full text-[10px] font-mono font-semibold shrink-0 ${
+                                isActive
+                                  ? 'bg-sky-500/30 text-sky-200 border border-sky-400/40'
+                                  : 'bg-white/[0.06] text-slate-300 border border-white/[0.08]'
+                              }`}
+                            >
+                              {item.number}
+                            </span>
+                            <span className="text-[12.5px] font-semibold truncate">
+                              {item.title}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 pl-[30px] text-[10px] leading-snug text-slate-400 truncate">
+                            {item.subtitle}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </nav>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         {/* System Settings Group */}

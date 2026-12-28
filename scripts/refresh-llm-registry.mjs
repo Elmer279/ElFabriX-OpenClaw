@@ -26,7 +26,7 @@ function log(value) { if (!json) console.log(redact(value)); }
 
 function configuredRemoteProviders() {
   const items = [
-    ['Free LLM API', env('FREE_LLM_API_BASE_URL') || 'https://api.freellmapi.com/v1', env('FREE_LLM_API_KEY') || env('FREELLMAPI_API_KEY')],
+    ['Free LLM API', env('FREE_LLM_API_BASE_URL') || 'https://api.freellmapi.com/v1', env('FREELLMAPI_KEY') || env('FREE_LLM_API_KEY') || env('FREELLMAPI_API_KEY')],
     ['Groq', 'https://api.groq.com/openai/v1', env('GROQ_API_KEY')],
     ['Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai', env('GEMINI_API_KEY')],
     ['Mistral', 'https://api.mistral.ai/v1', env('MISTRAL_API_KEY')],

@@ -43,7 +43,7 @@ function provider(name, url, key, model, timeout = timeoutDefault, options = {})
 
 function configuredProviders() {
   const providers = [
-    provider('Free LLM API', `${(env('FREE_LLM_API_BASE_URL') || 'https://api.freellmapi.com/v1').replace(/\/+$/, '')}/chat/completions`, env('FREE_LLM_API_KEY') || env('FREELLMAPI_API_KEY'), env('FREE_LLM_API_MODEL') || 'auto', timeoutDefault, { modelDiscovery: true }),
+    provider('Free LLM API', `${(env('FREE_LLM_API_BASE_URL') || 'https://api.freellmapi.com/v1').replace(/\/+$/, '')}/chat/completions`, env('FREELLMAPI_KEY') || env('FREE_LLM_API_KEY') || env('FREELLMAPI_API_KEY'), env('FREE_LLM_API_MODEL') || 'auto', timeoutDefault, { modelDiscovery: true }),
     provider('Groq', 'https://api.groq.com/openai/v1/chat/completions', env('GROQ_API_KEY'), env('GROQ_MODEL') || 'openai/gpt-oss-20b', 10_000),
     provider('Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', env('GEMINI_API_KEY'), env('GEMINI_MODEL') || 'gemini-3.8-flash', 15_000),
     provider('Mistral', 'https://api.mistral.ai/v1/chat/completions', env('MISTRAL_API_KEY'), env('MISTRAL_MODEL') || 'mistral-small-latest', 15_000),

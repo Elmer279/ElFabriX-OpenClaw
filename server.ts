@@ -152,7 +152,7 @@ const DEFAULT_API_INTEGRATIONS: ApiIntegrationRecord[] = [
     name: 'FreeLLMAPI',
     category: 'LLM Proxy',
     endpointUrl: 'http://localhost:3002/v1',
-    envVarName: 'FREELLMAPI_API_KEY',
+    envVarName: 'FREELLMAPI_KEY',
     authScheme: 'bearer',
     assignedAgentIds: ['ag-atlas', 'ag-kestrel', 'ag-vesper'],
     autoCheck: false,
@@ -4149,28 +4149,35 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
   };
 
   const resolveIntegrationSecret = (item: ApiIntegrationRecord): string => {
-    const primary = process.env[item.envVarName]?.trim() || '';
-    if (primary) return primary;
     if (item.id === 'api-freellmapi') {
-      return process.env.FREE_LLM_API_KEY?.trim() || '';
+      return (
+        process.env.FREELLMAPI_KEY?.trim() ||
+        process.env.FREELLMAPI_API_KEY?.trim() ||
+        process.env.FREE_LLM_API_KEY?.trim() ||
+        ''
+      );
     }
-    return '';
+    return process.env[item.envVarName]?.trim() || '';
   };
 
   const hydrateIntegration = (item: ApiIntegrationRecord): ApiIntegrationRecord => {
+    const normalized =
+      item.id === 'api-freellmapi' ? { ...item, envVarName: 'FREELLMAPI_KEY' } : item;
     const configured =
-      item.authScheme === 'none' || !item.envVarName || item.envVarName === 'NONE'
+      normalized.authScheme === 'none' || !normalized.envVarName || normalized.envVarName === 'NONE'
         ? true
-        : Boolean(resolveIntegrationSecret(item));
+        : Boolean(resolveIntegrationSecret(normalized));
     return {
-      ...item,
+      ...normalized,
       secretConfigured: configured,
     };
   };
 
   const runIntegrationHealthCheck = async (
-    item: ApiIntegrationRecord
+    rawItem: ApiIntegrationRecord
   ): Promise<ApiIntegrationRecord> => {
+    const item =
+      rawItem.id === 'api-freellmapi' ? { ...rawItem, envVarName: 'FREELLMAPI_KEY' } : rawItem;
     const checkedAt = new Date().toLocaleTimeString('en-US', {
       hour: '2-digit',
       minute: '2-digit',
@@ -4191,7 +4198,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         lastCheckedAt: checkedAt,
         lastMessage:
           item.id === 'api-freellmapi'
-            ? `Unified API Key: add ${item.envVarName} (or FREE_LLM_API_KEY) in Settings → Secrets`
+            ? 'Unified API Key: add FREELLMAPI_KEY in Settings → Secrets'
             : `Add ${item.envVarName} in Settings → Secrets`,
       };
     }
