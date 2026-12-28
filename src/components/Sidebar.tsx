@@ -5,6 +5,7 @@ import {
   Crown,
   ExternalLink,
   FolderKanban,
+  Globe,
   HelpCircle,
   Home,
   Layers,
@@ -13,7 +14,7 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
-import type { NavSection } from '../types';
+import type { ApplicationStatus, NavSection, ProjectApplication } from '../types';
 import { PLATFORM_ARCHITECTURE_LAYERS } from '../data/architectureData';
 import { TASK_MODULES } from '../data/elfabrixCommandData';
 import { ELFABRIX_LOGO_SRC } from './OpenClawArt';
@@ -25,7 +26,10 @@ interface SidebarProps {
   onCloseMobile: () => void;
   activeAgentCount: number;
   applicationCount: number;
+  webappCount?: number;
   queuedTaskCount: number;
+  portfolioApps?: ProjectApplication[];
+  webAppNavItems?: ProjectApplication[];
   onQuickLink: (label: string) => void;
 }
 
@@ -43,6 +47,9 @@ export function Sidebar({
   mobileOpen,
   onCloseMobile,
   applicationCount,
+  webappCount = 0,
+  portfolioApps = [],
+  webAppNavItems = [],
   onQuickLink,
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ elfabrix: true });
@@ -53,7 +60,6 @@ export function Sidebar({
       label: 'ElFabriX',
       icon: Crown,
       subItems: [
-        { label: 'Password Vault', section: 'efx-password-vault' as NavSection },
         { label: 'Music Playlist', section: 'efx-music-playlist' as NavSection },
         ...TASK_MODULES.map((mod) => ({
           label: mod.name,
@@ -71,20 +77,33 @@ export function Sidebar({
       count: applicationCount,
     },
     {
-      id: 'agent-application',
-      label: 'Agent Project Application',
-      icon: Layers,
-      count: applicationCount,
-    },
-    {
       id: 'app-application',
       label: 'App Project Application',
       icon: Smartphone,
       count: applicationCount,
     },
+    {
+      id: 'webapp-application',
+      label: 'WebApp Project Application',
+      icon: Globe,
+      count: webappCount,
+    },
   ];
 
-  const portfolioNavItems: NavItemDef[] = [];
+  const portfolioDotColor: Record<ApplicationStatus, string> = {
+    Active: 'bg-emerald-400',
+    Staging: 'bg-sky-400',
+    Planning: 'bg-violet-400',
+    Paused: 'bg-amber-400',
+  };
+
+  const portfolioNavItems: Array<NavItemDef & { status?: ApplicationStatus }> =
+    portfolioApps.map((app) => ({
+      id: `portfolio-${app.id}` as NavSection,
+      label: app.name,
+      icon: FolderKanban,
+      status: app.status,
+    }));
 
   const architectureNavItems = PLATFORM_ARCHITECTURE_LAYERS;
 
@@ -289,32 +308,89 @@ export function Sidebar({
             PORTFOLIO
           </p>
           <nav className="space-y-1 min-h-[8px]" aria-label="PORTFOLIO">
-            {portfolioNavItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleSelect(item.id)}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                    isActive
-                      ? 'bg-sky-500/18 text-white border border-sky-400/30'
-                      : 'text-slate-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
-                  }`}
-                  title={item.label}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon
-                      className={`w-[17px] h-[17px] shrink-0 ${
-                        isActive ? 'text-sky-300' : 'text-slate-400'
-                      }`}
+            {portfolioNavItems.length === 0 ? (
+              <p className="px-3 py-1 text-[11px] text-slate-500">
+                No deployed apps yet
+              </p>
+            ) : (
+              portfolioNavItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeSection === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelect(item.id)}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                      isActive
+                        ? 'bg-sky-500/18 text-white border border-sky-400/30'
+                        : 'text-slate-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
+                    }`}
+                    title={item.label}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        className={`w-[17px] h-[17px] shrink-0 ${
+                          isActive ? 'text-sky-300' : 'text-slate-400'
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {item.status && (
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${portfolioDotColor[item.status]}`}
+                        title={item.status}
+                      />
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </nav>
+        </div>
+
+        {/* WEB APPLICATION Group */}
+        <div className="pt-2 border-t border-white/[0.07]">
+          <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-400">
+            WEB APPLICATION
+          </p>
+          <nav className="space-y-1 min-h-[8px]" aria-label="WEB APPLICATION">
+            {webAppNavItems.length === 0 ? (
+              <p className="px-3 py-1 text-[11px] text-slate-500">
+                No web apps yet
+              </p>
+            ) : (
+              webAppNavItems.map((app) => {
+                const navId = `webapp-${app.id}` as NavSection;
+                const isActive = activeSection === navId;
+                return (
+                  <button
+                    key={navId}
+                    type="button"
+                    onClick={() => handleSelect(navId)}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                      isActive
+                        ? 'bg-sky-500/18 text-white border border-sky-400/30'
+                        : 'text-slate-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
+                    }`}
+                    title={app.name}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Globe
+                        className={`w-[17px] h-[17px] shrink-0 ${
+                          isActive ? 'text-sky-300' : 'text-slate-400'
+                        }`}
+                      />
+                      <span className="truncate">{app.name}</span>
+                    </span>
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${portfolioDotColor[app.status]}`}
+                      title={app.status}
                     />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                </button>
-              );
-            })}
+                  </button>
+                );
+              })
+            )}
           </nav>
         </div>
 

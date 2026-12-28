@@ -47,7 +47,7 @@ type CommandTarget = 'auto' | 'all' | HeadAgentId;
 type LogFilter = 'All' | CommandLogEntry['kind'];
 
 interface ElFabriXCommandCenterViewProps {
-  onOpenWorkspace?: (section: 'dashboard' | 'applications' | 'agent-application' | 'app-application') => void;
+  onOpenWorkspace?: (section: 'dashboard' | 'applications' | 'app-application') => void;
 }
 
 const SENSITIVE_PATTERN = /\b(email|send|mail|post|publish|schedule post|delete|remove|cleanup|install|purchase|buy|pay|password|credential|vault|api key|config)\b/i;
@@ -1559,11 +1559,11 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
         </section>
       </div>
 
-      {/* 6. TASK LIBRARY (Modules A–O) */}
+      {/* 6. TASK LIBRARY */}
       <section className={`rounded-2xl p-5 space-y-4 ${cardClass}`}>
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold">Task Library (Modules A–O)</h2>
+            <h2 className="text-base font-semibold">Task Library</h2>
             <p className={`text-xs mt-0.5 ${mutedText}`}>
               Select any capability tile to expand its details directly inside the dashboard.
             </p>
@@ -1819,7 +1819,7 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
                     onChange={(e) => setRequireApprovalVault(e.target.checked)}
                     className="accent-[#22D3EE]"
                   />
-                  <span>Isolate password vault from email/social agents</span>
+                  <span>Isolate credentials from email/social agents</span>
                 </label>
               </div>
 
@@ -1897,13 +1897,6 @@ export function ElFabriXCommandCenterView({ onOpenWorkspace }: ElFabriXCommandCe
                       className={`px-2.5 py-1 rounded-md border text-[11px] ${subtleBorder} hover:border-cyan-400`}
                     >
                       Multi-Agent Studio
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenWorkspace('agent-application')}
-                      className={`px-2.5 py-1 rounded-md border text-[11px] ${subtleBorder} hover:border-cyan-400`}
-                    >
-                      Agent Studio
                     </button>
                     <button
                       type="button"

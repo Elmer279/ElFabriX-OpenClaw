@@ -103,7 +103,6 @@ export const PLATFORM_ARCHITECTURE_LAYERS: ArchitectureLayer[] = [
     quickLinks: [
       { label: 'Agent Registry', section: 'agents' },
       { label: 'Multi-Agent Projects', section: 'applications' },
-      { label: 'Agent Projects', section: 'agent-application' },
     ],
     capabilities: [
       {
@@ -124,8 +123,8 @@ export const PLATFORM_ARCHITECTURE_LAYERS: ArchitectureLayer[] = [
         name: 'Sub-Agents',
         description: 'Task-specific specialists (Single-Agent Scout, Multi-Agent Scout, Store Review, Store Deploy).',
         stage: 'Active',
-        targetSection: 'agent-application',
-        targetLabel: 'Open Agent Studio',
+        targetSection: 'applications',
+        targetLabel: 'Open Multi-Agent Studio',
       },
       {
         name: 'Agent Teams',
@@ -543,17 +542,17 @@ export const PLATFORM_ARCHITECTURE_LAYERS: ArchitectureLayer[] = [
       { id: 'pipelines', label: 'Deployment Pipelines' },
     ],
     quickLinks: [
-      { label: 'Agent Studio', section: 'agent-application' },
+      { label: 'Multi-Agent Studio', section: 'applications' },
       { label: 'App Studio', section: 'app-application' },
       { label: 'Evaluations', section: 'evaluations' },
     ],
     capabilities: [
       {
         name: 'Agent Builder',
-        description: 'Design single-agent and multi-agent architectures with discovery scouts and structured specs.',
+        description: 'Create multi-agent project applications and deploy them under PORTFOLIO.',
         stage: 'Connected',
-        targetSection: 'agent-application',
-        targetLabel: 'Open Agent Studio',
+        targetSection: 'applications',
+        targetLabel: 'Open Multi-Agent Studio',
       },
       {
         name: 'App Builder',

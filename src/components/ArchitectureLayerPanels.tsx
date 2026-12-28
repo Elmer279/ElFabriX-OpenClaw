@@ -444,10 +444,10 @@ export function PluginsSkillsPanel({
         </div>
         <button
           type="button"
-          onClick={() => onNavigate('agent-application')}
+          onClick={() => onNavigate('applications')}
           className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5 whitespace-nowrap"
         >
-          Open Agent Studio <ArrowRight className="w-3.5 h-3.5" />
+          Open Multi-Agent Studio <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>
     </div>
@@ -958,13 +958,8 @@ export function ReleaseReadinessPanel({
   const builders: { title: string; subtitle: string; section: NavSection }[] = [
     {
       title: 'Multi-Agent Project Application',
-      subtitle: 'Orchestrate crew pipelines, routing meshes, and multi-agent discovery scouts.',
+      subtitle: 'Create and deploy multi-agent applications directly under PORTFOLIO.',
       section: 'applications',
-    },
-    {
-      title: 'Agent Project Application',
-      subtitle: 'Author autonomous single agents with hybrid web discovery and live staging.',
-      section: 'agent-application',
     },
     {
       title: 'App Project Application',

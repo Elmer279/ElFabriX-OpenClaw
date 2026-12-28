@@ -31,11 +31,11 @@ import {
   ElFabriXModulePageView,
   getElFabriXModuleBySection,
 } from './components/ElFabriXModulePageView';
-import { ElFabriXPasswordVaultView } from './components/ElFabriXPasswordVaultView';
 import { ElFabriXMusicPlaylistView } from './components/ElFabriXMusicPlaylistView';
-import { AgentProjectApplicationView } from './components/AgentProjectApplicationView';
 import { AppProjectApplicationView } from './components/AppProjectApplicationView';
+import { WebAppProjectApplicationView } from './components/WebAppProjectApplicationView';
 import { ProjectApplicationsView } from './components/ProjectApplicationsView';
+import { PortfolioAppView } from './components/PortfolioAppView';
 import { PlatformArchitectureView } from './components/PlatformArchitectureView';
 import { isArchitectureSection } from './data/architectureData';
 import { Sidebar } from './components/Sidebar';
@@ -63,6 +63,7 @@ import type {
   AppSettings,
   ModelRoute,
   NavSection,
+  OpenClawComplianceRun,
   ProjectApplication,
   TaskStatus,
   ToolPermission,
@@ -565,7 +566,12 @@ export default function App() {
     suggestionKind?: 'unique' | 'hybrid';
     combinedFrom?: string[];
     sourceUrls?: Array<{ title: string; url: string }>;
-    applicationType?: 'single' | 'multi' | 'mobile';
+    applicationType?: 'single' | 'multi' | 'mobile' | 'webapp';
+    deployedToPortfolio?: boolean;
+    deployedToWebApps?: boolean;
+    openClawIntegrations?: string[];
+    openClawSpecialists?: string[];
+    gate8Approved?: boolean;
   }) => {
     try {
       const res = await fetch('/api/applications', {
@@ -574,8 +580,16 @@ export default function App() {
         body: JSON.stringify(draft),
       });
       if (res.ok) {
+        const created = (await res.json()) as ProjectApplication;
         await hydrateFromApi();
-        showToast(`Created ${draft.name}`);
+        showToast(
+          draft.deployedToPortfolio
+            ? `Deployed ${draft.name} under PORTFOLIO`
+            : `Created ${draft.name}`
+        );
+        if (draft.deployedToPortfolio && created?.id) {
+          setActiveSection(`portfolio-${created.id}`);
+        }
         return;
       }
     } catch {
@@ -603,12 +617,145 @@ export default function App() {
       ...(draft.combinedFrom ? { combinedFrom: draft.combinedFrom } : {}),
       ...(draft.sourceUrls ? { sourceUrls: draft.sourceUrls } : {}),
       ...(draft.applicationType ? { applicationType: draft.applicationType } : {}),
+      ...(typeof draft.deployedToPortfolio === 'boolean'
+        ? { deployedToPortfolio: draft.deployedToPortfolio }
+        : {}),
+      ...(typeof draft.deployedToWebApps === 'boolean'
+        ? { deployedToWebApps: draft.deployedToWebApps }
+        : {}),
+      ...(draft.openClawIntegrations
+        ? { openClawIntegrations: draft.openClawIntegrations }
+        : {}),
+      ...(draft.openClawSpecialists
+        ? { openClawSpecialists: draft.openClawSpecialists }
+        : {}),
+      gate8Approved: Boolean(draft.gate8Approved),
       lastRun: 'Not run yet',
       apiEndpoint: wf ? `/api/workflows/${wf.id}/run` : '/api/workflows',
     };
     setApplications((prev) => [created, ...prev]);
-    appendActivity('Project application created', `${created.name} · ${created.code}`, 'deploy');
-    showToast(`Created ${created.name}`);
+    appendActivity(
+      draft.deployedToPortfolio ? 'Deployed to PORTFOLIO' : 'Project application created',
+      `${created.name} · ${created.code}`,
+      'deploy'
+    );
+    showToast(
+      draft.deployedToPortfolio
+        ? `Deployed ${created.name} under PORTFOLIO`
+        : `Created ${created.name}`
+    );
+    if (draft.deployedToPortfolio) {
+      setActiveSection(`portfolio-${created.id}`);
+    }
+  };
+
+  const handleToggleDeployToPortfolio = async (id: string) => {
+    const target = applications.find((a) => a.id === id);
+    if (!target) return;
+    const nextVal = !target.deployedToPortfolio;
+    setApplications((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, deployedToPortfolio: nextVal } : a))
+    );
+    showToast(
+      nextVal
+        ? `Deployed ${target.name} under PORTFOLIO`
+        : `Removed ${target.name} from PORTFOLIO`
+    );
+    if (!nextVal && activeSection === `portfolio-${id}`) {
+      setActiveSection('applications');
+    }
+    try {
+      const res = await fetch(`/api/applications/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deployedToPortfolio: nextVal }),
+      });
+      if (res.ok) await hydrateFromApi();
+    } catch {
+      // Keep local update
+    }
+  };
+
+  const handleToggleDeployToWebApp = async (id: string) => {
+    const target = applications.find((a) => a.id === id);
+    if (!target) return;
+    const nextVal = !target.deployedToWebApps;
+    setApplications((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, deployedToWebApps: nextVal } : a))
+    );
+    showToast(
+      nextVal
+        ? `Placed ${target.name} under WEB APPLICATION`
+        : `Removed ${target.name} from WEB APPLICATION`
+    );
+    if (!nextVal && activeSection === `webapp-${id}`) {
+      setActiveSection('webapp-application');
+    }
+    try {
+      const res = await fetch(`/api/applications/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deployedToWebApps: nextVal }),
+      });
+      if (res.ok) await hydrateFromApi();
+    } catch {
+      // Keep local update
+    }
+  };
+
+  const handleToggleGate8Approval = async (id: string) => {
+    const target = applications.find((a) => a.id === id);
+    if (!target) return;
+    const nextVal = !target.gate8Approved;
+    const approvedAt = nextVal ? nowTimeLabel() : undefined;
+    setApplications((prev) =>
+      prev.map((a) =>
+        a.id === id
+          ? {
+              ...a,
+              gate8Approved: nextVal,
+              gate8ApprovedAt: approvedAt,
+            }
+          : a
+      )
+    );
+    showToast(
+      nextVal
+        ? `Gate #8 approved for ${target.name}`
+        : `Gate #8 approval revoked for ${target.name}`
+    );
+    try {
+      const res = await fetch(`/api/applications/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gate8Approved: nextVal }),
+      });
+      if (res.ok) await hydrateFromApi();
+    } catch {
+      appendActivity(
+        nextVal ? 'Gate #8 approved' : 'Gate #8 approval revoked',
+        `${target.name} · Human Release Approval`,
+        nextVal ? 'complete' : 'alert'
+      );
+    }
+  };
+
+  const handleAgenticRunComplete = (id: string, run: OpenClawComplianceRun) => {
+    const target = applications.find((a) => a.id === id);
+    setApplications((prev) =>
+      prev.map((a) =>
+        a.id === id ? { ...a, lastAgenticRun: run, lastRun: 'Just now' } : a
+      )
+    );
+    if (target) {
+      showToast(`OpenClaw agentic loop verified for ${target.name}`);
+      appendActivity(
+        'OpenClaw agentic loop completed',
+        `${target.name} · ${run.loopSteps.length} steps verified`,
+        'complete',
+        'Main Agent'
+      );
+    }
   };
 
   const handleToggleApplicationStatus = async (id: string) => {
@@ -663,6 +810,11 @@ export default function App() {
   const handleDeleteApplication = async (id: string) => {
     const target = applications.find((a) => a.id === id);
     setApplications((prev) => prev.filter((a) => a.id !== id));
+    if (activeSection === `portfolio-${id}`) {
+      setActiveSection('applications');
+    } else if (activeSection === `webapp-${id}`) {
+      setActiveSection('webapp-application');
+    }
     if (target) showToast(`Removed ${target.name}`);
     try {
       const res = await fetch(`/api/applications/${id}`, { method: 'DELETE' });
@@ -735,7 +887,12 @@ export default function App() {
           onCloseMobile={() => setMobileMenuOpen(false)}
           activeAgentCount={activeAgentCount}
           applicationCount={applications.length}
+          webappCount={applications.filter((a) => a.applicationType === 'webapp').length}
           queuedTaskCount={queuedTaskCount}
+          portfolioApps={applications.filter((a) => a.deployedToPortfolio)}
+          webAppNavItems={applications.filter(
+            (a) => a.applicationType === 'webapp' && a.deployedToWebApps
+          )}
           onQuickLink={(label) => {
             if (label === 'Gateway API') {
               setActiveSection('api');
@@ -770,12 +927,6 @@ export default function App() {
             {activeSection === 'elfabrix' && (
               <ElFabriXCommandCenterView
                 onOpenWorkspace={(section) => setActiveSection(section)}
-              />
-            )}
-
-            {activeSection === 'efx-password-vault' && (
-              <ElFabriXPasswordVaultView
-                onBackToCommandCenter={() => setActiveSection('elfabrix')}
               />
             )}
 
@@ -823,24 +974,45 @@ export default function App() {
                 onLaunch={handleLaunchApplication}
                 onDelete={handleDeleteApplication}
                 onOpenWorkflows={() => setActiveSection('workflows')}
+                onToggleDeployToPortfolio={handleToggleDeployToPortfolio}
+                onOpenPortfolioApp={(id) => setActiveSection(`portfolio-${id}`)}
               />
             )}
 
-            {activeSection === 'agent-application' && (
-              <AgentProjectApplicationView
-                applications={applications}
-                agents={agents}
-                workflows={workflows}
-                routes={routes}
-                onUpdateRouteModel={handleUpdateRouteModel}
-                onToggleFallback={handleToggleFallback}
-                onCreate={handleCreateApplication}
-                onToggleStatus={handleToggleApplicationStatus}
-                onLaunch={handleLaunchApplication}
-                onDelete={handleDeleteApplication}
-                onOpenWorkflows={() => setActiveSection('workflows')}
-              />
-            )}
+            {activeSection.startsWith('portfolio-') && (() => {
+              const portfolioId = activeSection.slice('portfolio-'.length);
+              const targetApp = applications.find((a) => a.id === portfolioId);
+              if (!targetApp) {
+                return (
+                  <div className="panel-surface rounded-2xl p-8 text-center space-y-3">
+                    <p className="text-sm text-slate-300">
+                      This application is no longer in PORTFOLIO.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('applications')}
+                      className="px-4 py-2 rounded-lg text-xs font-semibold bg-sky-500 text-white hover:brightness-110"
+                    >
+                      Back to Multi-Agent Project Application
+                    </button>
+                  </div>
+                );
+              }
+              return (
+                <PortfolioAppView
+                  application={targetApp}
+                  agents={agents}
+                  onBack={() => setActiveSection('applications')}
+                  onLaunch={handleLaunchApplication}
+                  onToggleStatus={handleToggleApplicationStatus}
+                  onRemoveFromPortfolio={handleToggleDeployToPortfolio}
+                  onDelete={handleDeleteApplication}
+                  onOpenWorkflows={() => setActiveSection('workflows')}
+                  onToggleGate8Approval={handleToggleGate8Approval}
+                  onAgenticRunComplete={handleAgenticRunComplete}
+                />
+              );
+            })()}
 
             {activeSection === 'app-application' && (
               <AppProjectApplicationView
@@ -857,6 +1029,64 @@ export default function App() {
                 onOpenWorkflows={() => setActiveSection('workflows')}
               />
             )}
+
+            {activeSection === 'webapp-application' && (
+              <WebAppProjectApplicationView
+                applications={applications}
+                agents={agents}
+                workflows={workflows}
+                onCreate={handleCreateApplication}
+                onToggleStatus={handleToggleApplicationStatus}
+                onLaunch={handleLaunchApplication}
+                onDelete={handleDeleteApplication}
+                onToggleDeployToPortfolio={handleToggleDeployToPortfolio}
+                onToggleDeployToWebApp={handleToggleDeployToWebApp}
+                onToggleGate8Approval={handleToggleGate8Approval}
+                onOpenPortfolioApp={(id) => setActiveSection(`portfolio-${id}`)}
+                onOpenWebApp={(id) => setActiveSection(`webapp-${id}`)}
+                onRefreshState={hydrateFromApi}
+              />
+            )}
+
+            {activeSection.startsWith('webapp-') &&
+              activeSection !== 'webapp-application' &&
+              (() => {
+                const webAppId = activeSection.slice('webapp-'.length);
+                const targetApp = applications.find((a) => a.id === webAppId);
+                if (!targetApp) {
+                  return (
+                    <div className="panel-surface rounded-2xl p-8 text-center space-y-3">
+                      <p className="text-sm text-slate-300">
+                        This web application is no longer listed under WEB APPLICATION.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('webapp-application')}
+                        className="px-4 py-2 rounded-lg text-xs font-semibold bg-sky-500 text-white hover:brightness-110"
+                      >
+                        Back to WebApp Project Application
+                      </button>
+                    </div>
+                  );
+                }
+                return (
+                  <PortfolioAppView
+                    application={targetApp}
+                    agents={agents}
+                    sectionLabel="WEB APPLICATION"
+                    backLabel="Back to WebApp Project Application"
+                    removeLabel="Remove from WEB APPLICATION"
+                    onBack={() => setActiveSection('webapp-application')}
+                    onLaunch={handleLaunchApplication}
+                    onToggleStatus={handleToggleApplicationStatus}
+                    onRemoveFromPortfolio={handleToggleDeployToWebApp}
+                    onDelete={handleDeleteApplication}
+                    onOpenWorkflows={() => setActiveSection('workflows')}
+                    onToggleGate8Approval={handleToggleGate8Approval}
+                    onAgenticRunComplete={handleAgenticRunComplete}
+                  />
+                );
+              })()}
 
             {activeSection === 'workflows' && (
               <WorkflowsView
@@ -923,6 +1153,7 @@ export default function App() {
             {activeSection === 'settings' && (
               <SettingsView
                 settings={settings}
+                agents={agents}
                 onSave={handleSaveSettings}
                 onResetDefaults={handleResetDefaults}
               />

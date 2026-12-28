@@ -1,27 +1,16 @@
 export type NavSection =
   | 'dashboard'
   | 'elfabrix'
-  | 'efx-mod-a'
   | 'efx-mod-b'
   | 'efx-mod-c'
   | 'efx-mod-d'
-  | 'efx-mod-e'
-  | 'efx-mod-f'
-  | 'efx-mod-g'
-  | 'efx-mod-h'
   | 'efx-mod-i'
   | 'efx-mod-j'
-  | 'efx-mod-k'
-  | 'efx-mod-l'
-  | 'efx-mod-m'
-  | 'efx-mod-n'
-  | 'efx-mod-o'
-  | 'efx-password-vault'
   | 'efx-music-playlist'
   | 'agents'
   | 'applications'
-  | 'agent-application'
   | 'app-application'
+  | 'webapp-application'
   | 'workflows'
   | 'tasks'
   | 'routing'
@@ -41,7 +30,9 @@ export type NavSection =
   | 'arch-security'
   | 'arch-monitoring'
   | 'arch-storage'
-  | 'arch-development';
+  | 'arch-development'
+  | `portfolio-${string}`
+  | `webapp-${string}`;
 
 export type AgentRole =
   | 'Orchestrator'
@@ -217,6 +208,37 @@ export interface AppNotification {
 
 export type ApplicationStatus = 'Active' | 'Staging' | 'Planning' | 'Paused';
 
+export interface OpenClawComplianceRun {
+  ranAt: string;
+  model: string;
+  loopSteps: Array<{
+    step:
+      | 'Analyze'
+      | 'Plan'
+      | 'Execute'
+      | 'Observe'
+      | 'Evaluate'
+      | 'Correct'
+      | 'Validate'
+      | 'Report';
+    owner: string;
+    output: string;
+    status: 'Completed' | 'Verified';
+  }>;
+  specialistAssignments: Array<{
+    agentId: string;
+    name: string;
+    deliverable: string;
+  }>;
+  complianceChecks: Array<{
+    rule: string;
+    passed: boolean;
+    note: string;
+  }>;
+  memoryEntry: string;
+  rollbackPlan: string;
+}
+
 export interface ProjectApplication {
   id: string;
   name: string;
@@ -239,5 +261,73 @@ export interface ProjectApplication {
   suggestionKind?: 'unique' | 'hybrid';
   combinedFrom?: string[];
   sourceUrls?: Array<{ title: string; url: string }>;
-  applicationType?: 'single' | 'multi' | 'mobile';
+  applicationType?: 'single' | 'multi' | 'mobile' | 'webapp';
+  deployedToPortfolio?: boolean;
+  deployedToWebApps?: boolean;
+  openClawIntegrations?: string[];
+  openClawSpecialists?: string[];
+  gate8Approved?: boolean;
+  gate8ApprovedAt?: string;
+  lastAgenticRun?: OpenClawComplianceRun;
+  githubRepoFullName?: string;
+  githubRepoUrl?: string;
+  githubBranch?: string;
+  githubPrivate?: boolean;
+  githubAutoSave?: boolean;
+  githubLastSavedAt?: string;
+  hostingerUsername?: string;
+  hostingerDomain?: string;
+  hostingerDirectory?: string;
+  hostingerLastDeployedAt?: string;
+  hostingerStatus?: 'Deployed' | 'Failed';
+}
+
+export type ApiIntegrationAuthScheme = 'bearer' | 'x-api-key' | 'query-key' | 'none';
+export type ApiIntegrationHealthStatus = 'working' | 'missing-secret' | 'error' | 'unchecked';
+
+export interface ApiIntegrationRecord {
+  id: string;
+  name: string;
+  category: string;
+  endpointUrl: string;
+  envVarName: string;
+  authScheme: ApiIntegrationAuthScheme;
+  assignedAgentIds: string[];
+  autoCheck: boolean;
+  secretConfigured?: boolean;
+  lastStatus: ApiIntegrationHealthStatus;
+  lastHttpStatus?: number;
+  lastLatencyMs?: number;
+  lastCheckedAt?: string;
+  lastMessage?: string;
+}
+
+export interface FreeLlmDiscoveryRecord {
+  id: string;
+  name: string;
+  provider: string;
+  models: string[];
+  freeTierSummary: string;
+  rateLimitSummary: string;
+  endpointUrl: string;
+  docsUrl: string;
+  signupUrl: string;
+  authScheme: ApiIntegrationAuthScheme;
+  envVarName: string;
+  scrapedTitle?: string;
+  scrapedDescription?: string;
+  pageReachable?: boolean;
+  pageHttpStatus?: number;
+  sourceUrls: Array<{ title: string; url: string }>;
+  discoveredAt: string;
+  registeredIntegrationId?: string;
+  registrationStatus?: 'registered' | 'pending';
+}
+
+export interface FreeLlmScanResult {
+  scannedAt?: string;
+  query?: string;
+  discoveries: FreeLlmDiscoveryRecord[];
+  sources: Array<{ title: string; url: string }>;
+  autoRegisteredCount?: number;
 }

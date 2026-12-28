@@ -1,6 +1,8 @@
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
+import dns from 'dns/promises';
+import net from 'net';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
@@ -24,9 +26,12 @@ import type {
   AgentRecord,
   AgentRole,
   AgentTask,
+  ApiIntegrationAuthScheme,
+  ApiIntegrationRecord,
   AppNotification,
   ApplicationStatus,
   AppSettings,
+  FreeLlmDiscoveryRecord,
   ModelRoute,
   ProjectApplication,
   TaskStatus,
@@ -64,6 +69,86 @@ function getAudioGeminiClient(apiKey: string): GoogleGenAI {
   return cachedAudioAi;
 }
 
+const DEFAULT_API_INTEGRATIONS: ApiIntegrationRecord[] = [
+  {
+    id: 'api-gemini',
+    name: 'Gemini API',
+    category: 'LLM',
+    endpointUrl: 'https://generativelanguage.googleapis.com/v1beta/models',
+    envVarName: 'GEMINI_API_KEY',
+    authScheme: 'query-key',
+    assignedAgentIds: ['ag-atlas', 'ag-kestrel', 'ag-vesper'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
+  {
+    id: 'api-github',
+    name: 'GitHub REST API',
+    category: 'Code & Deploy',
+    endpointUrl: 'https://api.github.com/user',
+    envVarName: 'GITHUB_TOKEN',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-kestrel', 'ag-cinder'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
+  {
+    id: 'api-hostinger',
+    name: 'Hostinger Hosting API',
+    category: 'Hosting',
+    endpointUrl: 'https://developers.hostinger.com/api/hosting/v1/websites',
+    envVarName: 'HOSTINGER_API_TOKEN',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-kestrel', 'ag-sable'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
+  {
+    id: 'api-groq',
+    name: 'Groq API',
+    category: 'LLM',
+    endpointUrl: 'https://api.groq.com/openai/v1/models',
+    envVarName: 'GROQ_API_KEY',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-atlas', 'ag-vesper'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
+  {
+    id: 'api-mistral',
+    name: 'Mistral API',
+    category: 'LLM',
+    endpointUrl: 'https://api.mistral.ai/v1/models',
+    envVarName: 'MISTRAL_API_KEY',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-marrow'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
+  {
+    id: 'api-openrouter',
+    name: 'OpenRouter API',
+    category: 'LLM',
+    endpointUrl: 'https://openrouter.ai/api/v1/models',
+    envVarName: 'OPENROUTER_API_KEY',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-atlas'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
+  {
+    id: 'api-nvidia-nim',
+    name: 'NVIDIA NIM API',
+    category: 'LLM',
+    endpointUrl: 'https://integrate.api.nvidia.com/v1/models',
+    envVarName: 'NVIDIA_NIM_API_KEY',
+    authScheme: 'bearer',
+    assignedAgentIds: ['ag-atlas', 'ag-kestrel', 'ag-vesper'],
+    autoCheck: true,
+    lastStatus: 'unchecked',
+  },
+];
+
 interface ServerState {
   settings: AppSettings;
   agents: AgentRecord[];
@@ -74,6 +159,11 @@ interface ServerState {
   routes: ModelRoute[];
   tools: ToolPermission[];
   notifications: AppNotification[];
+  apiIntegrations: ApiIntegrationRecord[];
+  freeLlmDiscoveries: FreeLlmDiscoveryRecord[];
+  freeLlmLastScannedAt?: string;
+  freeLlmLastQuery?: string;
+  freeLlmSources: Array<{ title: string; url: string }>;
 }
 
 function createInitialState(): ServerState {
@@ -87,6 +177,9 @@ function createInitialState(): ServerState {
     routes: structuredClone(INITIAL_ROUTES),
     tools: structuredClone(INITIAL_TOOLS),
     notifications: structuredClone(INITIAL_NOTIFICATIONS),
+    apiIntegrations: structuredClone(DEFAULT_API_INTEGRATIONS),
+    freeLlmDiscoveries: [],
+    freeLlmSources: [],
   };
 }
 
@@ -132,6 +225,21 @@ function loadState(): ServerState {
         routes: Array.isArray(parsed.routes) ? parsed.routes : fallback.routes,
         tools: mergeById(parsed.tools, fallback.tools),
         notifications: loadedNotifications,
+        apiIntegrations: mergeById(parsed.apiIntegrations, fallback.apiIntegrations),
+        freeLlmDiscoveries: Array.isArray(parsed.freeLlmDiscoveries)
+          ? parsed.freeLlmDiscoveries
+          : [],
+        freeLlmLastScannedAt:
+          typeof parsed.freeLlmLastScannedAt === 'string'
+            ? parsed.freeLlmLastScannedAt
+            : undefined,
+        freeLlmLastQuery:
+          typeof parsed.freeLlmLastQuery === 'string'
+            ? parsed.freeLlmLastQuery
+            : undefined,
+        freeLlmSources: Array.isArray(parsed.freeLlmSources)
+          ? parsed.freeLlmSources
+          : [],
       };
     }
   } catch (err) {
@@ -2553,8 +2661,35 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
         : {}),
       ...(body.applicationType === 'single' ||
       body.applicationType === 'multi' ||
-      body.applicationType === 'mobile'
+      body.applicationType === 'mobile' ||
+      body.applicationType === 'webapp'
         ? { applicationType: body.applicationType }
+        : {}),
+      ...(typeof body.deployedToPortfolio === 'boolean'
+        ? { deployedToPortfolio: body.deployedToPortfolio }
+        : {}),
+      ...(typeof body.deployedToWebApps === 'boolean'
+        ? { deployedToWebApps: body.deployedToWebApps }
+        : {}),
+      ...(Array.isArray(body.openClawIntegrations)
+        ? {
+            openClawIntegrations: body.openClawIntegrations
+              .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+              .map((x) => x.trim().slice(0, 80))
+              .slice(0, 16),
+          }
+        : {}),
+      ...(Array.isArray(body.openClawSpecialists)
+        ? {
+            openClawSpecialists: body.openClawSpecialists
+              .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+              .map((x) => x.trim().slice(0, 40))
+              .slice(0, 10),
+          }
+        : {}),
+      gate8Approved: Boolean(body.gate8Approved),
+      ...(typeof body.gate8ApprovedAt === 'string' && body.gate8ApprovedAt.trim()
+        ? { gate8ApprovedAt: body.gate8ApprovedAt.trim() }
         : {}),
       ...(Array.isArray(body.sourceUrls)
         ? {
@@ -2580,6 +2715,1088 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
     res.status(201).json(created);
   });
 
+  app.post('/api/applications/enhance-description', async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server. Check Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      description?: unknown;
+      name?: unknown;
+      agents?: unknown;
+      workflowName?: unknown;
+    };
+
+    const description =
+      typeof body.description === 'string' ? body.description.trim() : '';
+    const name =
+      typeof body.name === 'string' ? body.name.trim().slice(0, 120) : '';
+    const workflowName =
+      typeof body.workflowName === 'string' ? body.workflowName.trim().slice(0, 120) : '';
+    const agentNames = Array.isArray(body.agents)
+      ? body.agents
+          .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+          .map((a) => a.trim().slice(0, 60))
+          .slice(0, 8)
+      : [];
+
+    if (!description || description.length < 4) {
+      res.status(400).json({ error: 'Enter a short description to enhance.' });
+      return;
+    }
+    if (description.length > 2000) {
+      res.status(400).json({ error: 'Description must be 2,000 characters or fewer.' });
+      return;
+    }
+
+    const systemInstruction = `You are a concise technical product editor.
+Edit and enhance the user's draft short description for a multi-agent AI project application.
+Rules:
+- Fix grammar, spelling, clarity, and phrasing.
+- Keep it crisp and practical: 1 to 2 clear sentences (max ~45 words).
+- Preserve the user's real intent—do not invent fake metrics, URLs, or unrelated features.
+- Return ONLY the polished description text (no quotes, no markdown, no labels, no preamble).`;
+
+    const promptText = [
+      name ? `Application Name: ${name}` : '',
+      agentNames.length ? `Assigned Agents: ${agentNames.join(', ')}` : '',
+      workflowName ? `Workflow: ${workflowName}` : '',
+      `Draft Description: ${description}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const ai = getGeminiClient(apiKey);
+    const runCall = () =>
+      ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        input: promptText,
+        generation_config: { thinking_level: 'low' },
+        store: false,
+      });
+
+    try {
+      let interaction;
+      try {
+        interaction = await runCall();
+      } catch (firstErr: any) {
+        const status = Number(firstErr?.status ?? firstErr?.code ?? 0);
+        if (status === 429 || (status >= 500 && status < 600)) {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          interaction = await runCall();
+        } else {
+          throw firstErr;
+        }
+      }
+
+      const enhanced = interaction.output_text?.trim().replace(/^["']|["']$/g, '').trim();
+      if (!enhanced) {
+        res.status(502).json({ error: 'Empty response while enhancing description.' });
+        return;
+      }
+
+      res.json({ enhanced });
+    } catch (err: any) {
+      const status = Number(err?.status ?? err?.code ?? 502);
+      res.status(status >= 400 && status < 600 ? status : 502).json({
+        error: err?.message || 'Unable to enhance description right now.',
+      });
+    }
+  });
+
+  app.post('/api/applications/agentic-plan', async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server. Check Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      applicationId?: unknown;
+      name?: unknown;
+      summary?: unknown;
+      workflowName?: unknown;
+      integrations?: unknown;
+      specialists?: unknown;
+      gate8Approved?: unknown;
+    };
+
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 120) : '';
+    const summary = typeof body.summary === 'string' ? body.summary.trim().slice(0, 2000) : '';
+    const workflowName =
+      typeof body.workflowName === 'string' ? body.workflowName.trim().slice(0, 120) : 'Custom Pipeline';
+    const integrations = Array.isArray(body.integrations)
+      ? body.integrations
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          .map((x) => x.trim().slice(0, 80))
+          .slice(0, 16)
+      : [];
+    const specialists = Array.isArray(body.specialists)
+      ? body.specialists
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          .map((x) => x.trim().slice(0, 40))
+          .slice(0, 10)
+      : [
+          'office-director',
+          'office-researcher',
+          'office-architect',
+          'office-builder',
+          'office-assessor',
+          'office-publisher',
+          'office-deployer',
+        ];
+    const gate8Approved = Boolean(body.gate8Approved);
+
+    if (!name || !summary) {
+      res.status(400).json({ error: 'Application name and description are required.' });
+      return;
+    }
+
+    const systemInstruction = `You are the OpenClaw Main Agent orchestrating a multi-agent project application inside ElFabriX.
+Execute the full 8-step OpenClaw Agentic Loop (Analyze, Plan, Execute, Observe, Evaluate, Correct, Validate, Report) and verify strict compliance with OpenClaw standards:
+- Central Main Agent + 7 specialists: office-director, office-researcher, office-architect, office-builder, office-assessor, office-publisher, office-deployer.
+- Least-privilege tool access & zero hardcoded secrets (server-side env vars only).
+- Safe parameterized storage / input validation.
+- Independent QA assessment with evidence before release.
+- Gate #8 Human Release Approval required before any live release or external send.
+- Verified rollback plan and MEMORY.md entry.
+Return strictly valid JSON matching the schema. Keep outputs concise, concrete, and tailored specifically to the project.`;
+
+    const promptText = [
+      `PROJECT NAME: ${name}`,
+      `WORKFLOW PIPELINE: ${workflowName}`,
+      `DESCRIPTION: ${summary}`,
+      `SELECTED OPENCLAW INTEGRATIONS: ${integrations.join(', ') || 'Standard OpenClaw safe defaults'}`,
+      `ACTIVE SPECIALISTS: ${specialists.join(', ')}`,
+      `GATE #8 HUMAN APPROVAL STATUS: ${gate8Approved ? 'Approved by Authorized User' : 'Awaiting Human Approval (Block Live Release)'}`,
+    ].join('\n');
+
+    const schema = {
+      type: 'object',
+      properties: {
+        loopSteps: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              step: {
+                type: 'string',
+                enum: [
+                  'Analyze',
+                  'Plan',
+                  'Execute',
+                  'Observe',
+                  'Evaluate',
+                  'Correct',
+                  'Validate',
+                  'Report',
+                ],
+              },
+              owner: { type: 'string' },
+              output: { type: 'string' },
+              status: { type: 'string', enum: ['Completed', 'Verified'] },
+            },
+            required: ['step', 'owner', 'output', 'status'],
+          },
+        },
+        specialistAssignments: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              agentId: { type: 'string' },
+              name: { type: 'string' },
+              deliverable: { type: 'string' },
+            },
+            required: ['agentId', 'name', 'deliverable'],
+          },
+        },
+        complianceChecks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              rule: { type: 'string' },
+              passed: { type: 'boolean' },
+              note: { type: 'string' },
+            },
+            required: ['rule', 'passed', 'note'],
+          },
+        },
+        memoryEntry: { type: 'string' },
+        rollbackPlan: { type: 'string' },
+      },
+      required: [
+        'loopSteps',
+        'specialistAssignments',
+        'complianceChecks',
+        'memoryEntry',
+        'rollbackPlan',
+      ],
+    };
+
+    const ai = getGeminiClient(apiKey);
+    const runCall = () =>
+      ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        input: promptText,
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
+        },
+      });
+
+    try {
+      let interaction;
+      try {
+        interaction = await runCall();
+      } catch (firstErr: any) {
+        const status = Number(firstErr?.status ?? firstErr?.code ?? 0);
+        if (status === 429 || (status >= 500 && status < 600)) {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          interaction = await runCall();
+        } else {
+          throw firstErr;
+        }
+      }
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'Empty response from OpenClaw Main Agent.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson);
+      const run = {
+        ranAt: new Date().toLocaleTimeString('en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+        model: 'gemini-helium',
+        loopSteps: Array.isArray(parsed.loopSteps) ? parsed.loopSteps.slice(0, 8) : [],
+        specialistAssignments: Array.isArray(parsed.specialistAssignments)
+          ? parsed.specialistAssignments.slice(0, 7)
+          : [],
+        complianceChecks: Array.isArray(parsed.complianceChecks)
+          ? parsed.complianceChecks.slice(0, 8)
+          : [],
+        memoryEntry:
+          typeof parsed.memoryEntry === 'string'
+            ? parsed.memoryEntry.trim()
+            : `Verified OpenClaw compliance for ${name}.`,
+        rollbackPlan:
+          typeof parsed.rollbackPlan === 'string'
+            ? parsed.rollbackPlan.trim()
+            : 'Restore previous verified release snapshot and disable external senders.',
+      };
+
+      const applicationId =
+        typeof body.applicationId === 'string' ? body.applicationId.trim() : '';
+      if (applicationId) {
+        const idx = state.applications.findIndex((a) => a.id === applicationId);
+        if (idx !== -1) {
+          state.applications[idx] = {
+            ...state.applications[idx],
+            lastAgenticRun: run,
+            lastRun: 'Just now',
+          };
+          logActivity(
+            'OpenClaw agentic loop completed',
+            `${state.applications[idx].name} · 8 steps verified`,
+            'complete',
+            'Main Agent'
+          );
+          persistState();
+        }
+      }
+
+      res.json(run);
+    } catch (err: any) {
+      const status = Number(err?.status ?? err?.code ?? 502);
+      res.status(status >= 400 && status < 600 ? status : 502).json({
+        error: err?.message || 'Unable to run OpenClaw agentic loop right now.',
+      });
+    }
+  });
+
+  app.post('/api/webapps/design', async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server. Check Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      name?: unknown;
+      brief?: unknown;
+      audience?: unknown;
+      layoutStyle?: unknown;
+      frontendStack?: unknown;
+      backendStack?: unknown;
+      accentColor?: unknown;
+      features?: unknown;
+    };
+
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 120) : '';
+    const brief = typeof body.brief === 'string' ? body.brief.trim().slice(0, 2000) : '';
+    const audience =
+      typeof body.audience === 'string' ? body.audience.trim().slice(0, 160) : 'General users';
+    const layoutStyle =
+      typeof body.layoutStyle === 'string' ? body.layoutStyle.trim().slice(0, 80) : 'SaaS Dashboard';
+    const frontendStack =
+      typeof body.frontendStack === 'string'
+        ? body.frontendStack.trim().slice(0, 100)
+        : 'React + Vite + Tailwind';
+    const backendStack =
+      typeof body.backendStack === 'string'
+        ? body.backendStack.trim().slice(0, 100)
+        : 'Express API + SQLite';
+    const accentColor =
+      typeof body.accentColor === 'string' ? body.accentColor.trim().slice(0, 32) : '#38bdf8';
+    const features = Array.isArray(body.features)
+      ? body.features
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          .map((x) => x.trim().slice(0, 60))
+          .slice(0, 16)
+      : [];
+
+    if (!name || !brief) {
+      res.status(400).json({ error: 'WebApp name and brief are required.' });
+      return;
+    }
+
+    const systemInstruction = `You are a senior product architect and web engineer designing a production-ready WebApp blueprint.
+Return strictly valid JSON matching the requested schema. Tailor every route, entity, API endpoint, token, and checklist item specifically to the user's WebApp brief, stack, and audience. Keep copy concise, practical, and free of placeholders or secrets.`;
+
+    const promptText = [
+      `WEBAPP NAME: ${name}`,
+      `BRIEF: ${brief}`,
+      `TARGET AUDIENCE: ${audience}`,
+      `LAYOUT STYLE: ${layoutStyle}`,
+      `FRONTEND STACK: ${frontendStack}`,
+      `BACKEND & DATA: ${backendStack}`,
+      `PRIMARY ACCENT COLOR: ${accentColor}`,
+      `REQUESTED FEATURES: ${features.join(', ') || 'Core responsive CRUD & settings'}`,
+    ].join('\n');
+
+    const schema = {
+      type: 'object',
+      properties: {
+        tagline: { type: 'string' },
+        architectureSummary: { type: 'string' },
+        techStack: {
+          type: 'object',
+          properties: {
+            frontend: { type: 'string' },
+            backend: { type: 'string' },
+            database: { type: 'string' },
+            hosting: { type: 'string' },
+          },
+          required: ['frontend', 'backend', 'database', 'hosting'],
+        },
+        pages: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              route: { type: 'string' },
+              name: { type: 'string' },
+              purpose: { type: 'string' },
+              components: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['route', 'name', 'purpose', 'components'],
+          },
+        },
+        dataModel: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              entity: { type: 'string' },
+              fields: { type: 'array', items: { type: 'string' } },
+              notes: { type: 'string' },
+            },
+            required: ['entity', 'fields', 'notes'],
+          },
+        },
+        apiEndpoints: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              method: { type: 'string', enum: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] },
+              path: { type: 'string' },
+              purpose: { type: 'string' },
+            },
+            required: ['method', 'path', 'purpose'],
+          },
+        },
+        designTokens: {
+          type: 'object',
+          properties: {
+            primaryColor: { type: 'string' },
+            surfaceColor: { type: 'string' },
+            fontPairing: { type: 'string' },
+            layoutStyle: { type: 'string' },
+          },
+          required: ['primaryColor', 'surfaceColor', 'fontPairing', 'layoutStyle'],
+        },
+        deploymentChecklist: { type: 'array', items: { type: 'string' } },
+        readmeSnippet: { type: 'string' },
+      },
+      required: [
+        'tagline',
+        'architectureSummary',
+        'techStack',
+        'pages',
+        'dataModel',
+        'apiEndpoints',
+        'designTokens',
+        'deploymentChecklist',
+        'readmeSnippet',
+      ],
+    };
+
+    const ai = getGeminiClient(apiKey);
+    const runCall = () =>
+      ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        input: promptText,
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
+        },
+      });
+
+    try {
+      let interaction;
+      try {
+        interaction = await runCall();
+      } catch (firstErr: any) {
+        const status = Number(firstErr?.status ?? firstErr?.code ?? 0);
+        if (status === 429 || (status >= 500 && status < 600)) {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          interaction = await runCall();
+        } else {
+          throw firstErr;
+        }
+      }
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'Empty response from design generator.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson);
+      res.json({
+        ...parsed,
+        generatedAt: new Date().toLocaleTimeString('en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+        model: 'gemini-helium',
+      });
+    } catch (err: any) {
+      const status = Number(err?.status ?? err?.code ?? 502);
+      res.status(status >= 400 && status < 600 ? status : 502).json({
+        error: err?.message || 'Unable to generate WebApp design blueprint right now.',
+      });
+    }
+  });
+
+  const escapeHtml = (value: string): string =>
+    value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  const SAFE_REPO_NAME_RE = /^[a-zA-Z0-9._-]{1,100}$/;
+  const SAFE_BRANCH_RE = /^[a-zA-Z0-9._/-]{1,80}$/;
+  const SAFE_HOSTINGER_USER_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+  const SAFE_DOMAIN_RE = /^[a-zA-Z0-9.-]{1,120}$/;
+  const SAFE_GITHUB_URL_RE =
+    /^(?:https:\/\/github\.com\/[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+(?:\.git)?|git@github\.com:[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+(?:\.git)?)$/;
+
+  app.get('/api/webapps/integrations/status', async (_req: Request, res: Response) => {
+    const githubToken = process.env.GITHUB_TOKEN?.trim() || '';
+    const hostingerToken = process.env.HOSTINGER_API_TOKEN?.trim() || '';
+    let githubLogin: string | undefined;
+
+    if (githubToken) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        const ghRes = await fetch('https://api.github.com/user', {
+          headers: {
+            Authorization: `Bearer ${githubToken}`,
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'ElFabriX-WebApp-Studio',
+          },
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (ghRes.ok) {
+          const user = (await ghRes.json()) as { login?: string };
+          if (typeof user.login === 'string') githubLogin = user.login;
+        }
+      } catch {
+        // Keep status accurate even if GitHub lookup times out
+      }
+    }
+
+    res.json({
+      githubConfigured: Boolean(githubToken),
+      ...(githubLogin ? { githubLogin } : {}),
+      hostingerConfigured: Boolean(hostingerToken),
+      defaultHostingerUsername: process.env.HOSTINGER_USERNAME?.trim() || '',
+      defaultHostingerDomain: process.env.HOSTINGER_DOMAIN?.trim() || '',
+    });
+  });
+
+  app.get('/api/webapps/hostinger/websites', async (_req: Request, res: Response) => {
+    const hostingerToken = process.env.HOSTINGER_API_TOKEN?.trim() || '';
+    if (!hostingerToken) {
+      res.status(503).json({
+        error:
+          'Hostinger API token is not configured. Add HOSTINGER_API_TOKEN in Settings > Secrets.',
+      });
+      return;
+    }
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const hRes = await fetch('https://developers.hostinger.com/api/hosting/v1/websites', {
+        headers: {
+          Authorization: `Bearer ${hostingerToken}`,
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (!hRes.ok) {
+        const errText = await hRes.text();
+        res.status(hRes.status).json({
+          error: `Hostinger API returned ${hRes.status}: ${errText.slice(0, 200)}`,
+        });
+        return;
+      }
+
+      const payload = (await hRes.json()) as {
+        data?: Array<{ domain?: string; username?: string }>;
+      };
+      const items = Array.isArray(payload)
+        ? payload
+        : Array.isArray(payload?.data)
+        ? payload.data
+        : [];
+      const websites = items
+        .filter(
+          (w): w is { domain: string; username: string } =>
+            Boolean(w && typeof w.domain === 'string' && typeof w.username === 'string')
+        )
+        .map((w) => ({
+          domain: w.domain,
+          username: w.username,
+        }));
+
+      res.json({ websites });
+    } catch (err: any) {
+      res.status(502).json({
+        error: err?.message || 'Unable to load Hostinger websites.',
+      });
+    }
+  });
+
+  app.post('/api/webapps/github/sync', async (req: Request, res: Response) => {
+    const githubToken = process.env.GITHUB_TOKEN?.trim() || '';
+    if (!githubToken) {
+      res.status(503).json({
+        error: 'GitHub token is not configured. Add GITHUB_TOKEN in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      applicationId?: unknown;
+      repoName?: unknown;
+      description?: unknown;
+      isPrivate?: unknown;
+      branch?: unknown;
+      createIfMissing?: unknown;
+      commitMessage?: unknown;
+      webapp?: {
+        name?: unknown;
+        brief?: unknown;
+        audience?: unknown;
+        layoutStyle?: unknown;
+        frontendStack?: unknown;
+        backendStack?: unknown;
+        accentColor?: unknown;
+        features?: unknown;
+        blueprint?: unknown;
+      };
+    };
+
+    const rawRepoName = typeof body.repoName === 'string' ? body.repoName.trim() : '';
+    const repoName = rawRepoName
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 100);
+    if (!repoName || !SAFE_REPO_NAME_RE.test(repoName)) {
+      res.status(400).json({ error: 'Provide a valid GitHub repository name (letters, numbers, hyphens).' });
+      return;
+    }
+
+    const branch =
+      typeof body.branch === 'string' && body.branch.trim()
+        ? body.branch.trim()
+        : 'main';
+    if (!SAFE_BRANCH_RE.test(branch) || branch.includes('..') || branch.startsWith('/')) {
+      res.status(400).json({ error: 'Invalid Git branch name.' });
+      return;
+    }
+
+    const isPrivate = body.isPrivate !== false;
+    const createIfMissing = body.createIfMissing !== false;
+    const description =
+      typeof body.description === 'string'
+        ? body.description.trim().slice(0, 320)
+        : 'WebApp created in ElFabriX WebApp Project Application';
+    const commitMessage =
+      typeof body.commitMessage === 'string' && body.commitMessage.trim()
+        ? body.commitMessage.trim().slice(0, 180)
+        : `Save ${repoName} from ElFabriX WebApp Studio`;
+
+    const ghHeaders = {
+      Authorization: `Bearer ${githubToken}`,
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/json',
+      'User-Agent': 'ElFabriX-WebApp-Studio',
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+
+    try {
+      // 1. Identify authenticated GitHub user
+      const userRes = await fetch('https://api.github.com/user', { headers: ghHeaders });
+      if (!userRes.ok) {
+        const errData = (await userRes.json().catch(() => ({}))) as { message?: string };
+        res.status(userRes.status).json({
+          error: errData.message || 'Invalid GITHUB_TOKEN. Verify token scopes (repo) in Settings > Secrets.',
+        });
+        return;
+      }
+      const ghUser = (await userRes.json()) as { login: string };
+      const owner = ghUser.login;
+
+      // 2. Check if repository exists; create if missing
+      let repoData: {
+        full_name: string;
+        html_url: string;
+        clone_url: string;
+        ssh_url: string;
+        default_branch?: string;
+        private: boolean;
+      };
+      let created = false;
+
+      const checkRes = await fetch(
+        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}`,
+        { headers: ghHeaders }
+      );
+
+      if (checkRes.ok) {
+        repoData = (await checkRes.json()) as typeof repoData;
+      } else if (checkRes.status === 404 && createIfMissing) {
+        const createRes = await fetch('https://api.github.com/user/repos', {
+          method: 'POST',
+          headers: ghHeaders,
+          body: JSON.stringify({
+            name: repoName,
+            description,
+            private: isPrivate,
+            auto_init: false,
+          }),
+        });
+        const createdPayload = (await createRes.json().catch(() => ({}))) as typeof repoData & {
+          message?: string;
+        };
+        if (!createRes.ok) {
+          res.status(createRes.status).json({
+            error: createdPayload.message || 'Unable to create GitHub repository.',
+          });
+          return;
+        }
+        repoData = createdPayload;
+        created = true;
+      } else {
+        const errPayload = (await checkRes.json().catch(() => ({}))) as { message?: string };
+        res.status(checkRes.status).json({
+          error: errPayload.message || `GitHub repository "${owner}/${repoName}" not accessible.`,
+        });
+        return;
+      }
+
+      // 3. Build clean, safe starter files from draft & AI blueprint
+      const w = body.webapp ?? {};
+      const appName = typeof w.name === 'string' && w.name.trim() ? w.name.trim() : repoName;
+      const appBrief = typeof w.brief === 'string' ? w.brief.trim() : description;
+      const frontendStack =
+        typeof w.frontendStack === 'string' ? w.frontendStack.trim() : 'React + Vite + Tailwind';
+      const backendStack =
+        typeof w.backendStack === 'string' ? w.backendStack.trim() : 'Express API + SQLite';
+      const layoutStyle =
+        typeof w.layoutStyle === 'string' ? w.layoutStyle.trim() : 'SaaS Dashboard';
+      const accentColor =
+        typeof w.accentColor === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(w.accentColor.trim())
+          ? w.accentColor.trim()
+          : '#38bdf8';
+      const features = Array.isArray(w.features)
+        ? w.features.filter((f): f is string => typeof f === 'string').slice(0, 16)
+        : [];
+      const blueprint = w.blueprint && typeof w.blueprint === 'object' ? (w.blueprint as Record<string, any>) : null;
+
+      const readmeContent =
+        blueprint && typeof blueprint.readmeSnippet === 'string' && blueprint.readmeSnippet.trim()
+          ? blueprint.readmeSnippet.trim() + '\n'
+          : `# ${appName}\n\n${appBrief}\n\n## Architecture\n- **Layout:** ${layoutStyle}\n- **Frontend:** ${frontendStack}\n- **Backend & Data:** ${backendStack}\n\n## Core Capabilities\n${features.length ? features.map((f) => `- ${f}`).join('\n') : '- Responsive WebApp UI'}\n\n## Deployment\nManaged via GitHub + Hostinger Git Deployment.\n`;
+
+      const designSpecJson = JSON.stringify(
+        {
+          name: appName,
+          repository: repoData.full_name,
+          branch,
+          updatedAt: new Date().toISOString(),
+          brief: appBrief,
+          audience: typeof w.audience === 'string' ? w.audience.trim() : 'General users',
+          layoutStyle,
+          frontendStack,
+          backendStack,
+          accentColor,
+          features,
+          blueprint,
+        },
+        null,
+        2
+      );
+
+      const indexHtml = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${escapeHtml(appName)}</title>
+    <meta name="description" content="${escapeHtml(appBrief)}" />
+    <style>
+      :root { --accent: ${accentColor}; color-scheme: dark; }
+      body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #050c1d; color: #f1f5f9; }
+      main { max-width: 780px; margin: 0 auto; padding: 64px 24px; }
+      .badge { display: inline-block; font-size: 12px; color: var(--accent); border: 1px solid var(--accent); padding: 4px 10px; border-radius: 999px; }
+      h1 { font-size: 2.25rem; margin: 16px 0 12px; }
+      p { color: #cbd5e1; line-height: 1.6; }
+      ul { color: #e2e8f0; line-height: 1.8; }
+      .card { margin-top: 28px; padding: 20px; border-radius: 14px; background: #0b1936; border: 1px solid rgba(255,255,255,0.1); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <span class="badge">${escapeHtml(layoutStyle)}</span>
+      <h1>${escapeHtml(appName)}</h1>
+      <p>${escapeHtml(appBrief)}</p>
+      <div class="card">
+        <strong>Stack:</strong> ${escapeHtml(frontendStack)} · ${escapeHtml(backendStack)}
+        ${features.length ? `<ul>${features.map((f) => `<li>${escapeHtml(f)}</li>`).join('')}</ul>` : ''}
+      </div>
+    </main>
+  </body>
+</html>
+`;
+
+      const packageJson = JSON.stringify(
+        {
+          name: repoName,
+          version: '0.1.0',
+          private: true,
+          description: appBrief.slice(0, 140),
+          scripts: {
+            dev: 'vite',
+            build: 'vite build',
+            preview: 'vite preview',
+          },
+        },
+        null,
+        2
+      );
+
+      const envExample = `# Environment variables for ${appName}\nAPP_URL=\n`;
+
+      const filesToCommit: Array<{ path: string; content: string }> = [
+        { path: 'README.md', content: readmeContent },
+        { path: 'design-spec.json', content: designSpecJson },
+        { path: 'index.html', content: indexHtml },
+        { path: 'package.json', content: packageJson },
+        { path: '.env.example', content: envExample },
+      ];
+
+      // 4. Upsert files sequentially so GitHub doesn't race branch HEAD updates
+      const committedPaths: string[] = [];
+      for (const file of filesToCommit) {
+        const encodedPath = file.path.split('/').map(encodeURIComponent).join('/');
+        const contentsUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/contents/${encodedPath}`;
+
+        let existingSha: string | undefined;
+        const shaRes = await fetch(`${contentsUrl}?ref=${encodeURIComponent(branch)}`, {
+          headers: ghHeaders,
+        });
+        if (shaRes.ok) {
+          const existingFile = (await shaRes.json()) as { sha?: string };
+          existingSha = existingFile.sha;
+        }
+
+        const putRes = await fetch(contentsUrl, {
+          method: 'PUT',
+          headers: ghHeaders,
+          body: JSON.stringify({
+            message: commitMessage,
+            content: Buffer.from(file.content, 'utf8').toString('base64'),
+            branch,
+            ...(existingSha ? { sha: existingSha } : {}),
+          }),
+        });
+
+        if (!putRes.ok) {
+          const putErr = (await putRes.json().catch(() => ({}))) as { message?: string };
+          res.status(putRes.status).json({
+            error: `Failed to commit ${file.path}: ${putErr.message || putRes.statusText}`,
+          });
+          return;
+        }
+        committedPaths.push(file.path);
+      }
+
+      const savedAt = new Date().toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+
+      const applicationId =
+        typeof body.applicationId === 'string' ? body.applicationId.trim() : '';
+      if (applicationId) {
+        const idx = state.applications.findIndex((a) => a.id === applicationId);
+        if (idx !== -1) {
+          state.applications[idx] = {
+            ...state.applications[idx],
+            githubRepoFullName: repoData.full_name,
+            githubRepoUrl: repoData.html_url,
+            githubBranch: branch,
+            githubPrivate: repoData.private,
+            githubLastSavedAt: savedAt,
+          };
+          logActivity(
+            created ? 'Created GitHub repository' : 'Auto-saved WebApp to GitHub',
+            `${repoData.full_name} (${branch}) · ${committedPaths.length} files`,
+            'deploy',
+            'WebApp Studio'
+          );
+          persistState();
+        }
+      }
+
+      res.json({
+        repoFullName: repoData.full_name,
+        repoUrl: repoData.html_url,
+        cloneUrl: repoData.clone_url,
+        sshUrl: repoData.ssh_url,
+        isPrivate: repoData.private,
+        branch,
+        created,
+        filesCommitted: committedPaths,
+        savedAt,
+      });
+    } catch (err: any) {
+      res.status(502).json({
+        error: err?.message || 'Unable to save WebApp to GitHub right now.',
+      });
+    }
+  });
+
+  app.post('/api/webapps/hostinger/deploy', async (req: Request, res: Response) => {
+    const hostingerToken = process.env.HOSTINGER_API_TOKEN?.trim() || '';
+    if (!hostingerToken) {
+      res.status(503).json({
+        error:
+          'Hostinger API token is not configured. Add HOSTINGER_API_TOKEN in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      applicationId?: unknown;
+      username?: unknown;
+      domain?: unknown;
+      repositoryUrl?: unknown;
+      branch?: unknown;
+      directory?: unknown;
+    };
+
+    const username =
+      typeof body.username === 'string' && body.username.trim()
+        ? body.username.trim()
+        : process.env.HOSTINGER_USERNAME?.trim() || '';
+    const domain =
+      typeof body.domain === 'string' && body.domain.trim()
+        ? body.domain.trim().toLowerCase()
+        : process.env.HOSTINGER_DOMAIN?.trim().toLowerCase() || '';
+    const repositoryUrl =
+      typeof body.repositoryUrl === 'string' ? body.repositoryUrl.trim() : '';
+    const branch =
+      typeof body.branch === 'string' && body.branch.trim()
+        ? body.branch.trim()
+        : 'main';
+    const directory =
+      typeof body.directory === 'string' ? body.directory.trim() : '';
+
+    if (!username || !SAFE_HOSTINGER_USER_RE.test(username)) {
+      res.status(400).json({ error: 'Provide a valid Hostinger hosting account username (e.g. u123456789).' });
+      return;
+    }
+    if (!domain || !SAFE_DOMAIN_RE.test(domain) || domain.includes('..')) {
+      res.status(400).json({ error: 'Provide a valid Hostinger website domain (e.g. example.com).' });
+      return;
+    }
+    if (!repositoryUrl || !SAFE_GITHUB_URL_RE.test(repositoryUrl)) {
+      res.status(400).json({
+        error:
+          'Provide a valid GitHub clone URL (https://github.com/owner/repo.git or git@github.com:owner/repo.git) without embedded credentials.',
+      });
+      return;
+    }
+    if (!SAFE_BRANCH_RE.test(branch) || branch.includes('..') || branch.startsWith('/')) {
+      res.status(400).json({ error: 'Invalid Git branch name.' });
+      return;
+    }
+    if (
+      directory &&
+      (directory.includes('..') || directory.startsWith('/') || directory.includes('\\'))
+    ) {
+      res.status(400).json({ error: 'Subdirectory must be a safe relative path.' });
+      return;
+    }
+
+    const endpoint = `https://developers.hostinger.com/api/hosting/v1/accounts/${encodeURIComponent(username)}/websites/${encodeURIComponent(domain)}/git/repositories/deploy`;
+
+    try {
+      const hRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${hostingerToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          repository_url: repositoryUrl,
+          branch,
+          ...(directory ? { directory } : {}),
+        }),
+      });
+
+      const payload = (await hRes.json().catch(() => ({}))) as {
+        is_success?: boolean;
+        message?: string;
+        output?: string;
+        log?: string;
+      };
+
+      const deployedAt = new Date().toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+
+      const success = hRes.ok && payload.is_success !== false;
+
+      const applicationId =
+        typeof body.applicationId === 'string' ? body.applicationId.trim() : '';
+      if (applicationId) {
+        const idx = state.applications.findIndex((a) => a.id === applicationId);
+        if (idx !== -1) {
+          state.applications[idx] = {
+            ...state.applications[idx],
+            hostingerUsername: username,
+            hostingerDomain: domain,
+            ...(directory ? { hostingerDirectory: directory } : {}),
+            hostingerLastDeployedAt: deployedAt,
+            hostingerStatus: success ? 'Deployed' : 'Failed',
+            ...(success
+              ? { deployedToPortfolio: true, deployedToWebApps: true, status: 'Active' as const }
+              : {}),
+          };
+          logActivity(
+            success ? 'Deployed WebApp to Hostinger' : 'Hostinger deployment failed',
+            `${domain} ← ${repositoryUrl} (${branch})`,
+            success ? 'deploy' : 'alert',
+            'WebApp Studio'
+          );
+          persistState();
+        }
+      }
+
+      if (!success) {
+        res.status(hRes.ok ? 502 : hRes.status).json({
+          success: false,
+          error:
+            payload.message ||
+            payload.log ||
+            payload.output ||
+            `Hostinger deployment failed (HTTP ${hRes.status}).`,
+          log: payload.log || payload.output || '',
+        });
+        return;
+      }
+
+      res.json({
+        success: true,
+        domain,
+        username,
+        branch,
+        directory,
+        deployedAt,
+        message: payload.message || `Successfully deployed ${branch} to ${domain}.`,
+        log: payload.log || payload.output || '',
+      });
+    } catch (err: any) {
+      res.status(502).json({
+        success: false,
+        error: err?.message || 'Unable to reach Hostinger API right now.',
+      });
+    }
+  });
+
   app.patch('/api/applications/:id', (req: Request, res: Response) => {
     const idx = state.applications.findIndex((a) => a.id === req.params.id);
     if (idx === -1) {
@@ -2598,6 +3815,62 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
         typeof body.completionPct === 'number'
           ? Math.max(0, Math.min(100, Math.round(body.completionPct)))
           : existing.completionPct,
+      ...(typeof body.deployedToPortfolio === 'boolean'
+        ? { deployedToPortfolio: body.deployedToPortfolio }
+        : {}),
+      ...(typeof body.deployedToWebApps === 'boolean'
+        ? { deployedToWebApps: body.deployedToWebApps }
+        : {}),
+      ...(typeof body.githubAutoSave === 'boolean'
+        ? { githubAutoSave: body.githubAutoSave }
+        : {}),
+      ...(typeof body.githubRepoFullName === 'string'
+        ? { githubRepoFullName: body.githubRepoFullName.slice(0, 140) }
+        : {}),
+      ...(typeof body.githubRepoUrl === 'string' &&
+      /^https:\/\/github\.com\/[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+/.test(body.githubRepoUrl)
+        ? { githubRepoUrl: body.githubRepoUrl.slice(0, 240) }
+        : {}),
+      ...(typeof body.githubBranch === 'string'
+        ? { githubBranch: body.githubBranch.slice(0, 80) }
+        : {}),
+      ...(typeof body.githubPrivate === 'boolean'
+        ? { githubPrivate: body.githubPrivate }
+        : {}),
+      ...(typeof body.githubLastSavedAt === 'string'
+        ? { githubLastSavedAt: body.githubLastSavedAt.slice(0, 60) }
+        : {}),
+      ...(typeof body.hostingerUsername === 'string'
+        ? { hostingerUsername: body.hostingerUsername.slice(0, 64) }
+        : {}),
+      ...(typeof body.hostingerDomain === 'string'
+        ? { hostingerDomain: body.hostingerDomain.slice(0, 120) }
+        : {}),
+      ...(typeof body.hostingerDirectory === 'string'
+        ? { hostingerDirectory: body.hostingerDirectory.slice(0, 120) }
+        : {}),
+      ...(typeof body.hostingerLastDeployedAt === 'string'
+        ? { hostingerLastDeployedAt: body.hostingerLastDeployedAt.slice(0, 60) }
+        : {}),
+      ...(body.hostingerStatus === 'Deployed' || body.hostingerStatus === 'Failed'
+        ? { hostingerStatus: body.hostingerStatus }
+        : {}),
+      ...(typeof body.gate8Approved === 'boolean'
+        ? {
+            gate8Approved: body.gate8Approved,
+            gate8ApprovedAt: body.gate8Approved
+              ? new Date().toLocaleString('en-US', {
+                  month: 'short',
+                  day: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+              : undefined,
+          }
+        : {}),
+      ...(body.lastAgenticRun && typeof body.lastAgenticRun === 'object'
+        ? { lastAgenticRun: body.lastAgenticRun }
+        : {}),
     };
     state.applications[idx] = updated;
     if (body.status && body.status !== existing.status) {
@@ -2605,6 +3878,16 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
         nextStatus === 'Paused' ? 'Application paused' : 'Application status updated',
         `${updated.name} → ${nextStatus}`,
         'route'
+      );
+    }
+    if (
+      typeof body.deployedToPortfolio === 'boolean' &&
+      body.deployedToPortfolio !== Boolean(existing.deployedToPortfolio)
+    ) {
+      logActivity(
+        body.deployedToPortfolio ? 'Deployed to PORTFOLIO' : 'Removed from PORTFOLIO',
+        `${updated.name} · ${updated.code}`,
+        body.deployedToPortfolio ? 'deploy' : 'route'
       );
     }
     persistState();
@@ -2786,6 +4069,847 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
     logActivity('Settings updated', `${state.settings.workspaceName} · ${state.settings.operatorName}`, 'route');
     persistState();
     res.json(state.settings);
+  });
+
+  // API Integrations registry & automatic server-side health checks
+  const SAFE_ENV_VAR_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
+  const ALLOWED_ENV_SUFFIXES = ['_KEY', '_TOKEN', '_SECRET', '_PAT', '_APIKEY'];
+  const VALID_AUTH_SCHEMES = new Set<ApiIntegrationAuthScheme>([
+    'bearer',
+    'x-api-key',
+    'query-key',
+    'none',
+  ]);
+
+  const isValidSecretEnvVarName = (name: string): boolean => {
+    if (!name || name === 'NONE') return true;
+    if (!SAFE_ENV_VAR_RE.test(name)) return false;
+    return ALLOWED_ENV_SUFFIXES.some((suffix) => name.endsWith(suffix));
+  };
+
+  const isPrivateIpAddress = (ip: string): boolean => {
+    const version = net.isIP(ip);
+    if (version === 4) {
+      const parts = ip.split('.').map(Number);
+      const [a, b] = parts;
+      if (a === 0 || a === 10 || a === 127) return true;
+      if (a === 169 && b === 254) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 192 && b === 168) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true;
+      return false;
+    }
+    if (version === 6) {
+      const lower = ip.toLowerCase();
+      if (lower === '::1' || lower === '::') return true;
+      if (lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80')) return true;
+      if (lower.startsWith('::ffff:')) {
+        return isPrivateIpAddress(lower.slice(7));
+      }
+      return false;
+    }
+    return true;
+  };
+
+  const validatePublicHttpsUrl = async (rawUrl: string): Promise<URL | null> => {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl.trim());
+    } catch {
+      return null;
+    }
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+      return null;
+    }
+    if (net.isIP(host)) {
+      return isPrivateIpAddress(host) ? null : parsed;
+    }
+    try {
+      const records = await dns.lookup(host, { all: true });
+      if (records.length === 0) return null;
+      if (records.some((r) => isPrivateIpAddress(r.address))) return null;
+    } catch {
+      return null;
+    }
+    return parsed;
+  };
+
+  const hydrateIntegration = (item: ApiIntegrationRecord): ApiIntegrationRecord => {
+    const configured =
+      item.authScheme === 'none' || !item.envVarName || item.envVarName === 'NONE'
+        ? true
+        : Boolean(process.env[item.envVarName]?.trim());
+    return { ...item, secretConfigured: configured };
+  };
+
+  const runIntegrationHealthCheck = async (
+    item: ApiIntegrationRecord
+  ): Promise<ApiIntegrationRecord> => {
+    const checkedAt = new Date().toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+
+    const needsSecret =
+      item.authScheme !== 'none' && item.envVarName && item.envVarName !== 'NONE';
+    const secretVal = needsSecret ? process.env[item.envVarName]?.trim() || '' : '';
+
+    if (needsSecret && !secretVal) {
+      return {
+        ...item,
+        secretConfigured: false,
+        lastStatus: 'missing-secret',
+        lastHttpStatus: undefined,
+        lastLatencyMs: undefined,
+        lastCheckedAt: checkedAt,
+        lastMessage: `Add ${item.envVarName} in Settings → Secrets`,
+      };
+    }
+
+    const safeUrl = await validatePublicHttpsUrl(item.endpointUrl);
+    if (!safeUrl) {
+      return {
+        ...item,
+        secretConfigured: true,
+        lastStatus: 'error',
+        lastHttpStatus: undefined,
+        lastLatencyMs: undefined,
+        lastCheckedAt: checkedAt,
+        lastMessage: 'Endpoint must be a valid public HTTPS URL',
+      };
+    }
+
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'User-Agent': 'ElFabriX-HealthCheck/1.0',
+    };
+
+    if (item.authScheme === 'bearer' && secretVal) {
+      headers.Authorization = `Bearer ${secretVal}`;
+    } else if (item.authScheme === 'x-api-key' && secretVal) {
+      headers['x-api-key'] = secretVal;
+    } else if (item.authScheme === 'query-key' && secretVal) {
+      safeUrl.searchParams.set('key', secretVal);
+    }
+
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+
+    try {
+      const response = await fetch(safeUrl.toString(), {
+        method: 'GET',
+        headers,
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      const latencyMs = Date.now() - startedAt;
+
+      if (response.status >= 200 && response.status < 300) {
+        return {
+          ...item,
+          secretConfigured: true,
+          lastStatus: 'working',
+          lastHttpStatus: response.status,
+          lastLatencyMs: latencyMs,
+          lastCheckedAt: checkedAt,
+          lastMessage: `Healthy (HTTP ${response.status})`,
+        };
+      }
+
+      if (response.status === 401 || response.status === 403) {
+        return {
+          ...item,
+          secretConfigured: true,
+          lastStatus: 'error',
+          lastHttpStatus: response.status,
+          lastLatencyMs: latencyMs,
+          lastCheckedAt: checkedAt,
+          lastMessage: `Authentication failed (HTTP ${response.status}) — verify ${item.envVarName}`,
+        };
+      }
+
+      return {
+        ...item,
+        secretConfigured: true,
+        lastStatus: 'error',
+        lastHttpStatus: response.status,
+        lastLatencyMs: latencyMs,
+        lastCheckedAt: checkedAt,
+        lastMessage: `Endpoint returned HTTP ${response.status}`,
+      };
+    } catch (err: any) {
+      clearTimeout(timer);
+      const isTimeout = err?.name === 'AbortError';
+      return {
+        ...item,
+        secretConfigured: true,
+        lastStatus: 'error',
+        lastHttpStatus: undefined,
+        lastLatencyMs: Date.now() - startedAt,
+        lastCheckedAt: checkedAt,
+        lastMessage: isTimeout ? 'Health check timed out (7s)' : 'Could not reach endpoint',
+      };
+    }
+  };
+
+  app.get('/api/api-integrations', (_req: Request, res: Response) => {
+    res.json({
+      integrations: state.apiIntegrations.map(hydrateIntegration),
+    });
+  });
+
+  app.post('/api/api-integrations', async (req: Request, res: Response) => {
+    const body = req.body as {
+      name?: unknown;
+      category?: unknown;
+      endpointUrl?: unknown;
+      envVarName?: unknown;
+      authScheme?: unknown;
+      assignedAgentIds?: unknown;
+      autoCheck?: unknown;
+    };
+
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : '';
+    const category =
+      typeof body.category === 'string' && body.category.trim()
+        ? body.category.trim().slice(0, 40)
+        : 'Custom API';
+    const endpointUrl = typeof body.endpointUrl === 'string' ? body.endpointUrl.trim() : '';
+    const rawEnvVar =
+      typeof body.envVarName === 'string' ? body.envVarName.trim().toUpperCase() : '';
+    const authScheme: ApiIntegrationAuthScheme =
+      typeof body.authScheme === 'string' &&
+      VALID_AUTH_SCHEMES.has(body.authScheme as ApiIntegrationAuthScheme)
+        ? (body.authScheme as ApiIntegrationAuthScheme)
+        : 'bearer';
+    const envVarName = authScheme === 'none' ? 'NONE' : rawEnvVar;
+
+    if (!name) {
+      res.status(400).json({ error: 'API name is required.' });
+      return;
+    }
+    if (!isValidSecretEnvVarName(envVarName)) {
+      res.status(400).json({
+        error:
+          'Secret variable name must be UPPER_SNAKE_CASE ending in _KEY, _TOKEN, _SECRET, _PAT, or _APIKEY (e.g. OPENAI_API_KEY).',
+      });
+      return;
+    }
+    const safeUrl = await validatePublicHttpsUrl(endpointUrl);
+    if (!safeUrl) {
+      res.status(400).json({
+        error: 'Provide a valid public HTTPS endpoint URL (no localhost or private IPs).',
+      });
+      return;
+    }
+
+    const assignedAgentIds = Array.isArray(body.assignedAgentIds)
+      ? body.assignedAgentIds
+          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+          .slice(0, 20)
+      : [];
+
+    const draft: ApiIntegrationRecord = {
+      id: `api-${Date.now()}`,
+      name,
+      category,
+      endpointUrl: safeUrl.toString(),
+      envVarName,
+      authScheme,
+      assignedAgentIds,
+      autoCheck: body.autoCheck !== false,
+      lastStatus: 'unchecked',
+    };
+
+    const checked = await runIntegrationHealthCheck(draft);
+    state.apiIntegrations.unshift(checked);
+    logActivity('API integration added', `${checked.name} (${checked.envVarName})`, 'route');
+    persistState();
+    res.status(201).json(checked);
+  });
+
+  app.patch('/api/api-integrations/:id', async (req: Request, res: Response) => {
+    const idx = state.apiIntegrations.findIndex((i) => i.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'API integration not found' });
+      return;
+    }
+    const existing = state.apiIntegrations[idx];
+    const body = req.body as Partial<ApiIntegrationRecord>;
+    const next: ApiIntegrationRecord = {
+      ...existing,
+      ...(typeof body.autoCheck === 'boolean' ? { autoCheck: body.autoCheck } : {}),
+      ...(Array.isArray(body.assignedAgentIds)
+        ? {
+            assignedAgentIds: body.assignedAgentIds
+              .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+              .slice(0, 20),
+          }
+        : {}),
+      ...(typeof body.name === 'string' && body.name.trim()
+        ? { name: body.name.trim().slice(0, 80) }
+        : {}),
+    };
+    state.apiIntegrations[idx] = next;
+    persistState();
+    res.json(hydrateIntegration(next));
+  });
+
+  app.delete('/api/api-integrations/:id', (req: Request, res: Response) => {
+    const idx = state.apiIntegrations.findIndex((i) => i.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'API integration not found' });
+      return;
+    }
+    const [removed] = state.apiIntegrations.splice(idx, 1);
+    logActivity('API integration removed', removed.name, 'alert');
+    persistState();
+    res.json({ ok: true, id: removed.id });
+  });
+
+  app.post('/api/api-integrations/check-all', async (_req: Request, res: Response) => {
+    const results = await Promise.all(
+      state.apiIntegrations.map((item) => runIntegrationHealthCheck(item))
+    );
+    state.apiIntegrations = results;
+    persistState();
+    res.json({ integrations: results.map(hydrateIntegration) });
+  });
+
+  app.post('/api/api-integrations/:id/check', async (req: Request, res: Response) => {
+    const idx = state.apiIntegrations.findIndex((i) => i.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'API integration not found' });
+      return;
+    }
+    const checked = await runIntegrationHealthCheck(state.apiIntegrations[idx]);
+    state.apiIntegrations[idx] = checked;
+    persistState();
+    res.json(checked);
+  });
+
+  // Free LLM API Discovery Agent (Google Search grounding + SSRF-safe live page scraping + workspace auto-registration)
+  const decodeBasicEntities = (input: string): string =>
+    input
+      .replace(/&amp;/gi, '&')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const normalizeHttpsUrlString = (raw: unknown): string => {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return '';
+      return parsed.toString();
+    } catch {
+      return '';
+    }
+  };
+
+  const scrapePublicPageMetadata = async (
+    rawUrl: string
+  ): Promise<{
+    reachable: boolean;
+    httpStatus?: number;
+    title?: string;
+    description?: string;
+  }> => {
+    const safeUrl = await validatePublicHttpsUrl(rawUrl);
+    if (!safeUrl) return { reachable: false };
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const response = await fetch(safeUrl.toString(), {
+        method: 'GET',
+        headers: {
+          Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
+          'User-Agent': 'ElFabriX-FreeLlmAgent/1.0',
+        },
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      const status = response.status;
+      // Treat 2xx and 3xx redirects on public docs pages as reachable without following unvalidated redirects
+      if (status >= 400) {
+        return { reachable: false, httpStatus: status };
+      }
+
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.toLowerCase().includes('text/html') || status >= 300) {
+        return { reachable: true, httpStatus: status };
+      }
+
+      // Read up to 180KB to avoid unbounded memory usage
+      const reader = response.body?.getReader();
+      let html = '';
+      if (reader) {
+        const decoder = new TextDecoder('utf-8');
+        let bytesRead = 0;
+        const maxBytes = 180_000;
+        while (bytesRead < maxBytes) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          bytesRead += value.byteLength;
+          html += decoder.decode(value, { stream: true });
+        }
+        reader.cancel().catch(() => undefined);
+      }
+
+      const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const descMatch =
+        html.match(/<meta[^>]*name=["']description["'][^>]*content=["']([\s\S]*?)["'][^>]*>/i) ||
+        html.match(/<meta[^>]*content=["']([\s\S]*?)["'][^>]*name=["']description["'][^>]*>/i) ||
+        html.match(/<meta[^>]*property=["']og:description["'][^>]*content=["']([\s\S]*?)["'][^>]*>/i);
+
+      const title = titleMatch ? decodeBasicEntities(titleMatch[1]).slice(0, 140) : undefined;
+      const description = descMatch ? decodeBasicEntities(descMatch[1]).slice(0, 260) : undefined;
+
+      return {
+        reachable: true,
+        httpStatus: status,
+        title: title || undefined,
+        description: description || undefined,
+      };
+    } catch {
+      clearTimeout(timer);
+      return { reachable: false };
+    }
+  };
+
+  const normalizeEndpointForDedup = (urlStr: string): string => {
+    try {
+      const u = new URL(urlStr);
+      return `${u.hostname.toLowerCase()}${u.pathname.replace(/\/+$/, '').toLowerCase()}`;
+    } catch {
+      return urlStr.trim().toLowerCase();
+    }
+  };
+
+  const findMatchingIntegration = (
+    discovery: FreeLlmDiscoveryRecord
+  ): ApiIntegrationRecord | undefined => {
+    const targetEndpoint = normalizeEndpointForDedup(discovery.endpointUrl);
+    return state.apiIntegrations.find((item) => {
+      if (discovery.envVarName && discovery.envVarName !== 'NONE' && item.envVarName === discovery.envVarName) {
+        return true;
+      }
+      return normalizeEndpointForDedup(item.endpointUrl) === targetEndpoint;
+    });
+  };
+
+  const hydrateDiscovery = (d: FreeLlmDiscoveryRecord): FreeLlmDiscoveryRecord => {
+    const existing = findMatchingIntegration(d);
+    return {
+      ...d,
+      registeredIntegrationId: existing?.id,
+      registrationStatus: existing ? 'registered' : 'pending',
+    };
+  };
+
+  const normalizeSecretEnvName = (raw: unknown, providerName: string, authScheme: ApiIntegrationAuthScheme): string => {
+    if (authScheme === 'none') return 'NONE';
+    if (typeof raw === 'string') {
+      const cleaned = raw
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_]/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_+|_+$/g, '');
+      if (isValidSecretEnvVarName(cleaned)) return cleaned;
+      if (cleaned && /^[A-Z][A-Z0-9_]{1,40}$/.test(cleaned)) {
+        const suffixed = `${cleaned}_API_KEY`;
+        if (isValidSecretEnvVarName(suffixed)) return suffixed;
+      }
+    }
+    const slug = providerName
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 24);
+    const fallback = `${slug || 'LLM'}_API_KEY`;
+    return isValidSecretEnvVarName(fallback) ? fallback : 'CUSTOM_LLM_API_KEY';
+  };
+
+  const registerDiscoveryToIntegrations = async (
+    discovery: FreeLlmDiscoveryRecord,
+    agentIds?: string[]
+  ): Promise<{ integration: ApiIntegrationRecord | null; alreadyExisted: boolean; error?: string }> => {
+    const existing = findMatchingIntegration(discovery);
+    if (existing) {
+      return { integration: hydrateIntegration(existing), alreadyExisted: true };
+    }
+
+    const safeUrl = await validatePublicHttpsUrl(discovery.endpointUrl);
+    if (!safeUrl) {
+      return {
+        integration: null,
+        alreadyExisted: false,
+        error: `Endpoint for ${discovery.name} is not a valid public HTTPS URL.`,
+      };
+    }
+
+    const envVarName = normalizeSecretEnvName(
+      discovery.envVarName,
+      discovery.provider,
+      discovery.authScheme
+    );
+
+    const assignedAgentIds =
+      Array.isArray(agentIds) && agentIds.length > 0
+        ? agentIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).slice(0, 20)
+        : state.agents.slice(0, 2).map((a) => a.id);
+
+    const draft: ApiIntegrationRecord = {
+      id: `api-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: `${discovery.name}`.slice(0, 80),
+      category: 'Free LLM',
+      endpointUrl: safeUrl.toString(),
+      envVarName,
+      authScheme: discovery.authScheme,
+      assignedAgentIds,
+      autoCheck: true,
+      lastStatus: 'unchecked',
+    };
+
+    const checked = await runIntegrationHealthCheck(draft);
+    state.apiIntegrations.unshift(checked);
+    logActivity(
+      'Free LLM API auto-registered',
+      `${checked.name} (${checked.envVarName})`,
+      'route'
+    );
+    return { integration: checked, alreadyExisted: false };
+  };
+
+  const extractJsonArray = (raw: string): unknown[] | null => {
+    const trimmed = raw.trim();
+    const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
+    try {
+      const parsed = JSON.parse(candidate);
+      if (Array.isArray(parsed)) return parsed;
+      if (parsed && typeof parsed === 'object') {
+        const record = parsed as Record<string, unknown>;
+        if (Array.isArray(record.providers)) return record.providers;
+        if (Array.isArray(record.apis)) return record.apis;
+        if (Array.isArray(record.results)) return record.results;
+        if (Array.isArray(record.discoveries)) return record.discoveries;
+      }
+      return null;
+    } catch {
+      const start = candidate.indexOf('[');
+      const end = candidate.lastIndexOf(']');
+      if (start !== -1 && end > start) {
+        try {
+          const parsed = JSON.parse(candidate.slice(start, end + 1));
+          return Array.isArray(parsed) ? parsed : null;
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    }
+  };
+
+  app.get('/api/free-llm-agent', (_req: Request, res: Response) => {
+    res.json({
+      scannedAt: state.freeLlmLastScannedAt,
+      query: state.freeLlmLastQuery,
+      discoveries: state.freeLlmDiscoveries.map(hydrateDiscovery),
+      sources: state.freeLlmSources,
+    });
+  });
+
+  app.post('/api/free-llm-agent/scan', async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings → Secrets to run live web discovery.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      focus?: unknown;
+      autoRegister?: unknown;
+      assignedAgentIds?: unknown;
+    };
+    const focus = typeof body.focus === 'string' ? body.focus.trim().slice(0, 180) : '';
+    const autoRegister = body.autoRegister !== false;
+    const assignedAgentIds = Array.isArray(body.assignedAgentIds)
+      ? body.assignedAgentIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).slice(0, 20)
+      : undefined;
+
+    const searchPrompt = [
+      'Search the live web for genuine, currently active Large Language Model (LLM) API providers that offer a FREE tier API key (no upfront payment required).',
+      focus ? `Prioritize providers/models focused on: ${focus}.` : 'Cover a diverse set of strong providers (such as Google Gemini AI Studio, Groq, Mistral, OpenRouter free models, Cerebras, SambaNova, Cohere, GitHub Models, Hugging Face Inference, NVIDIA NIM, Cloudflare Workers AI, etc. — only include ones confirmed active via web search).',
+      'Return ONLY a valid JSON array (no markdown commentary) of 6 to 10 entries. Each object must have these exact keys:',
+      '- name (string, e.g. "Groq Free Tier")',
+      '- provider (string, e.g. "Groq")',
+      '- models (array of up to 4 short model ID strings currently available on the free tier)',
+      '- freeTierSummary (string, concise 1-sentence summary of what is free)',
+      '- rateLimitSummary (string, concise rate limit or daily quota if documented, otherwise "Check provider console")',
+      '- endpointUrl (string, official public HTTPS GET models/health endpoint such as https://api.groq.com/openai/v1/models or https://openrouter.ai/api/v1/models)',
+      '- docsUrl (string, official HTTPS documentation URL for API / free tier)',
+      '- signupUrl (string, official HTTPS URL where a developer signs up and generates a free API key)',
+      '- authScheme (one of "bearer", "x-api-key", "query-key", "none")',
+      '- envVarName (string, UPPER_SNAKE_CASE ending in _KEY or _TOKEN, e.g. "GROQ_API_KEY")',
+      'Never include fake endpoints, invented keys, or paid-only providers.',
+    ].join('\n');
+
+    try {
+      const ai = getGeminiClient(apiKey);
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: searchPrompt,
+        tools: [{ type: 'google_search' }],
+        store: false,
+      });
+
+      const rawText = interaction.output_text ?? '';
+      const sourcesMap = new Map<string, { title: string; url: string }>();
+      for (const step of interaction.steps ?? []) {
+        if (step.type === 'model_output') {
+          for (const block of step.content ?? []) {
+            if (block.type === 'text') {
+              for (const ann of block.annotations ?? []) {
+                if (ann.type === 'url_citation' && ann.url) {
+                  const safeCitation = normalizeHttpsUrlString(ann.url);
+                  if (safeCitation && !sourcesMap.has(safeCitation)) {
+                    sourcesMap.set(safeCitation, {
+                      title: typeof ann.title === 'string' && ann.title.trim() ? ann.title.trim().slice(0, 100) : new URL(safeCitation).hostname,
+                      url: safeCitation,
+                    });
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      const groundedSources = Array.from(sourcesMap.values()).slice(0, 16);
+
+      const parsedItems = extractJsonArray(rawText);
+      if (!parsedItems || parsedItems.length === 0) {
+        res.status(502).json({
+          error: 'Web discovery returned an unexpected format. Please try running the scan again.',
+        });
+        return;
+      }
+
+      const discoveredAt = new Date().toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+
+      const candidates: FreeLlmDiscoveryRecord[] = [];
+      const seenKeys = new Set<string>();
+
+      for (const raw of parsedItems.slice(0, 12)) {
+        if (!raw || typeof raw !== 'object') continue;
+        const rec = raw as Record<string, unknown>;
+        const name = typeof rec.name === 'string' ? rec.name.trim().slice(0, 80) : '';
+        const provider = typeof rec.provider === 'string' && rec.provider.trim()
+          ? rec.provider.trim().slice(0, 50)
+          : name.split(' ')[0] || 'LLM Provider';
+        const endpointUrl = normalizeHttpsUrlString(rec.endpointUrl);
+        if (!name || !endpointUrl) continue;
+
+        const dedupKey = normalizeEndpointForDedup(endpointUrl);
+        if (seenKeys.has(dedupKey)) continue;
+        seenKeys.add(dedupKey);
+
+        const safeEndpoint = await validatePublicHttpsUrl(endpointUrl);
+        if (!safeEndpoint) continue;
+
+        const docsUrl = normalizeHttpsUrlString(rec.docsUrl) || safeEndpoint.origin;
+        const signupUrl = normalizeHttpsUrlString(rec.signupUrl) || docsUrl;
+        const authScheme: ApiIntegrationAuthScheme =
+          typeof rec.authScheme === 'string' &&
+          VALID_AUTH_SCHEMES.has(rec.authScheme as ApiIntegrationAuthScheme)
+            ? (rec.authScheme as ApiIntegrationAuthScheme)
+            : 'bearer';
+        const envVarName = normalizeSecretEnvName(rec.envVarName, provider, authScheme);
+        const models = Array.isArray(rec.models)
+          ? rec.models
+              .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+              .map((m) => m.trim().slice(0, 64))
+              .slice(0, 4)
+          : [];
+        const freeTierSummary =
+          typeof rec.freeTierSummary === 'string' && rec.freeTierSummary.trim()
+            ? rec.freeTierSummary.trim().slice(0, 220)
+            : 'Offers a free developer tier — check provider terms.';
+        const rateLimitSummary =
+          typeof rec.rateLimitSummary === 'string' && rec.rateLimitSummary.trim()
+            ? rec.rateLimitSummary.trim().slice(0, 120)
+            : 'Check provider console';
+
+        const matchingSources = groundedSources.filter((src) => {
+          try {
+            const srcHost = new URL(src.url).hostname.replace(/^www\./, '').toLowerCase();
+            const docHost = new URL(docsUrl).hostname.replace(/^www\./, '').toLowerCase();
+            const root = docHost.split('.').slice(-2).join('.');
+            return srcHost.includes(root) || src.title.toLowerCase().includes(provider.toLowerCase());
+          } catch {
+            return false;
+          }
+        });
+
+        candidates.push({
+          id: `free-llm-${dedupKey.replace(/[^a-z0-9]+/g, '-').slice(0, 42)}`,
+          name,
+          provider,
+          models,
+          freeTierSummary,
+          rateLimitSummary,
+          endpointUrl: safeEndpoint.toString(),
+          docsUrl,
+          signupUrl,
+          authScheme,
+          envVarName,
+          sourceUrls: matchingSources.slice(0, 3),
+          discoveredAt,
+        });
+      }
+
+      if (candidates.length === 0) {
+        res.status(502).json({
+          error: 'No valid public HTTPS free LLM API endpoints were verified in this scan. Try again with a broader focus.',
+        });
+        return;
+      }
+
+      // Scrape live public documentation/console metadata (SSRF-safe, bounded)
+      const enriched = await Promise.all(
+        candidates.map(async (item) => {
+          const scraped = await scrapePublicPageMetadata(item.docsUrl);
+          return {
+            ...item,
+            pageReachable: scraped.reachable,
+            pageHttpStatus: scraped.httpStatus,
+            scrapedTitle: scraped.title,
+            scrapedDescription: scraped.description,
+          };
+        })
+      );
+
+      let autoRegisteredCount = 0;
+      if (autoRegister) {
+        for (const item of enriched) {
+          const result = await registerDiscoveryToIntegrations(item, assignedAgentIds);
+          if (result.integration && !result.alreadyExisted) {
+            autoRegisteredCount += 1;
+          }
+        }
+      }
+
+      state.freeLlmDiscoveries = enriched;
+      state.freeLlmLastScannedAt = new Date().toLocaleString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      state.freeLlmLastQuery = focus || 'All free-tier LLM APIs';
+      state.freeLlmSources = groundedSources;
+
+      logActivity(
+        'Free LLM web scan completed',
+        `${enriched.length} free LLM APIs discovered (${autoRegisteredCount} auto-registered)`,
+        'route'
+      );
+      persistState();
+
+      res.json({
+        scannedAt: state.freeLlmLastScannedAt,
+        query: state.freeLlmLastQuery,
+        discoveries: enriched.map(hydrateDiscovery),
+        sources: groundedSources,
+        autoRegisteredCount,
+      });
+    } catch (err: any) {
+      const msg = typeof err?.message === 'string' ? err.message : 'Live web scan failed.';
+      res.status(502).json({
+        error: msg.includes('API_KEY') || msg.includes('403')
+          ? 'Gemini API key error — verify GEMINI_API_KEY in Settings → Secrets.'
+          : 'Could not complete live web discovery right now. Please try again.',
+      });
+    }
+  });
+
+  app.post('/api/free-llm-agent/register', async (req: Request, res: Response) => {
+    const body = req.body as { discoveryId?: unknown; assignedAgentIds?: unknown };
+    const discoveryId = typeof body.discoveryId === 'string' ? body.discoveryId.trim() : '';
+    const discovery = state.freeLlmDiscoveries.find((d) => d.id === discoveryId);
+    if (!discovery) {
+      res.status(404).json({ error: 'Discovered LLM entry not found.' });
+      return;
+    }
+
+    const assignedAgentIds = Array.isArray(body.assignedAgentIds)
+      ? body.assignedAgentIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).slice(0, 20)
+      : undefined;
+
+    const result = await registerDiscoveryToIntegrations(discovery, assignedAgentIds);
+    if (!result.integration) {
+      res.status(400).json({ error: result.error || 'Could not register this LLM API.' });
+      return;
+    }
+    persistState();
+    res.json({
+      integration: result.integration,
+      alreadyExisted: result.alreadyExisted,
+      discovery: hydrateDiscovery(discovery),
+    });
+  });
+
+  app.post('/api/free-llm-agent/register-all', async (req: Request, res: Response) => {
+    const body = req.body as { assignedAgentIds?: unknown };
+    const assignedAgentIds = Array.isArray(body.assignedAgentIds)
+      ? body.assignedAgentIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).slice(0, 20)
+      : undefined;
+
+    let addedCount = 0;
+    for (const discovery of state.freeLlmDiscoveries) {
+      const result = await registerDiscoveryToIntegrations(discovery, assignedAgentIds);
+      if (result.integration && !result.alreadyExisted) {
+        addedCount += 1;
+      }
+    }
+    persistState();
+    res.json({
+      addedCount,
+      discoveries: state.freeLlmDiscoveries.map(hydrateDiscovery),
+    });
+  });
+
+  app.delete('/api/free-llm-agent/:id', (req: Request, res: Response) => {
+    const idx = state.freeLlmDiscoveries.findIndex((d) => d.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Discovered LLM entry not found.' });
+      return;
+    }
+    const [removed] = state.freeLlmDiscoveries.splice(idx, 1);
+    persistState();
+    res.json({ ok: true, id: removed.id });
   });
 
   // ElFabriX Orb: Real AI instruction answering & multi-agent routing

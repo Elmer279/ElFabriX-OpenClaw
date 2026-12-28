@@ -72,7 +72,7 @@ interface AppProjectApplicationViewProps {
     workflowId: string;
     budgetUsd: number;
     dueDate: string;
-    applicationType?: 'single' | 'multi' | 'mobile';
+    applicationType?: 'single' | 'multi' | 'mobile' | 'webapp';
   }) => void;
   onToggleStatus: (id: string) => void;
   onLaunch: (id: string) => void;

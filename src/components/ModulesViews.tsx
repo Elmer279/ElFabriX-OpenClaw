@@ -40,6 +40,8 @@ import type {
   WorkflowPipeline,
 } from '../types';
 import { downloadCsv, downloadJson } from '../utils/export';
+import { ApiIntegrationsPanel } from './ApiIntegrationsPanel';
+import { FreeLlmAgentPanel } from './FreeLlmAgentPanel';
 
 const ALL_ROLES: AgentRole[] = [
   'Orchestrator',
@@ -1366,12 +1368,6 @@ export function MemoryToolsView({
       detail: 'Shared blueprint memory, project scout history, and gate approvals.',
     },
     {
-      title: 'Single-Agent Memory',
-      scope: 'Agent Studio',
-      section: 'agent-application',
-      detail: 'Single-agent specs, hybrid scout discoveries, and verification logs.',
-    },
-    {
       title: 'Mobile App Memory',
       scope: 'App Project Studio',
       section: 'app-application',
@@ -1658,14 +1654,17 @@ export function ProviderDiscoveryView({ settings, onRefresh }: { settings: AppSe
 /* 9. Settings View */
 export function SettingsView({
   settings,
+  agents = [],
   onSave,
   onResetDefaults,
 }: {
   settings: AppSettings;
+  agents?: AgentRecord[];
   onSave: (next: AppSettings) => void;
   onResetDefaults: () => void;
 }) {
   const [draft, setDraft] = useState<AppSettings>(settings);
+  const [integrationsRefreshToken, setIntegrationsRefreshToken] = useState(0);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1673,7 +1672,7 @@ export function SettingsView({
   };
 
   return (
-    <div className="space-y-4 max-w-3xl">
+    <div className="space-y-5 max-w-5xl">
       <SectionHeader
         title="Settings"
         subtitle="Configure OpenClaw workspace identity, concurrency defaults, and alert policies."
@@ -1829,6 +1828,16 @@ export function SettingsView({
           </button>
         </div>
       </form>
+
+      <FreeLlmAgentPanel
+        agents={agents}
+        onIntegrationsChanged={() => setIntegrationsRefreshToken((n) => n + 1)}
+      />
+
+      <ApiIntegrationsPanel
+        agents={agents}
+        refreshToken={integrationsRefreshToken}
+      />
     </div>
   );
 }

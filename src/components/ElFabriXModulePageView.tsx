@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -28,6 +28,7 @@ import {
 } from '../data/elfabrixModuleWorkspaces';
 import type { NavSection } from '../types';
 import { downloadCsv, downloadJson } from '../utils/export';
+import { ElFabriXCalendarView } from './ElFabriXCalendarView';
 
 export function getElFabriXModuleBySection(section: NavSection): TaskModule | undefined {
   if (!section.startsWith('efx-mod-')) return undefined;
@@ -130,6 +131,7 @@ export function ElFabriXModulePageView({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [policySaved, setPolicySaved] = useState(false);
+  const addFormRef = useRef<HTMLFormElement | null>(null);
 
   useEffect(() => {
     try {
@@ -451,6 +453,22 @@ export function ElFabriXModulePageView({
         </div>
       </div>
 
+      {/* Calendar Display for Calendar & Scheduling (Module D) */}
+      {module.code === 'D' && (
+        <ElFabriXCalendarView
+          records={records}
+          onQuickAddForDate={(isoDate) => {
+            setDraftSchedule(`${isoDate} · 09:00 AM`);
+            setAddOpen(true);
+            setAgentNotice(`Ready to add an event on ${isoDate}.`);
+            window.requestAnimationFrame(() => {
+              addFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            });
+          }}
+          onSelectRecord={(rec) => startEdit(rec)}
+        />
+      )}
+
       {/* Users' Input — Agentic Quick Command Composer */}
       <section className="rounded-2xl border border-slate-700/60 bg-[#141E33] p-5 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -491,6 +509,7 @@ export function ElFabriXModulePageView({
       {/* Add Form */}
       {addOpen && (
         <form
+          ref={addFormRef}
           onSubmit={handleAddRecord}
           className="rounded-2xl border border-[#22D3EE]/45 bg-[#141E33] p-5 space-y-3 text-xs"
         >

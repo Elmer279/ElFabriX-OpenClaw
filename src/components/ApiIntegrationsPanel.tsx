@@ -1,0 +1,588 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  Bot,
+  Check,
+  CheckCircle2,
+  Copy,
+  KeyRound,
+  Loader2,
+  Plug,
+  Plus,
+  RefreshCw,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  AgentRecord,
+  ApiIntegrationAuthScheme,
+  ApiIntegrationRecord,
+} from '../types';
+
+interface ApiIntegrationsPanelProps {
+  agents?: AgentRecord[];
+  refreshToken?: number;
+}
+
+const STATUS_BADGE: Record<
+  ApiIntegrationRecord['lastStatus'],
+  { label: string; className: string }
+> = {
+  working: {
+    label: 'Working',
+    className: 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300',
+  },
+  'missing-secret': {
+    label: 'Missing Secret',
+    className: 'bg-amber-500/15 border-amber-400/40 text-amber-200',
+  },
+  error: {
+    label: 'Error',
+    className: 'bg-rose-500/15 border-rose-400/40 text-rose-200',
+  },
+  unchecked: {
+    label: 'Not Checked',
+    className: 'bg-white/[0.06] border-white/15 text-slate-300',
+  },
+};
+
+export function ApiIntegrationsPanel({
+  agents = [],
+  refreshToken = 0,
+}: ApiIntegrationsPanelProps) {
+  const [integrations, setIntegrations] = useState<ApiIntegrationRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [checkingAll, setCheckingAll] = useState(false);
+  const [checkingId, setCheckingId] = useState<string | null>(null);
+  const [autoCheck, setAutoCheck] = useState(true);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [showAdd, setShowAdd] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Add API form
+  const [name, setName] = useState('');
+  const [category, setCategory] = useState('Custom API');
+  const [endpointUrl, setEndpointUrl] = useState('');
+  const [envVarName, setEnvVarName] = useState('');
+  const [authScheme, setAuthScheme] = useState<ApiIntegrationAuthScheme>('bearer');
+  const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>(() =>
+    agents.slice(0, 2).map((a) => a.id)
+  );
+  const [saving, setSaving] = useState(false);
+
+  const loadIntegrations = useCallback(async () => {
+    try {
+      const res = await fetch('/api/api-integrations');
+      if (!res.ok) return;
+      const data = (await res.json()) as { integrations?: ApiIntegrationRecord[] };
+      if (Array.isArray(data.integrations)) {
+        setIntegrations(data.integrations);
+      }
+    } catch {
+      // Keep UI responsive
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const checkAllNow = useCallback(async () => {
+    setCheckingAll(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/api-integrations/check-all', { method: 'POST' });
+      const data = (await res.json()) as {
+        integrations?: ApiIntegrationRecord[];
+        error?: string;
+      };
+      if (!res.ok || !Array.isArray(data.integrations)) {
+        setError(data.error || 'Could not complete health check.');
+        return;
+      }
+      setIntegrations(data.integrations);
+    } catch {
+      setError('Could not reach the API health check service.');
+    } finally {
+      setCheckingAll(false);
+    }
+  }, []);
+
+  // Load and run an immediate automatic health check on mount and when new APIs are registered
+  useEffect(() => {
+    void loadIntegrations().then(() => {
+      void checkAllNow();
+    });
+  }, [loadIntegrations, checkAllNow, refreshToken]);
+
+  // Periodic automatic health check every 60 seconds when enabled
+  useEffect(() => {
+    if (!autoCheck) return;
+    const timer = window.setInterval(() => {
+      void checkAllNow();
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [autoCheck, checkAllNow]);
+
+  const handleCheckOne = async (id: string) => {
+    setCheckingId(id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/api-integrations/${id}/check`, { method: 'POST' });
+      const data = (await res.json()) as ApiIntegrationRecord & { error?: string };
+      if (!res.ok || !data.id) {
+        setError(data.error || 'Health check failed.');
+        return;
+      }
+      setIntegrations((prev) => prev.map((item) => (item.id === id ? data : item)));
+    } catch {
+      setError('Could not reach the API health check service.');
+    } finally {
+      setCheckingId(null);
+    }
+  };
+
+  const handleToggleAgent = async (item: ApiIntegrationRecord, agentId: string) => {
+    const nextIds = item.assignedAgentIds.includes(agentId)
+      ? item.assignedAgentIds.filter((id) => id !== agentId)
+      : [...item.assignedAgentIds, agentId];
+
+    setIntegrations((prev) =>
+      prev.map((row) => (row.id === item.id ? { ...row, assignedAgentIds: nextIds } : row))
+    );
+
+    try {
+      await fetch(`/api/api-integrations/${item.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ assignedAgentIds: nextIds }),
+      });
+    } catch {
+      // Revert only if needed on next load
+    }
+  };
+
+  const handleAddIntegration = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || !endpointUrl.trim() || saving) return;
+    setSaving(true);
+    setError(null);
+
+    try {
+      const res = await fetch('/api/api-integrations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: name.trim(),
+          category: category.trim() || 'Custom API',
+          endpointUrl: endpointUrl.trim(),
+          envVarName: authScheme === 'none' ? 'NONE' : envVarName.trim().toUpperCase(),
+          authScheme,
+          assignedAgentIds: selectedAgentIds,
+          autoCheck: true,
+        }),
+      });
+      const data = (await res.json()) as ApiIntegrationRecord & { error?: string };
+      if (!res.ok || !data.id) {
+        setError(data.error || 'Could not add API integration.');
+        return;
+      }
+      setIntegrations((prev) => [data, ...prev]);
+      setName('');
+      setEndpointUrl('');
+      setEnvVarName('');
+      setShowAdd(false);
+    } catch {
+      setError('Could not reach the API registry service.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setIntegrations((prev) => prev.filter((item) => item.id !== id));
+    try {
+      await fetch(`/api/api-integrations/${id}`, { method: 'DELETE' });
+    } catch {
+      // Keep UI responsive
+    }
+  };
+
+  const copyEnvName = (envName: string) => {
+    navigator.clipboard?.writeText(envName).catch(() => undefined);
+    setCopiedKey(envName);
+    window.setTimeout(() => setCopiedKey(null), 1600);
+  };
+
+  const workingCount = integrations.filter((i) => i.lastStatus === 'working').length;
+  const missingCount = integrations.filter((i) => i.lastStatus === 'missing-secret').length;
+  const errorCount = integrations.filter((i) => i.lastStatus === 'error').length;
+
+  return (
+    <section className="panel-surface rounded-2xl p-6 space-y-5">
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Plug className="w-4 h-4 text-sky-300" />
+            <h2 className="text-base font-bold text-white">API Integrations</h2>
+            <span className="text-xs font-mono text-emerald-300 tabular-nums">
+              {workingCount} Working
+            </span>
+            {missingCount > 0 && (
+              <span className="text-xs font-mono text-amber-300 tabular-nums">
+                · {missingCount} Missing Secret
+              </span>
+            )}
+            {errorCount > 0 && (
+              <span className="text-xs font-mono text-rose-300 tabular-nums">
+                · {errorCount} Error
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-slate-400">
+            Register API endpoints used by your agents with automatic server-side health checks. Paste secret values securely in{' '}
+            <span className="text-sky-300 font-medium">Settings → Secrets</span>.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none px-2.5 py-1.5 rounded-lg bg-[#07122a] border border-white/10">
+            <input
+              type="checkbox"
+              checked={autoCheck}
+              onChange={(e) => setAutoCheck(e.target.checked)}
+              className="accent-sky-400"
+            />
+            <span>Auto-check (60s)</span>
+          </label>
+          <button
+            type="button"
+            onClick={() => void checkAllNow()}
+            disabled={checkingAll}
+            className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 disabled:opacity-50 inline-flex items-center gap-1.5"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${checkingAll ? 'animate-spin' : ''}`} />
+            {checkingAll ? 'Checking…' : 'Check All'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAdd((v) => !v)}
+            className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 inline-flex items-center gap-1.5"
+          >
+            {showAdd ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+            {showAdd ? 'Cancel' : 'Add API'}
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-400/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200 flex items-center gap-2"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* Add API Integration Form */}
+      {showAdd && (
+        <form
+          onSubmit={handleAddIntegration}
+          className="rounded-xl bg-[#07122a]/90 border border-sky-400/30 p-4 space-y-4"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold text-white">Add Agent API Integration</h3>
+            <span className="text-[11px] text-slate-400">
+              Secrets are read from server-side environment variables only
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                Integration Name
+              </label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. OpenAI API or Resend Email"
+                className="w-full h-9 px-3 rounded-lg bg-[#050c1d] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                Category
+              </label>
+              <input
+                type="text"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                placeholder="e.g. LLM, Email, Payments"
+                className="w-full h-9 px-3 rounded-lg bg-[#050c1d] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="md:col-span-2">
+              <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                Health Check / Base Endpoint URL (HTTPS)
+              </label>
+              <input
+                type="url"
+                required
+                value={endpointUrl}
+                onChange={(e) => setEndpointUrl(e.target.value)}
+                placeholder="https://api.example.com/v1/models"
+                className="w-full h-9 px-3 rounded-lg bg-[#050c1d] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-sky-400"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                Auth Scheme
+              </label>
+              <select
+                value={authScheme}
+                onChange={(e) => setAuthScheme(e.target.value as ApiIntegrationAuthScheme)}
+                className="w-full h-9 px-3 rounded-lg bg-[#050c1d] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+              >
+                <option value="bearer">Bearer Token</option>
+                <option value="x-api-key">X-API-Key Header</option>
+                <option value="query-key">Query Param (?key=)</option>
+                <option value="none">No Auth</option>
+              </select>
+            </div>
+          </div>
+
+          {authScheme !== 'none' && (
+            <div>
+              <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                Secret Environment Variable Name (configure its value in Settings → Secrets)
+              </label>
+              <input
+                type="text"
+                required
+                value={envVarName}
+                onChange={(e) => setEnvVarName(e.target.value.toUpperCase())}
+                placeholder="e.g. OPENAI_API_KEY, RESEND_API_KEY, STRIPE_SECRET_KEY"
+                className="w-full h-9 px-3 rounded-lg bg-[#050c1d] border border-white/15 text-xs font-mono text-amber-200 focus:outline-none focus:border-sky-400"
+              />
+            </div>
+          )}
+
+          {agents.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-medium text-slate-300">Assign to Agents</p>
+              <div className="flex flex-wrap gap-1.5">
+                {agents.map((agent) => {
+                  const active = selectedAgentIds.includes(agent.id);
+                  return (
+                    <button
+                      key={agent.id}
+                      type="button"
+                      onClick={() =>
+                        setSelectedAgentIds((prev) =>
+                          prev.includes(agent.id)
+                            ? prev.filter((id) => id !== agent.id)
+                            : [...prev, agent.id]
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
+                        active
+                          ? 'bg-sky-500/20 border-sky-400/45 text-sky-200'
+                          : 'bg-[#050c1d] border-white/10 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {agent.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowAdd(false)}
+              className="px-3.5 py-2 rounded-lg text-xs text-slate-300 hover:text-white"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving || !name.trim() || !endpointUrl.trim()}
+              className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-50 inline-flex items-center gap-1.5"
+            >
+              {saving ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Adding &amp; Checking…
+                </>
+              ) : (
+                <>
+                  <Plus className="w-3.5 h-3.5" />
+                  Add &amp; Run Health Check
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Integrations List */}
+      {loading ? (
+        <div className="py-8 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
+          <Loader2 className="w-4 h-4 animate-spin text-sky-300" />
+          Loading API integrations…
+        </div>
+      ) : integrations.length === 0 ? (
+        <div className="py-8 text-center text-xs text-slate-400">
+          No API integrations added yet. Click <span className="text-sky-300 font-semibold">Add API</span> to connect an endpoint for your agents.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+          {integrations.map((item) => {
+            const badge = STATUS_BADGE[item.lastStatus];
+            const isChecking = checkingId === item.id || checkingAll;
+            return (
+              <article
+                key={item.id}
+                className="rounded-xl bg-[#07122a]/80 border border-white/[0.08] p-4 flex flex-col gap-3"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-bold text-white truncate">{item.name}</h3>
+                      <span className="text-[11px] text-slate-400">{item.category}</span>
+                    </div>
+                    <p className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
+                      {item.endpointUrl}
+                    </p>
+                  </div>
+
+                  <span
+                    className={`px-2.5 py-1 rounded-md border text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 ${badge.className}`}
+                  >
+                    {isChecking ? (
+                      <>
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        Checking
+                      </>
+                    ) : item.lastStatus === 'working' ? (
+                      <>
+                        <CheckCircle2 className="w-3 h-3" />
+                        {badge.label}
+                      </>
+                    ) : (
+                      <>
+                        <Activity className="w-3 h-3" />
+                        {badge.label}
+                      </>
+                    )}
+                  </span>
+                </div>
+
+                {/* Env Var & Health Metrics */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] rounded-lg bg-[#050c1d] border border-white/[0.06] px-3 py-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <KeyRound className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span className="font-mono text-amber-200 truncate">
+                      {item.authScheme === 'none' ? 'No Auth' : item.envVarName}
+                    </span>
+                    {item.authScheme !== 'none' && (
+                      <button
+                        type="button"
+                        onClick={() => copyEnvName(item.envVarName)}
+                        title="Copy secret variable name"
+                        className="text-slate-400 hover:text-white p-0.5"
+                      >
+                        {copiedKey === item.envVarName ? (
+                          <Check className="w-3 h-3 text-emerald-300" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 font-mono text-slate-400 shrink-0">
+                    {typeof item.lastLatencyMs === 'number' && (
+                      <span className="text-sky-300">{item.lastLatencyMs}ms</span>
+                    )}
+                    {item.lastCheckedAt && <span>{item.lastCheckedAt}</span>}
+                  </div>
+                </div>
+
+                {item.lastMessage && (
+                  <p
+                    className={`text-[11px] leading-snug ${
+                      item.lastStatus === 'working'
+                        ? 'text-emerald-300'
+                        : item.lastStatus === 'missing-secret'
+                        ? 'text-amber-200'
+                        : 'text-rose-300'
+                    }`}
+                  >
+                    {item.lastMessage}
+                  </p>
+                )}
+
+                {/* Assigned Agents */}
+                {agents.length > 0 && (
+                  <div className="space-y-1">
+                    <p className="text-[10.5px] text-slate-400 inline-flex items-center gap-1">
+                      <Bot className="w-3 h-3 text-sky-300" />
+                      Used by Agents
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {agents.map((agent) => {
+                        const active = item.assignedAgentIds.includes(agent.id);
+                        return (
+                          <button
+                            key={agent.id}
+                            type="button"
+                            onClick={() => void handleToggleAgent(item, agent.id)}
+                            className={`px-2 py-0.5 rounded text-[10.5px] font-medium border transition-colors ${
+                              active
+                                ? 'bg-sky-500/15 border-sky-400/40 text-sky-200'
+                                : 'bg-[#050c1d] border-white/10 text-slate-500 hover:text-slate-200'
+                            }`}
+                          >
+                            {agent.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-white/[0.06]">
+                  <button
+                    type="button"
+                    disabled={isChecking}
+                    onClick={() => void handleCheckOne(item.id)}
+                    className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 disabled:opacity-50 inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isChecking ? 'animate-spin' : ''}`} />
+                    Check Now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete(item.id)}
+                    aria-label={`Remove ${item.name}`}
+                    className="p-1.5 rounded-md text-slate-400 hover:text-rose-300 hover:bg-rose-500/15"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
