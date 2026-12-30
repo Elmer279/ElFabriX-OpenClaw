@@ -8,7 +8,6 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
-  FilePlus2,
   FileSpreadsheet,
   Loader2,
   Plus,
@@ -17,18 +16,22 @@ import {
   Upload,
 } from 'lucide-react';
 import type { EnvKeyValueRow, EnvSheetConfig } from '../types';
-import {
-  clearAccessToken,
-  getAccessToken,
-  googleSignIn,
-} from '../services/googleAuth';
-import {
-  createEnvSpreadsheet,
-  extractSpreadsheetId,
-  fetchSheetMetadata,
-  readEnvRowsFromSheet,
-  writeEnvRowsToSheet,
-} from '../services/googleSheetsSync';
+
+const SPREADSHEET_ID_RE = /^[a-zA-Z0-9_-]{20,160}$/;
+
+function extractSpreadsheetId(input: string): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  if (SPREADSHEET_ID_RE.test(trimmed)) return trimmed;
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== 'https:' || url.hostname !== 'docs.google.com') return null;
+    const match = url.pathname.match(/\/spreadsheets\/d\/(?:e\/)?([a-zA-Z0-9_-]{20,160})/);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
 
 interface AddApiIntegrationTableProps {
   onClose: () => void;
@@ -43,13 +46,6 @@ interface EditableEnvRow {
   valueMasked: string;
   supabaseSynced?: boolean;
   reveal?: boolean;
-}
-
-interface PendingSheetConfirm {
-  spreadsheetId: string;
-  sheetTitle: string;
-  tabName: string;
-  rowsToWrite: Array<{ no: number; key: string; value: string }>;
 }
 
 function parseCsvLine(line: string): string[] {
@@ -88,18 +84,11 @@ export function AddApiIntegrationTable({ onClose, onSaved }: AddApiIntegrationTa
     spreadsheetUrl: '',
     supabaseSynced: false,
   });
-  const [availableTabs, setAvailableTabs] = useState<string[]>([]);
-  const [sheetsToken, setSheetsToken] = useState<string | null>(() => getAccessToken());
-  const [connectingSheets, setConnectingSheets] = useState(false);
-  const [pullingSheet, setPullingSheet] = useState(false);
-  const [pushingSheet, setPushingSheet] = useState(false);
-  const [creatingSheet, setCreatingSheet] = useState(false);
-  const [pendingConfirm, setPendingConfirm] = useState<PendingSheetConfirm | null>(null);
-
   const [supabaseConfigured, setSupabaseConfigured] = useState(false);
   const [supabaseHost, setSupabaseHost] = useState('Supabase');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [fetchingSheet, setFetchingSheet] = useState(false);
   const [syncingSupabase, setSyncingSupabase] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -164,25 +153,6 @@ export function AddApiIntegrationTable({ onClose, onSaved }: AddApiIntegrationTa
     void loadEnvRows();
   }, [loadEnvRows]);
 
-  const handleConnectGoogleSheets = async () => {
-    setConnectingSheets(true);
-    setError(null);
-    setStatusMessage(null);
-    try {
-      const { accessToken } = await googleSignIn();
-      if (!accessToken) {
-        setError('Google sign-in completed, but Google Sheets permission token was not returned.');
-        return;
-      }
-      setSheetsToken(accessToken);
-      setStatusMessage('Connected to Google Sheets. You can now pull from or sync to your sheet.');
-    } catch {
-      setError('Google sign-in was cancelled or blocked. Allow pop-ups and try again.');
-    } finally {
-      setConnectingSheets(false);
-    }
-  };
-
   const persistRowsAndSyncSupabase = async (
     rowsToPersist: Array<{ no: number; key: string; value: string }>,
     nextConfig: EnvSheetConfig
@@ -227,165 +197,56 @@ export function AddApiIntegrationTable({ onClose, onSaved }: AddApiIntegrationTa
     };
   };
 
-  const handlePullFromGoogleSheet = async () => {
-    const token = sheetsToken || getAccessToken();
-    if (!token) {
-      setError('Please click "Sign in with Google" first to connect Google Sheets.');
+  const handleFetchGoogleSheet = async () => {
+    const urlToFetch = sheetConfig.spreadsheetUrl.trim();
+    if (!extractSpreadsheetId(urlToFetch)) {
+      setError('Paste a valid full Google Sheet URL for "Environment OpenClaw - LLM" first.');
       return;
     }
-    const spreadsheetId = extractSpreadsheetId(sheetConfig.spreadsheetUrl);
-    if (!spreadsheetId) {
-      setError('Paste the full Google Sheet URL for "Environment OpenClaw - LLM" first.');
-      return;
-    }
-
-    setPullingSheet(true);
+    setFetchingSheet(true);
     setError(null);
     setStatusMessage(null);
     try {
-      const meta = await fetchSheetMetadata(token, spreadsheetId);
-      setAvailableTabs(meta.tabs);
-      const resolvedTab = meta.tabs.includes(sheetConfig.tabName.trim())
-        ? sheetConfig.tabName.trim()
-        : meta.tabs[0] || 'LLM';
-      const sheetRows = await readEnvRowsFromSheet(token, spreadsheetId, resolvedTab);
-
-      const nextConfig: EnvSheetConfig = {
-        ...sheetConfig,
-        title: meta.title || sheetConfig.title,
-        tabName: resolvedTab,
+      const res = await fetch('/api/api-integrations/env-rows/fetch-sheet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          spreadsheetUrl: urlToFetch,
+          tabName: sheetConfig.tabName.trim() || 'LLM',
+          title: sheetConfig.title.trim() || 'Environment OpenClaw - LLM',
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        rows?: EnvKeyValueRow[];
+        sheetConfig?: EnvSheetConfig;
+        message?: string;
+        error?: string;
       };
-      setSheetConfig(nextConfig);
-
-      const populated = sheetRows.filter((r) => r.key || r.value);
-      const result = await persistRowsAndSyncSupabase(populated, nextConfig);
-      if (!result.ok) {
-        setError(result.message);
+      if (!res.ok) {
+        if (data.sheetConfig) setSheetConfig(data.sheetConfig);
+        setError(data.error || 'Could not fetch data from Google Sheet.');
         return;
       }
-      const msg = `Synced ${populated.length} row(s) from Google Sheet "${nextConfig.title}" (${resolvedTab}). ${result.message}`;
+      if (Array.isArray(data.rows)) {
+        const hydrated = hydrateRows(data.rows);
+        const maxNo = hydrated.reduce((m, r) => Math.max(m, r.no), 0);
+        hydrated.push({
+          no: maxNo + 1,
+          key: '',
+          value: '',
+          hasSavedValue: false,
+          valueMasked: '',
+        });
+        setRows(hydrated);
+      }
+      if (data.sheetConfig) setSheetConfig(data.sheetConfig);
+      const msg = data.message || 'Fetched and synchronized rows from Google Sheet.';
       setStatusMessage(msg);
       onSaved?.(msg);
-    } catch (err: any) {
-      if (err?.status === 401) {
-        clearAccessToken();
-        setSheetsToken(null);
-      }
-      setError(err?.message || 'Could not read from Google Sheet.');
+    } catch {
+      setError('Could not reach the Google Sheet sync endpoint.');
     } finally {
-      setPullingSheet(false);
-    }
-  };
-
-  const openPushConfirmation = async (
-    rowsToWrite: Array<{ no: number; key: string; value: string }>
-  ) => {
-    const token = sheetsToken || getAccessToken();
-    if (!token) {
-      setError('Please click "Sign in with Google" first to update the Google Sheet.');
-      return;
-    }
-    const spreadsheetId = extractSpreadsheetId(sheetConfig.spreadsheetUrl);
-    if (!spreadsheetId) {
-      setError('Paste the full Google Sheet URL for "Environment OpenClaw - LLM" first.');
-      return;
-    }
-    setError(null);
-    try {
-      const meta = await fetchSheetMetadata(token, spreadsheetId);
-      setAvailableTabs(meta.tabs);
-      const resolvedTab = meta.tabs.includes(sheetConfig.tabName.trim())
-        ? sheetConfig.tabName.trim()
-        : meta.tabs[0] || 'LLM';
-      setPendingConfirm({
-        spreadsheetId,
-        sheetTitle: meta.title || sheetConfig.title,
-        tabName: resolvedTab,
-        rowsToWrite,
-      });
-    } catch (err: any) {
-      if (err?.status === 401) {
-        clearAccessToken();
-        setSheetsToken(null);
-      }
-      setError(err?.message || 'Could not verify target Google Sheet.');
-    }
-  };
-
-  const handleConfirmPushToSheet = async () => {
-    if (!pendingConfirm) return;
-    const token = sheetsToken || getAccessToken();
-    if (!token) {
-      setPendingConfirm(null);
-      setError('Google Sheets session expired. Please sign in with Google again.');
-      return;
-    }
-
-    setPushingSheet(true);
-    setError(null);
-    setStatusMessage(null);
-    try {
-      const res = await writeEnvRowsToSheet(
-        token,
-        pendingConfirm.spreadsheetId,
-        pendingConfirm.tabName,
-        pendingConfirm.rowsToWrite
-      );
-      setStatusMessage(
-        `Updated ${res.updatedRows} row(s) in Google Sheet "${pendingConfirm.sheetTitle}" (${pendingConfirm.tabName}).`
-      );
-      onSaved?.(
-        `Updated Google Sheet "${pendingConfirm.sheetTitle}" (${pendingConfirm.tabName}) with ${res.updatedRows} row(s).`
-      );
-    } catch (err: any) {
-      if (err?.status === 401) {
-        clearAccessToken();
-        setSheetsToken(null);
-      }
-      setError(err?.message || 'Could not update Google Sheet.');
-    } finally {
-      setPushingSheet(false);
-      setPendingConfirm(null);
-    }
-  };
-
-  const handleCreateGoogleSheet = async () => {
-    const token = sheetsToken || getAccessToken();
-    if (!token) {
-      setError('Please click "Sign in with Google" first to create a spreadsheet.');
-      return;
-    }
-    setCreatingSheet(true);
-    setError(null);
-    setStatusMessage(null);
-    try {
-      const populated = rows
-        .filter((r) => r.key.trim().length > 0)
-        .map((r) => ({ no: r.no, key: r.key.trim().toUpperCase(), value: r.value.trim() }));
-      const created = await createEnvSpreadsheet(
-        token,
-        sheetConfig.title.trim() || 'Environment OpenClaw - LLM',
-        sheetConfig.tabName.trim() || 'LLM',
-        populated
-      );
-      const nextConfig: EnvSheetConfig = {
-        ...sheetConfig,
-        spreadsheetUrl: created.spreadsheetUrl,
-        tabName: created.tabName,
-      };
-      setSheetConfig(nextConfig);
-      await persistRowsAndSyncSupabase(populated, nextConfig);
-      setStatusMessage(
-        `Created Google Sheet "${nextConfig.title}" (tab "${created.tabName}") and linked it automatically.`
-      );
-    } catch (err: any) {
-      if (err?.status === 401) {
-        clearAccessToken();
-        setSheetsToken(null);
-      }
-      setError(err?.message || 'Could not create Google Sheet.');
-    } finally {
-      setCreatingSheet(false);
+      setFetchingSheet(false);
     }
   };
 
@@ -429,21 +290,20 @@ export function AddApiIntegrationTable({ onClose, onSaved }: AddApiIntegrationTa
     try {
       const text = await file.text();
       const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-      const parsed: EditableEnvRow[] = [];
-      let startIdx = 0;
-      if (lines.length > 0 && /^no\.?\s*,/i.test(lines[0].trim())) {
-        startIdx = 1;
-      }
-      for (let i = startIdx; i < lines.length; i++) {
+      const byNo = new Map<number, EditableEnvRow>();
+      for (let i = 0; i < lines.length; i++) {
         const line = lines[i].trim();
         if (!line) continue;
         const cols = parseCsvLine(line);
-        const no = Number(cols[0]);
+        const col0 = (cols[0] || '').trim();
+        if (/^no\.?$/i.test(col0)) continue;
+        const noMatch = col0.match(/(\d+)/);
+        const no = noMatch ? Number(noMatch[1]) : NaN;
         if (!Number.isInteger(no) || no < 1 || no > 1000) continue;
         const key = (cols[1] || '').trim().toUpperCase().replace(/[^A-Z0-9_]/g, '');
         const value = (cols[2] || '').trim();
-        if (!key && !value && parsed.length >= 20) continue;
-        parsed.push({
+        if (!key && !value && byNo.size >= 20) continue;
+        byNo.set(no, {
           no,
           key,
           value,
@@ -451,6 +311,7 @@ export function AddApiIntegrationTable({ onClose, onSaved }: AddApiIntegrationTa
           valueMasked: '',
         });
       }
+      const parsed = Array.from(byNo.values()).sort((a, b) => a.no - b.no);
       if (parsed.length === 0) {
         setError('No valid No., Key, Value rows were found in that CSV file.');
         return;
@@ -516,13 +377,6 @@ export function AddApiIntegrationTable({ onClose, onSaved }: AddApiIntegrationTa
       }
       setStatusMessage(result.message);
       onSaved?.(`Saved ${rowsToPersist.length} row(s). ${result.message}`);
-
-      // If Google Sheets is connected and linked, prompt explicit user confirmation before writing
-      const token = sheetsToken || getAccessToken();
-      const spreadsheetId = extractSpreadsheetId(sheetConfig.spreadsheetUrl);
-      if (token && spreadsheetId && rowsToPersist.length > 0) {
-        await openPushConfirmation(rowsToPersist);
-      }
     } catch {
       setError('Could not reach the server to save API integration rows.');
     } finally {
@@ -657,79 +511,39 @@ export function AddApiIntegrationTable({ onClose, onSaved }: AddApiIntegrationTa
         </div>
       </div>
 
-      {/* Google Sheets Auth & Link Bar */}
-      <div className="rounded-lg bg-[#050c1d]/90 border border-white/10 p-3 space-y-3">
+      {/* Google Sheet Connection Bar (No Google Sign-In Required) */}
+      <div className="rounded-lg bg-[#050c1d]/90 border border-white/10 p-3 space-y-2.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             <FileSpreadsheet className="w-4 h-4 text-emerald-300 shrink-0" />
-            <span className="font-semibold text-white">Google Sheets Live Sync</span>
+            <span className="font-semibold text-white">Google Sheet Sync</span>
             <span
               className={`px-2 py-0.5 rounded border text-[10px] font-medium ${
-                sheetsToken
+                sheetConfig.sheetSynced
                   ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
                   : 'bg-white/[0.06] border-white/15 text-slate-300'
               }`}
             >
-              {sheetsToken ? 'Connected' : 'Not Signed In'}
+              {sheetConfig.sheetSynced
+                ? `Synced${sheetConfig.lastSheetSyncedAt ? ` · ${sheetConfig.lastSheetSyncedAt}` : ''}`
+                : 'Ready to Connect'}
             </span>
           </div>
 
-          {!sheetsToken ? (
-            <button
-              type="button"
-              disabled={connectingSheets}
-              onClick={() => void handleConnectGoogleSheets()}
-              className="inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-md bg-white text-[#1f1f1f] hover:bg-slate-100 text-xs font-medium shadow-sm transition-colors disabled:opacity-60 shrink-0"
-            >
-              <svg className="w-4 h-4 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
-                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-                <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-              </svg>
-              <span>{connectingSheets ? 'Connecting…' : 'Sign in with Google'}</span>
-            </button>
-          ) : (
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                disabled={pullingSheet || !isSheetUrlValid}
-                onClick={() => void handlePullFromGoogleSheet()}
-                className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-45 inline-flex items-center gap-1"
-              >
-                <RefreshCw className={`w-3 h-3 ${pullingSheet ? 'animate-spin' : ''}`} />
-                Pull from Sheet
-              </button>
-              <button
-                type="button"
-                disabled={pushingSheet || !isSheetUrlValid}
-                onClick={() => {
-                  const rowsToWrite = rows
-                    .filter((r) => r.key.trim().length > 0 || r.value.trim().length > 0)
-                    .map((r) => ({ no: r.no, key: r.key.trim().toUpperCase(), value: r.value.trim() }));
-                  void openPushConfirmation(rowsToWrite);
-                }}
-                className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-sky-500/15 border border-sky-400/35 text-sky-200 hover:bg-sky-500/25 disabled:opacity-45 inline-flex items-center gap-1"
-              >
-                <CloudUpload className="w-3 h-3" />
-                Push to Sheet
-              </button>
-              <button
-                type="button"
-                disabled={creatingSheet}
-                onClick={() => void handleCreateGoogleSheet()}
-                className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-[#0d1f44] border border-white/15 text-slate-200 hover:bg-white/10 disabled:opacity-45 inline-flex items-center gap-1"
-              >
-                {creatingSheet ? (
-                  <Loader2 className="w-3 h-3 animate-spin" />
-                ) : (
-                  <FilePlus2 className="w-3 h-3" />
-                )}
-                New Sheet
-              </button>
-            </div>
-          )}
+          <button
+            type="button"
+            disabled={fetchingSheet || !isSheetUrlValid}
+            onClick={() => void handleFetchGoogleSheet()}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-[11.5px] font-semibold bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-45 shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${fetchingSheet ? 'animate-spin' : ''}`} />
+            <span>{fetchingSheet ? 'Fetching & Syncing…' : 'Fetch & Sync Sheet'}</span>
+          </button>
         </div>
+
+        <p className="text-[10.5px] text-slate-400">
+          Paste the full URL for <span className="text-slate-200">&ldquo;{sheetConfig.title}&rdquo;</span> (set Share access to <span className="text-slate-200">Anyone with the link can view</span>, or use <span className="text-slate-200">File → Share → Publish to web (CSV)</span>) — no Google sign-in required.
+        </p>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
           <div className="md:col-span-4">
@@ -747,27 +561,13 @@ export function AddApiIntegrationTable({ onClose, onSaved }: AddApiIntegrationTa
             <label className="block text-[10.5px] font-medium text-slate-400 mb-1">
               Tab Name
             </label>
-            {availableTabs.length > 0 ? (
-              <select
-                value={sheetConfig.tabName}
-                onChange={(e) => setSheetConfig((prev) => ({ ...prev, tabName: e.target.value }))}
-                className="w-full h-8 px-2 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-sky-400"
-              >
-                {availableTabs.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                type="text"
-                value={sheetConfig.tabName}
-                onChange={(e) => setSheetConfig((prev) => ({ ...prev, tabName: e.target.value }))}
-                placeholder="LLM"
-                className="w-full h-8 px-2.5 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-sky-400"
-              />
-            )}
+            <input
+              type="text"
+              value={sheetConfig.tabName}
+              onChange={(e) => setSheetConfig((prev) => ({ ...prev, tabName: e.target.value }))}
+              placeholder="LLM"
+              className="w-full h-8 px-2.5 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-sky-400"
+            />
           </div>
           <div className="md:col-span-6">
             <div className="flex items-center justify-between gap-2 mb-1">
@@ -968,67 +768,8 @@ export function AddApiIntegrationTable({ onClose, onSaved }: AddApiIntegrationTa
 
       <p className="text-[10.5px] text-slate-400">
         Values entered here are masked immediately after saving and are never written in plaintext to local JSON files. Automatic Supabase sync targets{' '}
-        <span className="font-mono text-slate-300">public.environment_openclaw_llm</span>. Updating Google Sheets always asks for your confirmation before modifying spreadsheet cells.
+        <span className="font-mono text-slate-300">public.environment_openclaw_llm</span>.
       </p>
-
-      {/* Mandatory Confirmation Modal before modifying Google Sheet */}
-      {pendingConfirm && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="confirm-sheet-sync-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4"
-        >
-          <div className="w-full max-w-md rounded-2xl bg-[#07142e] border border-sky-400/40 shadow-2xl p-5 space-y-4">
-            <div className="space-y-1">
-              <h4
-                id="confirm-sheet-sync-title"
-                className="text-sm font-bold text-white flex items-center gap-2"
-              >
-                <FileSpreadsheet className="w-4 h-4 text-emerald-300" />
-                Update Google Sheet?
-              </h4>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                This will update{' '}
-                <span className="font-semibold text-white">
-                  {pendingConfirm.rowsToWrite.length} row(s)
-                </span>{' '}
-                (<span className="font-mono text-cyan-200">No. | Key | Value</span>) in tab{' '}
-                <span className="font-mono text-emerald-200">{pendingConfirm.tabName}</span> of{' '}
-                <span className="font-semibold text-white">
-                  &ldquo;{pendingConfirm.sheetTitle}&rdquo;
-                </span>
-                .
-              </p>
-            </div>
-            <div className="rounded-lg bg-[#050c1d] border border-white/10 p-3 text-[11px] text-slate-400 space-y-1">
-              <p>Existing cells in rows 1–{Math.max(2, pendingConfirm.rowsToWrite.length + 1)} (columns A–C) will be overwritten with your current table values.</p>
-              <p className="text-amber-200/90">
-                Reminder: avoid storing live production API keys in shared spreadsheets.
-              </p>
-            </div>
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                disabled={pushingSheet}
-                onClick={() => setPendingConfirm(null)}
-                className="px-3.5 py-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-white/10"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={pushingSheet}
-                onClick={() => void handleConfirmPushToSheet()}
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:opacity-50 inline-flex items-center gap-1.5"
-              >
-                {pushingSheet && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Confirm &amp; Update Sheet
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </form>
   );
 }

@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   CloudUpload,
   Copy,
+  Database,
+  FileSpreadsheet,
   KeyRound,
   Loader2,
   Pencil,
@@ -22,6 +24,8 @@ import type {
   AgentRecord,
   ApiIntegrationAuthScheme,
   ApiIntegrationRecord,
+  EnvKeyValueRow,
+  EnvSheetConfig,
 } from '../types';
 import { AddApiIntegrationTable } from './AddApiIntegrationTable';
 
@@ -95,6 +99,15 @@ export function ApiIntegrationsPanel({
   const [showAdd, setShowAdd] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [envRows, setEnvRows] = useState<EnvKeyValueRow[]>([]);
+  const [envSheetConfig, setEnvSheetConfig] = useState<EnvSheetConfig>({
+    title: 'Environment OpenClaw - LLM',
+    tabName: 'LLM',
+    spreadsheetUrl: '',
+    sheetSynced: false,
+    supabaseSynced: false,
+  });
+  const [fetchingEnvSheet, setFetchingEnvSheet] = useState(false);
 
   // Filters
   const [search, setSearch] = useState('');
@@ -166,11 +179,67 @@ export function ApiIntegrationsPanel({
     }
   }, [loadIntegrations]);
 
+  const loadEnvRowsSummary = useCallback(async () => {
+    try {
+      const res = await fetch('/api/api-integrations/env-rows');
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        rows?: EnvKeyValueRow[];
+        sheetConfig?: EnvSheetConfig;
+      };
+      if (Array.isArray(data.rows)) setEnvRows(data.rows);
+      if (data.sheetConfig) setEnvSheetConfig(data.sheetConfig);
+    } catch {
+      // Keep UI responsive
+    }
+  }, []);
+
+  const handleQuickFetchSheet = async () => {
+    if (!envSheetConfig.spreadsheetUrl.trim()) {
+      setShowAdd(true);
+      setError('Paste the full Google Sheet URL for "Environment OpenClaw - LLM" below, then click Fetch & Sync Sheet.');
+      return;
+    }
+    setFetchingEnvSheet(true);
+    setError(null);
+    setSavedNotice(null);
+    try {
+      const res = await fetch('/api/api-integrations/env-rows/fetch-sheet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          spreadsheetUrl: envSheetConfig.spreadsheetUrl,
+          tabName: envSheetConfig.tabName,
+          title: envSheetConfig.title,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        rows?: EnvKeyValueRow[];
+        sheetConfig?: EnvSheetConfig;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        if (data.sheetConfig) setEnvSheetConfig(data.sheetConfig);
+        setError(data.error || 'Could not fetch Google Sheet.');
+        return;
+      }
+      if (Array.isArray(data.rows)) setEnvRows(data.rows);
+      if (data.sheetConfig) setEnvSheetConfig(data.sheetConfig);
+      setSavedNotice(data.message || 'Fetched and synchronized rows from Google Sheet.');
+    } catch {
+      setError('Could not reach the Google Sheet sync endpoint.');
+    } finally {
+      setFetchingEnvSheet(false);
+    }
+  };
+
   useEffect(() => {
+    void loadEnvRowsSummary();
     void loadIntegrations().then(() => {
       void checkAllNow();
     });
-  }, [loadIntegrations, checkAllNow, refreshToken]);
+  }, [loadEnvRowsSummary, loadIntegrations, checkAllNow, refreshToken]);
 
   useEffect(() => {
     if (!autoCheck) return;
@@ -589,6 +658,81 @@ export function ApiIntegrationsPanel({
         </div>
       )}
 
+      {/* Environment OpenClaw - LLM Google Sheet Sync Banner */}
+      <div className="rounded-xl bg-[#061229]/90 border border-emerald-400/25 p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <FileSpreadsheet className="w-4 h-4 text-emerald-300 shrink-0" />
+            <span className="text-xs font-semibold text-white truncate">
+              {envSheetConfig.title} · {envSheetConfig.tabName}
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded border text-[10px] font-medium ${
+                envSheetConfig.sheetSynced
+                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                  : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+              }`}
+            >
+              {envSheetConfig.sheetSynced
+                ? `Sheet Synced${envSheetConfig.lastSheetSyncedAt ? ` · ${envSheetConfig.lastSheetSyncedAt}` : ''}`
+                : envSheetConfig.spreadsheetUrl
+                ? 'Needs Public Share / CSV'
+                : 'Awaiting Full Sheet URL'}
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-medium ${
+                envSheetConfig.supabaseSynced
+                  ? 'bg-sky-500/15 border-sky-400/35 text-sky-200'
+                  : 'bg-white/[0.06] border-white/15 text-slate-300'
+              }`}
+            >
+              <Database className="w-3 h-3" />
+              {envSheetConfig.supabaseSynced ? 'Supabase Synced' : 'Supabase Auto-Sync'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+            {envRows.filter((r) => r.key).length > 0 ? (
+              envRows
+                .filter((r) => r.key)
+                .slice(0, 6)
+                .map((r) => (
+                  <span
+                    key={r.no}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#050c1d] border border-white/10 font-mono text-[10.5px]"
+                  >
+                    <span className="text-slate-500">#{r.no}</span>
+                    <span className="text-amber-200">{r.key}</span>
+                    <span className={r.hasValue ? 'text-emerald-300' : 'text-slate-500'}>
+                      {r.hasValue ? r.valueMasked : 'unset'}
+                    </span>
+                  </span>
+                ))
+            ) : (
+              <span>No keys configured yet. Open the table to link your Google Sheet or import CSV.</span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={fetchingEnvSheet}
+            onClick={() => void handleQuickFetchSheet()}
+            className="px-3 py-1.5 rounded-lg text-[11.5px] font-semibold bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50 inline-flex items-center gap-1.5"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${fetchingEnvSheet ? 'animate-spin' : ''}`} />
+            {fetchingEnvSheet ? 'Syncing…' : envSheetConfig.spreadsheetUrl ? 'Fetch & Sync' : 'Connect Sheet'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAdd((v) => !v)}
+            className="px-3 py-1.5 rounded-lg text-[11.5px] font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10"
+          >
+            {showAdd ? 'Hide Table' : 'Open Table'}
+          </button>
+        </div>
+      </div>
+
       {/* Add API Integration Table (No. | Key | Value) */}
       {showAdd && (
         <AddApiIntegrationTable
@@ -598,6 +742,7 @@ export function ApiIntegrationsPanel({
           }}
           onSaved={(notice) => {
             setSavedNotice(notice);
+            void loadEnvRowsSummary();
           }}
         />
       )}

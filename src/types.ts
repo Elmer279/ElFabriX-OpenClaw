@@ -384,6 +384,10 @@ export interface EnvSheetConfig {
   title: string;
   tabName: string;
   spreadsheetUrl: string;
+  sheetSynced?: boolean;
+  lastSheetSyncedAt?: string;
+  lastSheetSyncMessage?: string;
+  autoSyncSheet?: boolean;
   lastSupabaseSyncedAt?: string;
   lastSupabaseMessage?: string;
   supabaseSynced?: boolean;

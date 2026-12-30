@@ -1336,7 +1336,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add FIRECRAWL_API_KEY in Settings → Secrets"
     },
     {
@@ -1353,7 +1353,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add OLLAMA_API_KEY in Settings → Secrets"
     },
     {
@@ -1370,7 +1370,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add TELEGRAM_BOT_TOKEN in Settings → Secrets"
     },
     {
@@ -1387,7 +1387,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add OPENAI_API_KEY in Settings → Secrets"
     },
     {
@@ -1404,7 +1404,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add ANTHROPIC_API_KEY in Settings → Secrets"
     },
     {
@@ -1420,7 +1420,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add DEEPSEEK_API_KEY in Settings → Secrets"
     },
     {
@@ -1436,7 +1436,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add TOGETHER_API_KEY in Settings → Secrets"
     },
     {
@@ -1452,7 +1452,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add COHERE_API_KEY in Settings → Secrets"
     },
     {
@@ -1468,7 +1468,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add HUGGINGFACE_API_KEY in Settings → Secrets"
     },
     {
@@ -1484,7 +1484,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add RESEND_API_KEY in Settings → Secrets"
     },
     {
@@ -1500,7 +1500,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add STRIPE_SECRET_KEY in Settings → Secrets"
     },
     {
@@ -1518,7 +1518,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add GEMINI_API_KEY in Settings → Secrets"
     },
     {
@@ -1535,7 +1535,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add GITHUB_TOKEN in Settings → Secrets"
     },
     {
@@ -1552,7 +1552,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add HOSTINGER_API_TOKEN in Settings → Secrets"
     },
     {
@@ -1569,7 +1569,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add GROQ_API_KEY in Settings → Secrets"
     },
     {
@@ -1585,7 +1585,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add MISTRAL_API_KEY in Settings → Secrets"
     },
     {
@@ -1601,7 +1601,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add OPENROUTER_API_KEY in Settings → Secrets"
     },
     {
@@ -1619,7 +1619,7 @@
       "autoCheck": true,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Add NVIDIA_NIM_API_KEY in Settings → Secrets"
     },
     {
@@ -1637,7 +1637,7 @@
       "autoCheck": false,
       "lastStatus": "missing-secret",
       "secretConfigured": false,
-      "lastCheckedAt": "08:52:13 PM",
+      "lastCheckedAt": "09:36:05 PM",
       "lastMessage": "Unified API Key: add FREELLMAPI_KEY in Settings → Secrets"
     }
   ],
@@ -1648,17 +1648,61 @@
     {
       "no": 1,
       "key": "GEMINI_API_KEY1",
-      "hasValue": false,
-      "valueMasked": "",
-      "updatedAt": "2026-12-30T20:52:14.459Z",
+      "hasValue": true,
+      "valueMasked": "••••••••jL5Q",
+      "updatedAt": "2026-12-30T21:36:42.872Z",
+      "supabaseSynced": false
+    },
+    {
+      "no": 2,
+      "key": "GEMINI_API_KEY2",
+      "hasValue": true,
+      "valueMasked": "••••••••YUSw",
+      "updatedAt": "2026-12-30T21:36:42.872Z",
+      "supabaseSynced": false
+    },
+    {
+      "no": 3,
+      "key": "GEMINI_API_KEY3",
+      "hasValue": true,
+      "valueMasked": "••••••••j1DA",
+      "updatedAt": "2026-12-30T21:36:42.872Z",
+      "supabaseSynced": false
+    },
+    {
+      "no": 4,
+      "key": "AGNES_API_KEY1",
+      "hasValue": true,
+      "valueMasked": "••••••••0OhH",
+      "updatedAt": "2026-12-30T21:36:42.872Z",
+      "supabaseSynced": false
+    },
+    {
+      "no": 5,
+      "key": "BLAZEAPI_KEY",
+      "hasValue": true,
+      "valueMasked": "••••••••tskl",
+      "updatedAt": "2026-12-30T21:36:42.872Z",
+      "supabaseSynced": false
+    },
+    {
+      "no": 6,
+      "key": "COHERE_API_KEY1",
+      "hasValue": true,
+      "valueMasked": "••••••••61wk",
+      "updatedAt": "2026-12-30T21:36:42.872Z",
       "supabaseSynced": false
     }
   ],
   "envSheetConfig": {
     "title": "Environment OpenClaw - LLM",
     "tabName": "LLM",
-    "spreadsheetUrl": "",
+    "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/15NXKc87QVE-kXrPnx4UX-jlU-xU7n_YNOUGLgM6yUSg/edit",
+    "sheetSynced": true,
+    "autoSyncSheet": true,
     "supabaseSynced": false,
-    "lastSupabaseMessage": "Add SUPABASE_URL and SUPABASE_SECRET_KEY in server environment secrets to enable automatic Supabase sync."
+    "lastSupabaseMessage": "Add SUPABASE_URL and SUPABASE_SECRET_KEY in server environment secrets to enable automatic Supabase sync.",
+    "lastSheetSyncedAt": "09:36 PM",
+    "lastSheetSyncMessage": "Fetched and synchronized 6 row(s) from Google Sheet \"Environment OpenClaw - LLM\" (LLM)."
   }
 }

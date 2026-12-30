@@ -353,6 +353,10 @@ interface ServerState {
     title: string;
     tabName: string;
     spreadsheetUrl: string;
+    sheetSynced?: boolean;
+    lastSheetSyncedAt?: string;
+    lastSheetSyncMessage?: string;
+    autoSyncSheet?: boolean;
     lastSupabaseSyncedAt?: string;
     lastSupabaseMessage?: string;
     supabaseSynced?: boolean;
@@ -381,11 +385,19 @@ function createInitialState(): ServerState {
         hasValue: false,
         valueMasked: '',
       },
+      {
+        no: 2,
+        key: 'GEMINI_API_KEY2',
+        hasValue: false,
+        valueMasked: '',
+      },
     ],
     envSheetConfig: {
       title: 'Environment OpenClaw - LLM',
       tabName: 'LLM',
-      spreadsheetUrl: '',
+      spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/15NXKc87QVE-kXrPnx4UX-jlU-xU7n_YNOUGLgM6yUSg/edit',
+      sheetSynced: false,
+      autoSyncSheet: true,
       supabaseSynced: false,
     },
   };
@@ -4732,10 +4744,14 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
 
   const DEFAULT_REMOTE_STORAGE_URL = 'https://elfabrixopenclaw.site/api/api-integrations';
 
+  const DEFAULT_SUPABASE_URL = 'https://dfvepzojahgpgcrrxvlj.supabase.co';
+  const getSupabaseUrl = (): string =>
+    (process.env.SUPABASE_URL?.trim() || DEFAULT_SUPABASE_URL).replace(/\/+$/, '');
+
   const syncIntegrationToSupabase = async (
     integration: ApiIntegrationRecord
   ): Promise<NonNullable<ApiIntegrationRecord['remoteStorage']>> => {
-    const rawSupabaseUrl = (process.env.SUPABASE_URL?.trim() || '').replace(/\/+$/, '');
+    const rawSupabaseUrl = getSupabaseUrl();
     const supabaseHost = (() => {
       try {
         return new URL(rawSupabaseUrl).host;
@@ -4835,7 +4851,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
   };
 
   const deleteIntegrationFromSupabase = async (id: string): Promise<void> => {
-    const rawSupabaseUrl = (process.env.SUPABASE_URL?.trim() || '').replace(/\/+$/, '');
+    const rawSupabaseUrl = getSupabaseUrl();
     const supabaseKey =
       process.env.SUPABASE_SECRET_KEY?.trim() ||
       process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
@@ -4868,7 +4884,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
   const syncIntegrationToRemoteStorage = async (
     integration: ApiIntegrationRecord
   ): Promise<NonNullable<ApiIntegrationRecord['remoteStorage']>> => {
-    if (process.env.SUPABASE_URL?.trim()) {
+    if (getSupabaseUrl()) {
       return syncIntegrationToSupabase(integration);
     }
 
@@ -5008,7 +5024,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
   const syncEnvRowsToSupabase = async (
     rowsToSync: Array<{ no: number; key: string; value?: string; updated_at: string }>
   ): Promise<{ synced: boolean; target: string; message: string; syncedCount: number }> => {
-    const rawSupabaseUrl = (process.env.SUPABASE_URL?.trim() || '').replace(/\/+$/, '');
+    const rawSupabaseUrl = getSupabaseUrl();
     const supabaseHost = (() => {
       try {
         return rawSupabaseUrl ? new URL(rawSupabaseUrl).host : 'Supabase';
@@ -5024,8 +5040,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       return {
         synced: false,
         target: supabaseHost,
-        message:
-          'Add SUPABASE_URL and SUPABASE_SECRET_KEY in server environment secrets to enable automatic Supabase sync.',
+        message: `Add SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) in server environment secrets to sync automatically with ${supabaseHost}.`,
         syncedCount: 0,
       };
     }
@@ -5110,15 +5125,189 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     }
   };
 
+  const SPREADSHEET_ID_RE = /^[a-zA-Z0-9_-]{20,120}$/;
+
+  const extractGoogleSpreadsheetId = (input: string): string | null => {
+    const trimmed = input.trim();
+    if (!trimmed) return null;
+    if (SPREADSHEET_ID_RE.test(trimmed)) return trimmed;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:' || parsed.hostname !== 'docs.google.com') return null;
+      const match = parsed.pathname.match(/\/spreadsheets\/d\/(?:e\/)?([a-zA-Z0-9_-]{20,160})/);
+      return match ? match[1] : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const isAllowedGoogleSheetRedirectHost = (hostname: string): boolean =>
+    hostname === 'docs.google.com' ||
+    hostname === 'sheets.googleapis.com' ||
+    hostname.endsWith('.googleusercontent.com');
+
+  const fetchGoogleSheetCsvSafe = async (
+    initialUrl: string
+  ): Promise<{ ok: true; text: string } | { ok: false; status: number; message: string }> => {
+    let currentUrl = initialUrl;
+    for (let hop = 0; hop < 4; hop++) {
+      const parsed = new URL(currentUrl);
+      if (parsed.protocol !== 'https:' || !isAllowedGoogleSheetRedirectHost(parsed.hostname)) {
+        return {
+          ok: false,
+          status: 403,
+          message:
+            'Google Sheet appears private (redirected to sign-in). Share the sheet as "Anyone with the link can view" or publish the tab as CSV.',
+        };
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      let response: globalThis.Response;
+      try {
+        response = await fetch(currentUrl, {
+          method: 'GET',
+          headers: { Accept: 'text/csv, text/plain;q=0.9, */*;q=0.1' },
+          redirect: 'manual',
+          signal: controller.signal,
+        });
+      } catch (err) {
+        const isTimeout = err instanceof Error && err.name === 'AbortError';
+        return {
+          ok: false,
+          status: isTimeout ? 504 : 502,
+          message: isTimeout
+            ? 'Fetching Google Sheet timed out (10s).'
+            : 'Could not reach Google Sheets.',
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location) {
+          return {
+            ok: false,
+            status: 403,
+            message: 'Google Sheet redirected without a valid target URL.',
+          };
+        }
+        const resolved = new URL(location, currentUrl);
+        if (resolved.protocol !== 'https:' || !isAllowedGoogleSheetRedirectHost(resolved.hostname)) {
+          return {
+            ok: false,
+            status: 403,
+            message:
+              'Google Sheet is private (requires Google login). Set Share access to "Anyone with the link can view" or File → Share → Publish to web (CSV).',
+          };
+        }
+        currentUrl = resolved.toString();
+        continue;
+      }
+
+      if (!response.ok) {
+        if (response.status === 404) {
+          return {
+            ok: false,
+            status: 404,
+            message:
+              'Google Sheet not found (HTTP 404). Make sure you pasted the full spreadsheet URL, not a truncated link.',
+          };
+        }
+        if (response.status === 401 || response.status === 403) {
+          return {
+            ok: false,
+            status: response.status,
+            message:
+              'Google Sheet is private. Set Share access to "Anyone with the link can view" or File → Share → Publish to web (CSV).',
+          };
+        }
+        return {
+          ok: false,
+          status: response.status,
+          message: `Google Sheets returned HTTP ${response.status}.`,
+        };
+      }
+
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      const text = await response.text();
+      if (contentType.includes('text/html') || /^\s*<!doctype html|^\s*<html/i.test(text)) {
+        return {
+          ok: false,
+          status: 403,
+          message:
+            'Google Sheet returned a login page instead of CSV. Share the sheet as "Anyone with the link can view" or publish it as CSV.',
+        };
+      }
+      return { ok: true, text };
+    }
+
+    return {
+      ok: false,
+      status: 502,
+      message: 'Too many redirects while fetching Google Sheet.',
+    };
+  };
+
+  const parseCsvLineServer = (line: string): string[] => {
+    const result: string[] = [];
+    let current = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        result.push(current);
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    result.push(current);
+    return result.map((c) => c.trim());
+  };
+
+  const parseEnvCsvRows = (
+    csvText: string
+  ): Array<{ no: number; key: string; value: string }> => {
+    const lines = csvText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    const byNo = new Map<number, { no: number; key: string; value: string }>();
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const cols = parseCsvLineServer(line);
+      const col0 = (cols[0] || '').trim();
+      if (/^no\.?$/i.test(col0)) continue;
+      const noMatch = col0.match(/(\d+)/);
+      const no = noMatch ? Number(noMatch[1]) : NaN;
+      if (!Number.isInteger(no) || no < 1 || no > 1000) continue;
+      const key = (cols[1] || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_]/g, '')
+        .slice(0, 64);
+      const value = (cols[2] || '').trim().slice(0, 2000);
+      if (!key && !value) continue;
+      byNo.set(no, { no, key, value });
+    }
+    return Array.from(byNo.values()).sort((a, b) => a.no - b.no);
+  };
+
   app.get('/api/api-integrations/env-rows', (_req: Request, res: Response) => {
+    const rawSupabaseUrl = getSupabaseUrl();
     const supabaseConfigured = Boolean(
-      process.env.SUPABASE_URL?.trim() &&
+      rawSupabaseUrl &&
         (process.env.SUPABASE_SECRET_KEY?.trim() || process.env.SUPABASE_SERVICE_ROLE_KEY?.trim())
     );
     const supabaseHost = (() => {
       try {
-        const u = process.env.SUPABASE_URL?.trim();
-        return u ? new URL(u).host : 'Supabase';
+        return rawSupabaseUrl ? new URL(rawSupabaseUrl).host : 'Supabase';
       } catch {
         return 'Supabase';
       }
@@ -5128,6 +5317,199 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       sheetConfig: state.envSheetConfig,
       supabaseConfigured,
       supabaseHost,
+    });
+  });
+
+  const syncEnvRowsFromGoogleSheet = async (options?: {
+    spreadsheetUrl?: string;
+    tabName?: string;
+    title?: string;
+    autoSyncSheet?: boolean;
+  }): Promise<
+    | {
+        ok: true;
+        fetchedCount: number;
+        message: string;
+        supabaseSync: { synced: boolean; target: string; message: string; syncedCount: number };
+      }
+    | { ok: false; status: number; error: string }
+  > => {
+    const rawUrl = options?.spreadsheetUrl?.trim()
+      ? options.spreadsheetUrl.trim().slice(0, 400)
+      : state.envSheetConfig.spreadsheetUrl;
+    const tabName = options?.tabName?.trim()
+      ? options.tabName.trim().slice(0, 60)
+      : state.envSheetConfig.tabName || 'LLM';
+    const title = options?.title?.trim()
+      ? options.title.trim().slice(0, 120)
+      : state.envSheetConfig.title || 'Environment OpenClaw - LLM';
+
+    const spreadsheetId = extractGoogleSpreadsheetId(rawUrl);
+    if (!spreadsheetId) {
+      return {
+        ok: false,
+        status: 400,
+        error:
+          'Paste a valid full Google Sheet URL (https://docs.google.com/spreadsheets/d/...) or spreadsheet ID for "Environment OpenClaw - LLM".',
+      };
+    }
+
+    const normalizedUrl = rawUrl.startsWith('https://')
+      ? rawUrl
+      : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
+
+    const isPublishedUrl = /\/spreadsheets\/d\/e\//.test(normalizedUrl);
+    let fetchResult: { ok: true; text: string } | { ok: false; status: number; message: string };
+    if (isPublishedUrl) {
+      const pubUrl = new URL(normalizedUrl);
+      pubUrl.searchParams.set('output', 'csv');
+      fetchResult = await fetchGoogleSheetCsvSafe(pubUrl.toString());
+    } else {
+      const gvizUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
+      fetchResult = await fetchGoogleSheetCsvSafe(gvizUrl);
+      if (!fetchResult.ok && fetchResult.status === 404) {
+        const exportUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/export?format=csv`;
+        fetchResult = await fetchGoogleSheetCsvSafe(exportUrl);
+      }
+    }
+
+    if (!fetchResult.ok) {
+      state.envSheetConfig = {
+        ...state.envSheetConfig,
+        title,
+        tabName,
+        spreadsheetUrl: normalizedUrl,
+        sheetSynced: false,
+        lastSheetSyncMessage: fetchResult.message,
+        ...(typeof options?.autoSyncSheet === 'boolean'
+          ? { autoSyncSheet: options.autoSyncSheet }
+          : {}),
+      };
+      persistState();
+      return {
+        ok: false,
+        status: fetchResult.status >= 400 && fetchResult.status < 600 ? fetchResult.status : 502,
+        error: fetchResult.message,
+      };
+    }
+
+    const parsedRows = parseEnvCsvRows(fetchResult.text);
+    if (parsedRows.length === 0) {
+      const emptyMsg = `Connected to "${title}", but no valid No. | Key | Value rows were found in tab "${tabName}".`;
+      state.envSheetConfig = {
+        ...state.envSheetConfig,
+        title,
+        tabName,
+        spreadsheetUrl: normalizedUrl,
+        sheetSynced: false,
+        lastSheetSyncMessage: emptyMsg,
+      };
+      persistState();
+      return { ok: false, status: 422, error: emptyMsg };
+    }
+
+    const nowIso = new Date().toISOString();
+    const existingByNo = new Map(state.envRows.map((r) => [r.no, r]));
+    const nextMap = new Map(existingByNo);
+    const syncPayload: Array<{ no: number; key: string; value?: string; updated_at: string }> = [];
+
+    for (const row of parsedRows) {
+      const prev = existingByNo.get(row.no);
+      if (row.value.length > 0) {
+        runtimeEnvRowValues.set(row.no, row.value);
+      }
+      const effectiveHasValue = row.value.length > 0 || Boolean(prev?.hasValue);
+      const effectiveMask = row.value.length > 0 ? maskEnvValue(row.value) : prev?.valueMasked || '';
+
+      nextMap.set(row.no, {
+        no: row.no,
+        key: row.key || prev?.key || '',
+        hasValue: effectiveHasValue,
+        valueMasked: effectiveMask,
+        updatedAt: nowIso,
+        supabaseSynced: prev?.supabaseSynced ?? false,
+        lastSyncMessage: prev?.lastSyncMessage,
+      });
+
+      if (row.key) {
+        const memVal = runtimeEnvRowValues.get(row.no);
+        syncPayload.push({
+          no: row.no,
+          key: row.key,
+          ...(memVal ? { value: memVal } : {}),
+          updated_at: nowIso,
+        });
+      }
+    }
+
+    const mergedRows = Array.from(nextMap.values()).sort((a, b) => a.no - b.no);
+    const supabaseSync = await syncEnvRowsToSupabase(syncPayload);
+    const syncedNos = new Set(supabaseSync.synced ? syncPayload.map((r) => r.no) : []);
+    state.envRows = mergedRows.map((row) =>
+      syncedNos.has(row.no)
+        ? { ...row, supabaseSynced: true, lastSyncMessage: supabaseSync.message }
+        : row
+    );
+
+    const syncedTime = new Date().toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const sheetMsg = `Fetched and synchronized ${parsedRows.length} row(s) from Google Sheet "${title}" (${tabName}).`;
+    state.envSheetConfig = {
+      ...state.envSheetConfig,
+      title,
+      tabName,
+      spreadsheetUrl: normalizedUrl,
+      sheetSynced: true,
+      lastSheetSyncedAt: syncedTime,
+      lastSheetSyncMessage: sheetMsg,
+      ...(typeof options?.autoSyncSheet === 'boolean'
+        ? { autoSyncSheet: options.autoSyncSheet }
+        : {}),
+      supabaseSynced: supabaseSync.synced,
+      lastSupabaseMessage: supabaseSync.message,
+      ...(supabaseSync.synced ? { lastSupabaseSyncedAt: syncedTime } : {}),
+    };
+    persistState();
+
+    return {
+      ok: true,
+      fetchedCount: parsedRows.length,
+      supabaseSync,
+      message: `${sheetMsg} ${supabaseSync.message}`,
+    };
+  };
+
+  app.post('/api/api-integrations/env-rows/fetch-sheet', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      spreadsheetUrl?: unknown;
+      tabName?: unknown;
+      title?: unknown;
+      autoSyncSheet?: unknown;
+    };
+
+    const result = await syncEnvRowsFromGoogleSheet({
+      spreadsheetUrl: typeof body.spreadsheetUrl === 'string' ? body.spreadsheetUrl : undefined,
+      tabName: typeof body.tabName === 'string' ? body.tabName : undefined,
+      title: typeof body.title === 'string' ? body.title : undefined,
+      autoSyncSheet: typeof body.autoSyncSheet === 'boolean' ? body.autoSyncSheet : undefined,
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({
+        error: result.error,
+        sheetConfig: state.envSheetConfig,
+      });
+      return;
+    }
+
+    res.json({
+      rows: state.envRows,
+      sheetConfig: state.envSheetConfig,
+      supabaseSync: result.supabaseSync,
+      fetchedCount: result.fetchedCount,
+      message: result.message,
     });
   });
 
@@ -5296,7 +5678,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     state.envRows = state.envRows.filter((r) => r.no !== no);
     persistState();
 
-    const rawSupabaseUrl = (process.env.SUPABASE_URL?.trim() || '').replace(/\/+$/, '');
+    const rawSupabaseUrl = getSupabaseUrl();
     const supabaseKey =
       process.env.SUPABASE_SECRET_KEY?.trim() ||
       process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
@@ -6821,7 +7203,7 @@ Response rules:
       { key: 'GOOGLE_DRIVE_SHEETS_CLIENT_SECRET', label: 'Google Sheets & Drive Client Secret', configured: Boolean(process.env.GOOGLE_DRIVE_SHEETS_CLIENT_SECRET?.trim()) },
       { key: 'MY_SECRET_KEY', label: 'DataSphere Secret Key', configured: Boolean(process.env.MY_SECRET_KEY?.trim()) },
       { key: 'OPENCLAW_GATEWAY_TOKEN', label: 'OpenClaw Gateway Token', configured: Boolean(process.env.OPENCLAW_GATEWAY_TOKEN?.trim()) },
-      { key: 'SUPABASE_URL', label: 'Supabase Project URL', configured: Boolean(process.env.SUPABASE_URL?.trim()) },
+      { key: 'SUPABASE_URL', label: 'Supabase Project URL', configured: Boolean(getSupabaseUrl()) },
       { key: 'SUPABASE_PUBLISHABLE_KEY', label: 'Supabase Publishable Key', configured: Boolean(process.env.SUPABASE_PUBLISHABLE_KEY?.trim()) },
       { key: 'SUPABASE_SECRET_KEY', label: 'Supabase Secret Key', configured: Boolean(process.env.SUPABASE_SECRET_KEY?.trim()) },
       { key: 'SUPABASE_SERVICE_ROLE_KEY', label: 'Supabase Service Role Key', configured: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()) },
@@ -6984,6 +7366,12 @@ Response rules:
       .catch((err) => {
         console.warn('Initial API integration health check failed:', err);
       });
+    // Automatically fetch and sync configured Google Sheet into memory on startup
+    if (state.envSheetConfig.spreadsheetUrl && state.envSheetConfig.autoSyncSheet !== false) {
+      void syncEnvRowsFromGoogleSheet().catch((err) => {
+        console.warn('Initial Google Sheet env sync failed:', err);
+      });
+    }
   });
 }
 
