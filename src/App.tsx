@@ -26,6 +26,7 @@ import {
 import { OverviewView } from './components/OverviewView';
 import { ElFabriXCommandCenterView } from './components/ElFabriXCommandCenterView';
 import { InternalChatWorkspaceView } from './components/InternalChatWorkspaceView';
+import { McpNotebookLmView } from './components/McpNotebookLmView';
 import { ElFabriXLaptopManagerView } from './components/ElFabriXLaptopManagerView';
 import { AppProjectApplicationView } from './components/AppProjectApplicationView';
 import { WebAppProjectApplicationView } from './components/WebAppProjectApplicationView';
@@ -911,23 +912,31 @@ export default function App() {
   const isFullPageWorkspace =
     activeSection === 'internal-chat' ||
     activeSection === 'calendar' ||
-    activeSection === 'notes';
+    activeSection === 'notes' ||
+    activeSection === 'mcp-notebooklm';
 
   if (isFullPageWorkspace) {
     return (
       <div className="h-screen w-screen bg-[#050c1d] text-slate-100 overflow-hidden">
-        <InternalChatWorkspaceView
-          initialTab={
-            activeSection === 'calendar'
-              ? 'calendar'
-              : activeSection === 'notes'
-                ? 'notes'
-                : 'chat'
-          }
-          operatorName={settings.operatorName}
-          onBack={() => setActiveSection('elfabrix')}
-          onToast={showToast}
-        />
+        {activeSection === 'mcp-notebooklm' ? (
+          <McpNotebookLmView
+            onBack={() => setActiveSection('elfabrix')}
+            onToast={showToast}
+          />
+        ) : (
+          <InternalChatWorkspaceView
+            initialTab={
+              activeSection === 'calendar'
+                ? 'calendar'
+                : activeSection === 'notes'
+                  ? 'notes'
+                  : 'chat'
+            }
+            operatorName={settings.operatorName}
+            onBack={() => setActiveSection('elfabrix')}
+            onToast={showToast}
+          />
+        )}
         {toast && (
           <div
             role="status"

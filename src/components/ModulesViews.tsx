@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   Database,
   Download,
+  Eye,
+  EyeOff,
   GitBranch,
   KeyRound,
   LogOut,
@@ -1731,6 +1733,7 @@ export function SettingsView({
   const [googleUser, setGoogleUser] = useState<User | null>(() => auth.currentUser);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [showGovIds, setShowGovIds] = useState(false);
 
   useEffect(() => {
     setDraft(settings);
@@ -2029,42 +2032,238 @@ export function SettingsView({
             )}
           </div>
 
-          <form onSubmit={handleSubmit} className="panel-surface rounded-2xl p-6 space-y-5">
+          <form onSubmit={handleSubmit} className="panel-surface rounded-2xl p-6 space-y-6">
             <div>
               <h2 className="text-sm font-semibold text-white">Workspace Identity &amp; Operator Profile</h2>
               <p className="text-[11.5px] text-slate-400 mt-0.5">
                 Update how your workspace and operator identity appear across ElFabriX.
               </p>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-300 mb-1">Workspace Name</label>
-                <input
-                  type="text"
-                  value={draft.workspaceName}
-                  onChange={(e) => setDraft({ ...draft, workspaceName: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Operator Name</label>
-                <input
-                  type="text"
-                  value={draft.operatorName}
-                  onChange={(e) => setDraft({ ...draft, operatorName: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Operator Role</label>
-                <input
-                  type="text"
-                  value={draft.operatorRole}
-                  onChange={(e) => setDraft({ ...draft, operatorRole: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
-                />
+
+            {/* 1. Workspace & Personal Information */}
+            <div className="space-y-3">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-sky-300/90 border-b border-white/[0.08] pb-1.5">
+                1. Personal &amp; Contact Information
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Workspace Name</label>
+                  <input
+                    type="text"
+                    value={draft.workspaceName}
+                    onChange={(e) => setDraft({ ...draft, workspaceName: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Operator Name</label>
+                  <input
+                    type="text"
+                    value={draft.operatorName}
+                    onChange={(e) => setDraft({ ...draft, operatorName: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Operator Role</label>
+                  <input
+                    type="text"
+                    value={draft.operatorRole}
+                    onChange={(e) => setDraft({ ...draft, operatorRole: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Date of Birth</label>
+                  <input
+                    type="date"
+                    value={draft.operatorDateOfBirth || ''}
+                    onChange={(e) => setDraft({ ...draft, operatorDateOfBirth: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400 [color-scheme:dark]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Email</label>
+                  <input
+                    type="email"
+                    maxLength={160}
+                    placeholder="name@example.com"
+                    value={draft.operatorEmail || ''}
+                    onChange={(e) => setDraft({ ...draft, operatorEmail: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Cellphone Number</label>
+                  <input
+                    type="tel"
+                    maxLength={40}
+                    placeholder="+63 9XX XXX XXXX"
+                    value={draft.operatorCellphone || ''}
+                    onChange={(e) => setDraft({ ...draft, operatorCellphone: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Address</label>
+                  <input
+                    type="text"
+                    maxLength={400}
+                    placeholder="House/Unit No., Street, Barangay, City/Municipality, Province"
+                    value={draft.operatorAddress || ''}
+                    onChange={(e) => setDraft({ ...draft, operatorAddress: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
               </div>
             </div>
+
+            {/* 2. Employment Information */}
+            <div className="space-y-3">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-sky-300/90 border-b border-white/[0.08] pb-1.5">
+                2. Employment Information
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Position</label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    placeholder="e.g. Teacher III"
+                    value={draft.operatorPosition || ''}
+                    onChange={(e) => setDraft({ ...draft, operatorPosition: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">DepEd Employee Number</label>
+                  <input
+                    type="text"
+                    maxLength={64}
+                    placeholder="Employee number"
+                    value={draft.operatorDepEdEmployeeNumber || ''}
+                    onChange={(e) =>
+                      setDraft({ ...draft, operatorDepEdEmployeeNumber: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Employer</label>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    placeholder="School / Office / Organization"
+                    value={draft.operatorEmployer || ''}
+                    onChange={(e) => setDraft({ ...draft, operatorEmployer: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Employer Address</label>
+                  <input
+                    type="text"
+                    maxLength={400}
+                    placeholder="Employer complete address"
+                    value={draft.operatorEmployerAddress || ''}
+                    onChange={(e) => setDraft({ ...draft, operatorEmployerAddress: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Government & Statutory IDs */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-1.5">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-sky-300/90">
+                  3. Government &amp; Statutory IDs
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowGovIds((prev) => !prev)}
+                  className="inline-flex items-center gap-1 text-[11px] text-slate-300 hover:text-white transition-colors"
+                >
+                  {showGovIds ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  <span>{showGovIds ? 'Hide IDs' : 'Show IDs'}</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">TIN No.</label>
+                  <input
+                    type={showGovIds ? 'text' : 'password'}
+                    autoComplete="off"
+                    maxLength={64}
+                    placeholder="000-000-000-000"
+                    value={draft.operatorTinNo || ''}
+                    onChange={(e) => setDraft({ ...draft, operatorTinNo: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">SSS No.</label>
+                  <input
+                    type={showGovIds ? 'text' : 'password'}
+                    autoComplete="off"
+                    maxLength={64}
+                    placeholder="00-0000000-0"
+                    value={draft.operatorSssNo || ''}
+                    onChange={(e) => setDraft({ ...draft, operatorSssNo: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">GSIS No.</label>
+                  <input
+                    type={showGovIds ? 'text' : 'password'}
+                    autoComplete="off"
+                    maxLength={64}
+                    placeholder="GSIS BP / CRN number"
+                    value={draft.operatorGsisNo || ''}
+                    onChange={(e) => setDraft({ ...draft, operatorGsisNo: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">UMID No.</label>
+                  <input
+                    type={showGovIds ? 'text' : 'password'}
+                    autoComplete="off"
+                    maxLength={64}
+                    placeholder="0000-0000000-0"
+                    value={draft.operatorUmidNo || ''}
+                    onChange={(e) => setDraft({ ...draft, operatorUmidNo: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">PhilHealth No.</label>
+                  <input
+                    type={showGovIds ? 'text' : 'password'}
+                    autoComplete="off"
+                    maxLength={64}
+                    placeholder="00-000000000-0"
+                    value={draft.operatorPhilHealthNo || ''}
+                    onChange={(e) => setDraft({ ...draft, operatorPhilHealthNo: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Pag-IBIG No.</label>
+                  <input
+                    type={showGovIds ? 'text' : 'password'}
+                    autoComplete="off"
+                    maxLength={64}
+                    placeholder="0000-0000-0000"
+                    value={draft.operatorPagIbigNo || ''}
+                    onChange={(e) => setDraft({ ...draft, operatorPagIbigNo: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+              </div>
+            </div>
+
             <div className="flex justify-end pt-3 border-t border-white/[0.08]">
               <button
                 type="submit"

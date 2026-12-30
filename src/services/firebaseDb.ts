@@ -5,6 +5,7 @@ import {
   getDocFromServer,
   getDocs,
   getFirestore,
+  initializeFirestore,
   limit,
   query,
   serverTimestamp,
@@ -12,19 +13,39 @@ import {
   Timestamp,
   updateDoc,
   where,
+  type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { PersonalAccountRecord, PersonalAccountStatus } from '../types';
 import { app, auth } from './googleAuth';
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createDbInstance(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createDbInstance();
 
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn(
+        'Cloud Firestore could not be reached yet; retrying in the background while keeping local data available.'
+      );
     }
   }
 }
@@ -162,6 +183,7 @@ export async function listConnectedAccounts(uid: string): Promise<PersonalAccoun
         username: typeof data.username === 'string' ? data.username : '',
         hasPassword: data.hasPassword === true,
         accountType: typeof data.accountType === 'string' ? data.accountType : 'Web Account',
+        platform: typeof data.platform === 'string' ? data.platform : '',
         status: data.status === 'Connected' ? 'Connected' : 'Not Connected',
         createdAt: formatDocTimestamp(data.createdAt),
       };
@@ -180,6 +202,7 @@ export async function createConnectedAccount(
     username: string;
     password: string;
     accountType: string;
+    platform?: string;
     status: PersonalAccountStatus;
   }
 ): Promise<PersonalAccountRecord> {
@@ -189,6 +212,7 @@ export async function createConnectedAccount(
   const url = normalizeUrlForSchema(input.url);
   const username = input.username.trim().slice(0, 120);
   const accountType = (input.accountType.trim() || 'Web Account').slice(0, 60);
+  const platform = (input.platform?.trim() || '').slice(0, 60);
   const hasPassword = input.password.length > 0;
   const passwordHash = hasPassword ? await hashOptionalPassword(input.password) : '';
 
@@ -201,6 +225,7 @@ export async function createConnectedAccount(
       hasPassword,
       passwordHash,
       accountType,
+      platform,
       status: input.status,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -212,6 +237,7 @@ export async function createConnectedAccount(
       username,
       hasPassword,
       accountType,
+      platform,
       status: input.status,
       createdAt: new Date().toISOString(),
     };
@@ -263,9 +289,15 @@ export interface WorkspaceNoteRecord {
   title: string;
   content: string;
   tag: string;
+  date?: string;
   pinned: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+function normalizeNoteDate(raw: string | undefined): string {
+  const trimmed = (raw ?? '').trim().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : '';
 }
 
 function calendarCollectionPath(uid: string): string {
@@ -394,6 +426,7 @@ export async function listWorkspaceNotes(uid: string): Promise<WorkspaceNoteReco
           title: typeof d.title === 'string' ? d.title : 'Untitled Note',
           content: typeof d.content === 'string' ? d.content : '',
           tag: typeof d.tag === 'string' ? d.tag : '',
+          date: typeof d.date === 'string' ? normalizeNoteDate(d.date) : '',
           pinned: d.pinned === true,
           createdAt: formatDocTimestamp(d.createdAt),
           updatedAt: formatDocTimestamp(d.updatedAt),
@@ -410,13 +443,14 @@ export async function listWorkspaceNotes(uid: string): Promise<WorkspaceNoteReco
 
 export async function createWorkspaceNote(
   uid: string,
-  input: { title: string; content: string; tag: string; pinned?: boolean }
+  input: { title: string; content: string; tag: string; date?: string; pinned?: boolean }
 ): Promise<WorkspaceNoteRecord> {
   const id = `note-${Date.now()}-${bytesToHex(crypto.getRandomValues(new Uint8Array(6)))}`;
   const path = `${notesCollectionPath(uid)}/${id}`;
   const title = (input.title.trim() || 'Untitled Note').slice(0, 120);
   const content = input.content.slice(0, 10000);
   const tag = input.tag.trim().slice(0, 40);
+  const date = normalizeNoteDate(input.date);
   const pinned = Boolean(input.pinned);
   const nowIso = new Date().toISOString();
   try {
@@ -425,6 +459,7 @@ export async function createWorkspaceNote(
       title,
       content,
       tag,
+      date,
       pinned,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -434,6 +469,7 @@ export async function createWorkspaceNote(
       title,
       content,
       tag,
+      date,
       pinned,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -446,7 +482,7 @@ export async function createWorkspaceNote(
 export async function updateWorkspaceNote(
   uid: string,
   id: string,
-  input: { title: string; content: string; tag: string; pinned: boolean }
+  input: { title: string; content: string; tag: string; date?: string; pinned: boolean }
 ): Promise<void> {
   const path = `${notesCollectionPath(uid)}/${id}`;
   try {
@@ -454,6 +490,7 @@ export async function updateWorkspaceNote(
       title: (input.title.trim() || 'Untitled Note').slice(0, 120),
       content: input.content.slice(0, 10000),
       tag: input.tag.trim().slice(0, 40),
+      date: normalizeNoteDate(input.date),
       pinned: input.pinned,
       updatedAt: serverTimestamp(),
     });

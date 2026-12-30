@@ -4321,7 +4321,50 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         ? { operatorName: body.operatorName.trim() }
         : {}),
       ...(typeof body.operatorRole === 'string'
-        ? { operatorRole: body.operatorRole.trim() }
+        ? { operatorRole: body.operatorRole.trim().slice(0, 120) }
+        : {}),
+      ...(typeof body.operatorAddress === 'string'
+        ? { operatorAddress: body.operatorAddress.trim().slice(0, 400) }
+        : {}),
+      ...(typeof body.operatorCellphone === 'string'
+        ? { operatorCellphone: body.operatorCellphone.trim().slice(0, 40) }
+        : {}),
+      ...(typeof body.operatorEmail === 'string'
+        ? { operatorEmail: body.operatorEmail.trim().slice(0, 160) }
+        : {}),
+      ...(typeof body.operatorDateOfBirth === 'string' &&
+      (!body.operatorDateOfBirth.trim() || /^\d{4}-\d{2}-\d{2}$/.test(body.operatorDateOfBirth.trim()))
+        ? { operatorDateOfBirth: body.operatorDateOfBirth.trim() }
+        : {}),
+      ...(typeof body.operatorPosition === 'string'
+        ? { operatorPosition: body.operatorPosition.trim().slice(0, 120) }
+        : {}),
+      ...(typeof body.operatorEmployer === 'string'
+        ? { operatorEmployer: body.operatorEmployer.trim().slice(0, 200) }
+        : {}),
+      ...(typeof body.operatorEmployerAddress === 'string'
+        ? { operatorEmployerAddress: body.operatorEmployerAddress.trim().slice(0, 400) }
+        : {}),
+      ...(typeof body.operatorDepEdEmployeeNumber === 'string'
+        ? { operatorDepEdEmployeeNumber: body.operatorDepEdEmployeeNumber.trim().slice(0, 64) }
+        : {}),
+      ...(typeof body.operatorTinNo === 'string'
+        ? { operatorTinNo: body.operatorTinNo.trim().slice(0, 64) }
+        : {}),
+      ...(typeof body.operatorSssNo === 'string'
+        ? { operatorSssNo: body.operatorSssNo.trim().slice(0, 64) }
+        : {}),
+      ...(typeof body.operatorGsisNo === 'string'
+        ? { operatorGsisNo: body.operatorGsisNo.trim().slice(0, 64) }
+        : {}),
+      ...(typeof body.operatorUmidNo === 'string'
+        ? { operatorUmidNo: body.operatorUmidNo.trim().slice(0, 64) }
+        : {}),
+      ...(typeof body.operatorPhilHealthNo === 'string'
+        ? { operatorPhilHealthNo: body.operatorPhilHealthNo.trim().slice(0, 64) }
+        : {}),
+      ...(typeof body.operatorPagIbigNo === 'string'
+        ? { operatorPagIbigNo: body.operatorPagIbigNo.trim().slice(0, 64) }
         : {}),
       ...(body.defaultProvider ? { defaultProvider: body.defaultProvider } : {}),
       ...(typeof body.monthlyBudgetUsd === 'number'
@@ -4647,19 +4690,165 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
 
   const DEFAULT_REMOTE_STORAGE_URL = 'https://elfabrixopenclaw.site/api/api-integrations';
 
+  const syncIntegrationToSupabase = async (
+    integration: ApiIntegrationRecord
+  ): Promise<NonNullable<ApiIntegrationRecord['remoteStorage']>> => {
+    const rawSupabaseUrl = (process.env.SUPABASE_URL?.trim() || '').replace(/\/+$/, '');
+    const supabaseHost = (() => {
+      try {
+        return new URL(rawSupabaseUrl).host;
+      } catch {
+        return 'Supabase';
+      }
+    })();
+    const supabaseKey =
+      process.env.SUPABASE_SECRET_KEY?.trim() ||
+      process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+      '';
+    if (!supabaseKey) {
+      return {
+        target: supabaseHost,
+        synced: false,
+        message: 'Add SUPABASE_SECRET_KEY in your server environment / Secrets panel to save entries to Supabase.',
+      };
+    }
+
+    const safeBaseUrl = await validatePublicHttpsUrl(rawSupabaseUrl);
+    if (!safeBaseUrl) {
+      return {
+        target: supabaseHost,
+        synced: false,
+        message: 'Configured SUPABASE_URL must be a valid public HTTPS URL.',
+      };
+    }
+
+    const endpoint = `${safeBaseUrl.origin}/rest/v1/api_integrations?on_conflict=id`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const row = {
+        id: integration.id,
+        name: integration.name,
+        category: integration.category,
+        endpoint_url: integration.endpointUrl || '',
+        env_var_name: integration.envVarName || 'NONE',
+        auth_scheme: integration.authScheme || 'none',
+        assigned_agent_ids: integration.assignedAgentIds || [],
+        auto_check: Boolean(integration.autoCheck),
+        last_status: integration.lastStatus || 'unchecked',
+        last_checked_at: integration.lastCheckedAt || null,
+        last_message: integration.lastMessage || null,
+        updated_at: new Date().toISOString(),
+      };
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
+          Prefer: 'resolution=merge-duplicates,return=minimal',
+        },
+        body: JSON.stringify(row),
+        signal: controller.signal,
+        redirect: 'manual',
+      });
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        const missingTable =
+          response.status === 404 ||
+          errText.includes('PGRST205') ||
+          /relation .*api_integrations.* does not exist/i.test(errText);
+        return {
+          target: safeBaseUrl.host,
+          synced: false,
+          message: missingTable
+            ? 'Create the public.api_integrations table in Supabase, then click Re-sync.'
+            : `Supabase rejected sync (HTTP ${response.status}).`,
+        };
+      }
+
+      return {
+        target: safeBaseUrl.host,
+        synced: true,
+        lastSyncedAt: new Date().toLocaleTimeString('en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        message: `Saved to Supabase (${safeBaseUrl.host}).`,
+      };
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      return {
+        target: safeBaseUrl.host,
+        synced: false,
+        message: isTimeout
+          ? `Sync to Supabase (${safeBaseUrl.host}) timed out (8s).`
+          : `Could not reach Supabase (${safeBaseUrl.host}).`,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const deleteIntegrationFromSupabase = async (id: string): Promise<void> => {
+    const rawSupabaseUrl = (process.env.SUPABASE_URL?.trim() || '').replace(/\/+$/, '');
+    const supabaseKey =
+      process.env.SUPABASE_SECRET_KEY?.trim() ||
+      process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+      '';
+    if (!rawSupabaseUrl || !supabaseKey) return;
+    const safeBaseUrl = await validatePublicHttpsUrl(rawSupabaseUrl);
+    if (!safeBaseUrl) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      await fetch(
+        `${safeBaseUrl.origin}/rest/v1/api_integrations?id=eq.${encodeURIComponent(id)}`,
+        {
+          method: 'DELETE',
+          headers: {
+            apikey: supabaseKey,
+            Authorization: `Bearer ${supabaseKey}`,
+          },
+          signal: controller.signal,
+          redirect: 'manual',
+        }
+      );
+    } catch {
+      // Keep local delete non-blocking if Supabase is temporarily unreachable
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   const syncIntegrationToRemoteStorage = async (
     integration: ApiIntegrationRecord
   ): Promise<NonNullable<ApiIntegrationRecord['remoteStorage']>> => {
-    const rawTargetUrl =
-      process.env.OPENCLAW_STORAGE_SYNC_URL?.trim() || DEFAULT_REMOTE_STORAGE_URL;
+    if (process.env.SUPABASE_URL?.trim()) {
+      return syncIntegrationToSupabase(integration);
+    }
+
+    const rawTargetUrl = process.env.OPENCLAW_STORAGE_SYNC_URL?.trim() || '';
+    const token = process.env.OPENCLAW_GATEWAY_TOKEN?.trim() || '';
+    if (!rawTargetUrl && !token) {
+      return {
+        target: 'Supabase',
+        synced: false,
+        message:
+          'Add SUPABASE_URL and SUPABASE_SECRET_KEY in your server environment / Secrets panel to save API integrations to Supabase.',
+      };
+    }
+
+    const effectiveTargetUrl = rawTargetUrl || DEFAULT_REMOTE_STORAGE_URL;
     const targetHost = (() => {
       try {
-        return new URL(rawTargetUrl).host;
+        return new URL(effectiveTargetUrl).host;
       } catch {
         return 'elfabrixopenclaw.site';
       }
     })();
-    const token = process.env.OPENCLAW_GATEWAY_TOKEN?.trim() || '';
     if (!token) {
       return {
         target: targetHost,
@@ -4667,8 +4856,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         message: `Add OPENCLAW_GATEWAY_TOKEN (and optional OPENCLAW_STORAGE_SYNC_URL) in Settings → Secrets to sync with ${targetHost} storage.`,
       };
     }
-
-    const safeTargetUrl = await validatePublicHttpsUrl(rawTargetUrl);
+    const safeTargetUrl = await validatePublicHttpsUrl(effectiveTargetUrl);
     if (!safeTargetUrl) {
       return {
         target: targetHost,
@@ -5060,12 +5248,17 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         ? { name: body.name.trim().slice(0, 80) }
         : {}),
     };
-    state.apiIntegrations[idx] = next;
+    const remoteStorage = await syncIntegrationToRemoteStorage(next);
+    const syncedNext: ApiIntegrationRecord = {
+      ...next,
+      remoteStorage,
+    };
+    state.apiIntegrations[idx] = syncedNext;
     persistState();
-    res.json(hydrateIntegration(next));
+    res.json(hydrateIntegration(syncedNext));
   });
 
-  app.delete('/api/api-integrations/:id', (req: Request, res: Response) => {
+  app.delete('/api/api-integrations/:id', async (req: Request, res: Response) => {
     const idx = state.apiIntegrations.findIndex((i) => i.id === req.params.id);
     if (idx === -1) {
       res.status(404).json({ error: 'API integration not found' });
@@ -5074,6 +5267,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     const [removed] = state.apiIntegrations.splice(idx, 1);
     logActivity('API integration removed', removed.name, 'alert');
     persistState();
+    await deleteIntegrationFromSupabase(removed.id);
     res.json({ ok: true, id: removed.id });
   });
 
@@ -6145,6 +6339,10 @@ Response rules:
       { key: 'TELEGRAM_BOT_TOKEN', label: 'Telegram Bot Token', configured: Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim()) },
       { key: 'TELEGRAM_CHAT_ID', label: 'Telegram Chat ID', configured: Boolean(process.env.TELEGRAM_CHAT_ID?.trim()) },
       { key: 'OPENCLAW_GATEWAY_TOKEN', label: 'OpenClaw Gateway Token', configured: Boolean(process.env.OPENCLAW_GATEWAY_TOKEN?.trim()) },
+      { key: 'SUPABASE_URL', label: 'Supabase Project URL', configured: Boolean(process.env.SUPABASE_URL?.trim()) },
+      { key: 'SUPABASE_PUBLISHABLE_KEY', label: 'Supabase Publishable Key', configured: Boolean(process.env.SUPABASE_PUBLISHABLE_KEY?.trim()) },
+      { key: 'SUPABASE_SECRET_KEY', label: 'Supabase Secret Key', configured: Boolean(process.env.SUPABASE_SECRET_KEY?.trim()) },
+      { key: 'SUPABASE_JWKS_URL', label: 'Supabase JWKS URL', configured: Boolean(process.env.SUPABASE_JWKS_URL?.trim()) },
     ];
     res.json({ secrets: entries });
   });

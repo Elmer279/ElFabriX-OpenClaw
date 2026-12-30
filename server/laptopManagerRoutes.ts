@@ -13,13 +13,32 @@ import {
   type LaptopTelegramSettings,
 } from '../src/data/laptopManagerData';
 
+interface TelegramPairingState {
+  botUsername: string;
+  botId: string;
+  userId: string;
+  pairingCode: string;
+  pairingApproved: boolean;
+  updatedAt: string;
+}
+
 interface LaptopManagerPersistedState {
   logs: LaptopActivityLog[];
   repairs: LaptopRepairTicket[];
   schedules: LaptopScheduleItem[];
   telegram: LaptopTelegramSettings;
+  telegramPairing: TelegramPairingState;
   approvedDirs: string[];
 }
+
+const DEFAULT_TELEGRAM_PAIRING: TelegramPairingState = {
+  botUsername: '@ElFabriX_bot',
+  botId: '8759432558',
+  userId: '8345352256',
+  pairingCode: 'ALHKDS4V',
+  pairingApproved: false,
+  updatedAt: '',
+};
 
 const VALID_MODULES = new Set<LaptopNavId>([
   'overview',
@@ -85,6 +104,7 @@ export function registerLaptopManagerRoutes(
     repairs: [],
     schedules: DEFAULT_LAPTOP_SCHEDULES,
     telegram: DEFAULT_TELEGRAM_SETTINGS,
+    telegramPairing: DEFAULT_TELEGRAM_PAIRING,
     approvedDirs: ['Downloads', 'Documents', 'Desktop'],
   });
 
@@ -102,6 +122,12 @@ export function registerLaptopManagerRoutes(
         telegram: {
           ...DEFAULT_TELEGRAM_SETTINGS,
           ...(parsed.telegram && typeof parsed.telegram === 'object' ? parsed.telegram : {}),
+        },
+        telegramPairing: {
+          ...DEFAULT_TELEGRAM_PAIRING,
+          ...(parsed.telegramPairing && typeof parsed.telegramPairing === 'object'
+            ? parsed.telegramPairing
+            : {}),
         },
         approvedDirs:
           Array.isArray(parsed.approvedDirs) && parsed.approvedDirs.length > 0
@@ -135,19 +161,27 @@ export function registerLaptopManagerRoutes(
     return record;
   };
 
-  const getTelegramConfig = () => ({
-    botConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim()),
-    chatConfigured: Boolean(process.env.TELEGRAM_CHAT_ID?.trim()),
-  });
+  const getTelegramConfig = () => {
+    const botConfigured = Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim());
+    const envChatId = process.env.TELEGRAM_CHAT_ID?.trim() || '';
+    const pairedUserId = state.telegramPairing.userId.trim();
+    return {
+      botConfigured,
+      chatConfigured: Boolean(envChatId),
+      chatIdSource: envChatId ? 'env' : pairedUserId ? 'pairing' : 'none',
+    };
+  };
 
   app.get('/api/laptop-manager/status', (_req: Request, res: Response) => {
     const tg = getTelegramConfig();
     res.json({
-      telegramConfigured: tg.botConfigured && tg.chatConfigured,
+      telegramConfigured: tg.botConfigured && (tg.chatConfigured || tg.chatIdSource === 'pairing'),
       telegramBotConfigured: tg.botConfigured,
       telegramChatConfigured: tg.chatConfigured,
+      telegramChatIdSource: tg.chatIdSource,
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
       telegramSettings: state.telegram,
+      telegramPairing: state.telegramPairing,
       approvedDirs: state.approvedDirs,
       allowlistCount: LAPTOP_ALLOWLIST_ACTIONS.length,
       counts: {
@@ -383,9 +417,69 @@ export function registerLaptopManagerRoutes(
     res.json({ telegramSettings: state.telegram });
   });
 
+  app.put('/api/laptop-manager/telegram/pairing', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Partial<TelegramPairingState>;
+    const botUsernameRaw =
+      typeof body.botUsername === 'string'
+        ? body.botUsername.trim()
+        : state.telegramPairing.botUsername;
+    const normalizedBot = botUsernameRaw
+      ? botUsernameRaw.startsWith('@')
+        ? botUsernameRaw
+        : `@${botUsernameRaw}`
+      : '';
+    if (normalizedBot && !/^@[a-zA-Z0-9_]{3,64}$/.test(normalizedBot)) {
+      res.status(400).json({ error: 'Bot username must contain only letters, numbers, or underscores.' });
+      return;
+    }
+
+    const botId =
+      typeof body.botId === 'string' ? body.botId.trim() : state.telegramPairing.botId;
+    if (botId && !/^-?\d{1,20}$/.test(botId)) {
+      res.status(400).json({ error: 'Bot ID must be numeric.' });
+      return;
+    }
+
+    const userId =
+      typeof body.userId === 'string' ? body.userId.trim() : state.telegramPairing.userId;
+    if (userId && !/^-?\d{1,20}$/.test(userId)) {
+      res.status(400).json({ error: 'Telegram user ID must be numeric.' });
+      return;
+    }
+
+    const pairingCode =
+      typeof body.pairingCode === 'string'
+        ? body.pairingCode.trim().slice(0, 32)
+        : state.telegramPairing.pairingCode;
+    if (pairingCode && !/^[A-Za-z0-9_-]{1,32}$/.test(pairingCode)) {
+      res.status(400).json({ error: 'Pairing code contains invalid characters.' });
+      return;
+    }
+
+    state.telegramPairing = {
+      botUsername: normalizedBot,
+      botId,
+      userId,
+      pairingCode,
+      pairingApproved: Boolean(body.pairingApproved ?? state.telegramPairing.pairingApproved),
+      updatedAt: new Date().toISOString(),
+    };
+    appendLog({
+      kind: 'telegram',
+      severity: 'info',
+      actor: 'Telegram Bridge',
+      action: `Updated OpenClaw pairing (${normalizedBot || 'Telegram'})`,
+      detail: `User ID: ${userId || 'unset'} · Pairing approved: ${state.telegramPairing.pairingApproved ? 'Yes' : 'Pending'}`,
+      status: 'Completed',
+    });
+    persistState();
+    res.json({ telegramPairing: state.telegramPairing });
+  });
+
   app.post('/api/laptop-manager/telegram/send', async (req: Request, res: Response) => {
     const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim() || '';
-    const chatId = process.env.TELEGRAM_CHAT_ID?.trim() || '';
+    const chatId =
+      process.env.TELEGRAM_CHAT_ID?.trim() || state.telegramPairing.userId.trim() || '';
     const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 3500) : '';
     const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 120) : 'ElFabriX Alert';
 
@@ -400,11 +494,11 @@ export function registerLaptopManagerRoutes(
         severity: 'warning',
         actor: 'Telegram Bridge',
         action: `Notification skipped: ${title}`,
-        detail: 'Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Settings > Secrets to enable live delivery.',
+        detail: 'Set TELEGRAM_BOT_TOKEN (and TELEGRAM_CHAT_ID or paired user ID) in Settings > Secrets to enable live delivery.',
         status: 'Failed',
       });
       res.status(503).json({
-        error: 'Telegram bot is not configured. Add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Settings > Secrets.',
+        error: 'Telegram bot is not configured. Add TELEGRAM_BOT_TOKEN in server environment secrets (and verify TELEGRAM_CHAT_ID).',
       });
       return;
     }

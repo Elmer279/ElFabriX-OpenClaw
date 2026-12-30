@@ -55,6 +55,7 @@ service cloud.firestore {
           'hasPassword',
           'passwordHash',
           'accountType',
+          'platform',
           'status',
           'createdAt',
           'updatedAt'
@@ -84,6 +85,13 @@ service cloud.firestore {
         && data.accountType is string
         && data.accountType.size() >= 1
         && data.accountType.size() <= 60
+        && (
+          !('platform' in data)
+          || (
+            data.platform is string
+            && data.platform.size() <= 60
+          )
+        )
         && data.status is string
         && (data.status == 'Connected' || data.status == 'Not Connected')
         && data.createdAt is timestamp
@@ -154,6 +162,7 @@ service cloud.firestore {
           'title',
           'content',
           'tag',
+          'date',
           'pinned',
           'createdAt',
           'updatedAt'
@@ -169,6 +178,14 @@ service cloud.firestore {
         && data.content.size() <= 10000
         && data.tag is string
         && data.tag.size() <= 40
+        && (
+          !('date' in data)
+          || (
+            data.date is string
+            && data.date.size() <= 10
+            && data.date.matches('^(|\\d{4}-\\d{2}-\\d{2})$')
+          )
+        )
         && data.pinned is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -214,6 +231,7 @@ service cloud.firestore {
             'hasPassword',
             'passwordHash',
             'accountType',
+            'platform',
             'status',
             'updatedAt'
           ])
@@ -314,6 +332,7 @@ service cloud.firestore {
             'title',
             'content',
             'tag',
+            'date',
             'pinned',
             'updatedAt'
           ])

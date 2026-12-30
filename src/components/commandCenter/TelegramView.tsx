@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Copy,
+  ExternalLink,
   Lock,
   RefreshCw,
   Send,
@@ -24,11 +27,22 @@ interface TelegramSettings {
   allowAuthorizedCommands: boolean;
 }
 
+interface TelegramPairingState {
+  botUsername: string;
+  botId: string;
+  userId: string;
+  pairingCode: string;
+  pairingApproved: boolean;
+  updatedAt?: string;
+}
+
 interface TelegramStatusPayload {
   telegramConfigured: boolean;
   telegramBotConfigured: boolean;
   telegramChatConfigured: boolean;
+  telegramChatIdSource?: 'env' | 'pairing' | 'none';
   telegramSettings: TelegramSettings;
+  telegramPairing?: TelegramPairingState;
 }
 
 interface LogEntry {
@@ -51,9 +65,20 @@ const DEFAULT_SETTINGS: TelegramSettings = {
   allowAuthorizedCommands: false,
 };
 
-export function TelegramView({ onNavigate }: TelegramViewProps) {
+const DEFAULT_PAIRING: TelegramPairingState = {
+  botUsername: '@ElFabriX_bot',
+  botId: '8759432558',
+  userId: '8345352256',
+  pairingCode: 'ALHKDS4V',
+  pairingApproved: false,
+};
+
+export function TelegramView({ onNavigate: _onNavigate }: TelegramViewProps) {
   const [status, setStatus] = useState<TelegramStatusPayload | null>(null);
   const [settings, setSettings] = useState<TelegramSettings>(DEFAULT_SETTINGS);
+  const [pairing, setPairing] = useState<TelegramPairingState>(DEFAULT_PAIRING);
+  const [isSavingPairing, setIsSavingPairing] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [testTitle, setTestTitle] = useState('ElFabriX Command Center Check');
   const [testMessage, setTestMessage] = useState('Diagnostic test notification from ElFabriX Command Center.');
@@ -74,6 +99,7 @@ export function TelegramView({ onNavigate }: TelegramViewProps) {
         const sData = (await statusRes.json()) as TelegramStatusPayload;
         setStatus(sData);
         if (sData.telegramSettings) setSettings(sData.telegramSettings);
+        if (sData.telegramPairing) setPairing(sData.telegramPairing);
       }
       if (logsRes.ok) {
         const lData = (await logsRes.json()) as { logs?: LogEntry[] };
@@ -111,6 +137,47 @@ export function TelegramView({ onNavigate }: TelegramViewProps) {
       setIsSaving(false);
     }
   };
+
+  const handleCopy = (key: string, value: string) => {
+    navigator.clipboard?.writeText(value).catch(() => undefined);
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey(null), 1500);
+  };
+
+  const handleSavePairing = async (e?: React.FormEvent, nextApproved?: boolean) => {
+    e?.preventDefault();
+    const payload: TelegramPairingState = {
+      ...pairing,
+      pairingApproved: nextApproved ?? pairing.pairingApproved,
+    };
+    setIsSavingPairing(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/laptop-manager/telegram/pairing', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        telegramPairing?: TelegramPairingState;
+        error?: string;
+      };
+      if (!res.ok || !data.telegramPairing) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      setPairing(data.telegramPairing);
+      setFeedback({ ok: true, text: 'OpenClaw Telegram pairing details saved on server.' });
+      await loadData();
+    } catch (err: any) {
+      setFeedback({ ok: false, text: err?.message || 'Failed to save pairing details.' });
+    } finally {
+      setIsSavingPairing(false);
+    }
+  };
+
+  const approvalCommand = pairing.pairingCode.trim()
+    ? `openclaw pairing approve telegram ${pairing.pairingCode.trim()}`
+    : 'openclaw pairing approve telegram <CODE>';
 
   const handleSendTest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -196,7 +263,13 @@ export function TelegramView({ onNavigate }: TelegramViewProps) {
         <div className="panel-surface rounded-2xl p-4 space-y-1">
           <p className="text-[11px] font-mono uppercase text-slate-400">TELEGRAM_CHAT_ID</p>
           <p className="text-sm font-semibold text-white">
-            {status === null ? 'Unknown' : status.telegramChatConfigured ? 'Present (Server-Side)' : 'Not Configured'}
+            {status === null
+              ? 'Unknown'
+              : status.telegramChatConfigured
+              ? 'Present (Server-Side)'
+              : status.telegramChatIdSource === 'pairing'
+              ? `Paired (${pairing.userId})`
+              : 'Not Configured'}
           </p>
           <p className="text-[11px] text-slate-400">Authorized target chat ID for outbound operational alerts.</p>
         </div>
@@ -208,6 +281,137 @@ export function TelegramView({ onNavigate }: TelegramViewProps) {
           <p className="text-[11px] text-slate-400">No bot token fields or localStorage storage in the UI.</p>
         </div>
       </div>
+
+      {/* OpenClaw Bot Pairing */}
+      <section className="panel-surface rounded-2xl p-5 space-y-4 border border-cyan-400/20">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold text-white">
+                OpenClaw Telegram Pairing ({pairing.botUsername || '@ElFabriX_bot'})
+              </h2>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border ${
+                  pairing.pairingApproved
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
+                    : 'bg-amber-500/15 text-amber-200 border-amber-400/35'
+                }`}
+              >
+                {pairing.pairingApproved ? 'Approved on Host' : 'Pending Host Approval'}
+              </span>
+            </div>
+            <p className="text-[11.5px] text-slate-400">
+              Non-secret bot and pairing identifiers linked to your workspace. Bot tokens stay strictly in server environment secrets.
+            </p>
+          </div>
+          {pairing.botUsername && (
+            <a
+              href={`https://t.me/${pairing.botUsername.replace(/^@/, '')}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#0e1f44] border border-sky-400/35 text-sky-200 hover:bg-sky-500/15 shrink-0"
+            >
+              <span>Open {pairing.botUsername}</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          )}
+        </div>
+
+        <form onSubmit={(e) => void handleSavePairing(e)} className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label className="block text-[11px] font-medium text-slate-300 mb-1">Bot Username</label>
+            <input
+              type="text"
+              value={pairing.botUsername}
+              onChange={(e) => setPairing({ ...pairing, botUsername: e.target.value })}
+              placeholder="@ElFabriX_bot"
+              className="w-full h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-cyan-400/70"
+            />
+          </div>
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-[11px] font-medium text-slate-300">Telegram User ID (Chat ID)</label>
+              <button
+                type="button"
+                onClick={() => handleCopy('userId', pairing.userId)}
+                className="inline-flex items-center gap-1 text-[10px] text-cyan-300 hover:text-cyan-200"
+              >
+                {copiedKey === 'userId' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                {copiedKey === 'userId' ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <input
+              type="text"
+              value={pairing.userId}
+              onChange={(e) => setPairing({ ...pairing, userId: e.target.value })}
+              placeholder="8345352256"
+              className="w-full h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-cyan-400/70"
+            />
+          </div>
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-[11px] font-medium text-slate-300">Pairing Code</label>
+              <button
+                type="button"
+                onClick={() => handleCopy('code', pairing.pairingCode)}
+                className="inline-flex items-center gap-1 text-[10px] text-cyan-300 hover:text-cyan-200"
+              >
+                {copiedKey === 'code' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                {copiedKey === 'code' ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <input
+              type="text"
+              value={pairing.pairingCode}
+              onChange={(e) => setPairing({ ...pairing, pairingCode: e.target.value })}
+              placeholder="ALHKDS4V"
+              className="w-full h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-cyan-400/70"
+            />
+          </div>
+
+          <div className="md:col-span-3 rounded-xl bg-[#050c1d] border border-white/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-[10.5px] text-slate-400">
+                Run this on the machine hosting your OpenClaw gateway to approve pairing:
+              </p>
+              <code className="block text-xs font-mono text-cyan-200 break-all">
+                {approvalCommand}
+              </code>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleCopy('cmd', approvalCommand)}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-[#0e1f44] border border-sky-400/35 text-sky-200 hover:bg-sky-500/15 shrink-0"
+            >
+              {copiedKey === 'cmd' ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedKey === 'cmd' ? 'Copied' : 'Copy Command'}</span>
+            </button>
+          </div>
+
+          <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-2 pt-1">
+            <p className="text-[11px] text-amber-200/90">
+              Security reminder: rotate your bot token via <span className="font-mono">@BotFather</span> if it ever appeared in a screenshot, and set <span className="font-mono">TELEGRAM_BOT_TOKEN</span> only in server environment secrets.
+            </p>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={isSavingPairing}
+                onClick={() => void handleSavePairing(undefined, !pairing.pairingApproved)}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium border border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/15 disabled:opacity-50"
+              >
+                {pairing.pairingApproved ? 'Mark Pending' : 'Mark Approved on Host'}
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingPairing}
+                className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+              >
+                {isSavingPairing ? 'Saving…' : 'Save Pairing Details'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </section>
 
       {/* Main Split: Test Sender + Policy Controls */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

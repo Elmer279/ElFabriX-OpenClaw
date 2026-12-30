@@ -68,6 +68,139 @@ function inferAccountType(name: string, url: string): string {
   return 'Web Account';
 }
 
+const KNOWN_PLATFORMS: Array<[RegExp, string]> = [
+  [/\bgithub\b/, 'GitHub'],
+  [/\bgitlab\b/, 'GitLab'],
+  [/\bbitbucket\b/, 'Bitbucket'],
+  [/\bcodeberg\b/, 'Codeberg'],
+  [/\bgitea\b/, 'Gitea'],
+  [/\bconsole\.firebase\.google|\bfirebase\b/, 'Firebase'],
+  [/\bconsole\.cloud\.google|\bgcp\b|\bgoogle cloud\b/, 'Google Cloud'],
+  [/\bdrive\.google\b|\bgoogle drive\b/, 'Google Drive'],
+  [/\bsheets\.google\b|\bgoogle sheets?\b/, 'Google Sheets'],
+  [/\bdocs\.google\b|\bgoogle docs?\b/, 'Google Docs'],
+  [/\bcalendar\.google\b|\bgoogle calendar\b/, 'Google Calendar'],
+  [/\bgmail\b|\bmail\.google\b/, 'Gmail'],
+  [/\bnotebooklm\b/, 'Notebook LM'],
+  [/\bgoogle workspace\b/, 'Google Workspace'],
+  [/\bgoogle\.com\b|\bgoogle\b/, 'Google'],
+  [/\bsupabase\b/, 'Supabase'],
+  [/\bmongodb\b/, 'MongoDB'],
+  [/\bplanetscale\b/, 'PlanetScale'],
+  [/\bneon\.tech\b|\bneon\b/, 'Neon'],
+  [/\bredis\b/, 'Redis'],
+  [/\bpinecone\b/, 'Pinecone'],
+  [/\bturso\b/, 'Turso'],
+  [/\bvercel\b/, 'Vercel'],
+  [/\bnetlify\b/, 'Netlify'],
+  [/\bhostinger\b/, 'Hostinger'],
+  [/\bcloudflare\b/, 'Cloudflare'],
+  [/\brender\.com\b/, 'Render'],
+  [/\brailway\.app\b/, 'Railway'],
+  [/\bdigitalocean\b/, 'DigitalOcean'],
+  [/\bfly\.io\b/, 'Fly.io'],
+  [/\bheroku\b/, 'Heroku'],
+  [/\bgodaddy\b/, 'GoDaddy'],
+  [/\bnamecheap\b/, 'Namecheap'],
+  [/\baws\.amazon|\baws\b/, 'AWS'],
+  [/\bazure\b/, 'Microsoft Azure'],
+  [/\bopenai\b|\bchatgpt\b/, 'OpenAI'],
+  [/\banthropic\b|\bclaude\b/, 'Anthropic'],
+  [/\bgemini\b/, 'Gemini'],
+  [/\bgroq\b/, 'Groq'],
+  [/\bmistral\b/, 'Mistral'],
+  [/\bopenrouter\b/, 'OpenRouter'],
+  [/\bhuggingface\b|\bhugging face\b/, 'Hugging Face'],
+  [/\bdeepseek\b/, 'DeepSeek'],
+  [/\bollama\b/, 'Ollama'],
+  [/\bcohere\b/, 'Cohere'],
+  [/\bperplexity\b/, 'Perplexity'],
+  [/\btogether\b/, 'Together AI'],
+  [/\bnvidia\b/, 'NVIDIA'],
+  [/\blinkedin\b/, 'LinkedIn'],
+  [/\btwitter\b|\bx\.com\b/, 'X (Twitter)'],
+  [/\bfacebook\b/, 'Facebook'],
+  [/\binstagram\b/, 'Instagram'],
+  [/\btiktok\b/, 'TikTok'],
+  [/\byoutube\b/, 'YouTube'],
+  [/\breddit\b/, 'Reddit'],
+  [/\bthreads\.net\b/, 'Threads'],
+  [/\bbluesky\b/, 'Bluesky'],
+  [/\bpinterest\b/, 'Pinterest'],
+  [/\btelegram\b|\bt\.me\b/, 'Telegram'],
+  [/\bdiscord\b/, 'Discord'],
+  [/\bslack\b/, 'Slack'],
+  [/\bwhatsapp\b/, 'WhatsApp'],
+  [/\bmessenger\b/, 'Messenger'],
+  [/\bsignal\b/, 'Signal'],
+  [/\bzoom\b/, 'Zoom'],
+  [/\bteams\.microsoft\b/, 'Microsoft Teams'],
+  [/\bstripe\b/, 'Stripe'],
+  [/\bpaypal\b/, 'PayPal'],
+  [/\bwise\b/, 'Wise'],
+  [/\bpayoneer\b/, 'Payoneer'],
+  [/\bgcash\b/, 'GCash'],
+  [/\bmaya\b/, 'Maya'],
+  [/\bsquare\b/, 'Square'],
+  [/\bpaddle\b/, 'Paddle'],
+  [/\blemonsqueezy\b/, 'Lemon Squeezy'],
+  [/\bnotion\b/, 'Notion'],
+  [/\blinear\b/, 'Linear'],
+  [/\bfigma\b/, 'Figma'],
+  [/\bjira\b/, 'Jira'],
+  [/\btrello\b/, 'Trello'],
+  [/\basana\b/, 'Asana'],
+  [/\bclickup\b/, 'ClickUp'],
+  [/\bairtable\b/, 'Airtable'],
+  [/\bmiro\b/, 'Miro'],
+  [/\bcanva\b/, 'Canva'],
+  [/\bshopify\b/, 'Shopify'],
+  [/\bamazon\b/, 'Amazon'],
+  [/\bwoocommerce\b/, 'WooCommerce'],
+  [/\betsy\b/, 'Etsy'],
+  [/\bebay\b/, 'eBay'],
+  [/\blazada\b/, 'Lazada'],
+  [/\bshopee\b/, 'Shopee'],
+  [/\boutlook\b|\blive\.com\b|\bhotmail\b/, 'Outlook'],
+  [/\byahoo\b/, 'Yahoo'],
+  [/\bproton\b/, 'Proton'],
+  [/\bresend\b/, 'Resend'],
+  [/\bsendgrid\b/, 'SendGrid'],
+  [/\bpostmark\b/, 'Postmark'],
+  [/\bmailgun\b/, 'Mailgun'],
+];
+
+function inferPlatform(name: string, url: string): string {
+  const combined = `${name} ${url}`.toLowerCase().trim();
+  if (!combined) return '';
+
+  for (const [pattern, label] of KNOWN_PLATFORMS) {
+    if (pattern.test(combined)) return label;
+  }
+
+  const trimmedUrl = url.trim();
+  if (trimmedUrl) {
+    try {
+      const candidate = /^https?:\/\//i.test(trimmedUrl) ? trimmedUrl : `https://${trimmedUrl}`;
+      const host = new URL(candidate).hostname
+        .toLowerCase()
+        .replace(/^(www|app|console|api|auth|accounts|mail|portal|dashboard)\./, '');
+      const core = host.split('.')[0] || '';
+      if (core) {
+        return core
+          .replace(/[-_]+/g, ' ')
+          .replace(/\b\w/g, (c) => c.toUpperCase())
+          .slice(0, 60);
+      }
+    } catch {
+      // Fall back to name
+    }
+  }
+
+  const cleanedName = name.trim().replace(/\s+/g, ' ');
+  return cleanedName ? cleanedName.slice(0, 60) : 'Web Platform';
+}
+
 const DATASPHERE_PROJECT_ID = 'gen-lang-client-0675008110';
 
 const DATASPHERE_PRESET_ACCOUNTS: Array<{
@@ -75,30 +208,35 @@ const DATASPHERE_PRESET_ACCOUNTS: Array<{
   url: string;
   username: string;
   accountType: string;
+  platform: string;
 }> = [
   {
     name: 'Statistics for Dashboard',
     url: `https://console.cloud.google.com/home/dashboard?project=${DATASPHERE_PROJECT_ID}`,
     username: 'datasphere-core-engine@gen-lang-client-0675008110.iam.gserviceaccount.com',
     accountType: 'Cloud Infrastructure',
+    platform: 'Google Cloud',
   },
   {
     name: 'Google Docs Report Generator',
     url: `https://console.cloud.google.com/iam-admin/serviceaccounts?project=${DATASPHERE_PROJECT_ID}`,
     username: 'report-generator@gen-lang-client-0675008110.iam.gserviceaccount.com',
     accountType: 'Cloud Infrastructure',
+    platform: 'Google Cloud',
   },
   {
     name: 'Google Sheets & Drive OAuth',
     url: `https://console.cloud.google.com/apis/credentials?project=${DATASPHERE_PROJECT_ID}`,
     username: '695917606941-6ujh60ml9ptml30k5sr2g27sa4djii8j.apps.googleusercontent.com',
     accountType: 'Productivity & Cloud',
+    platform: 'Google Cloud',
   },
   {
     name: 'DataSphere Firebase Firestore & Auth',
     url: `https://console.firebase.google.com/project/${DATASPHERE_PROJECT_ID}`,
     username: 'gen-lang-client-0675008110 / ai-studio-tcsdalsdataspher-57a40909-6033-4625-bb6d-ed1c3de468bd (us-west1)',
     accountType: 'Database & Backend',
+    platform: 'Firebase',
   },
 ];
 
@@ -215,6 +353,7 @@ export function PersonalAccountsPanel() {
   }, []);
 
   const autoAccountType = useMemo(() => inferAccountType(name, url), [name, url]);
+  const autoPlatform = useMemo(() => inferPlatform(name, url), [name, url]);
 
   const missingPresetCount = useMemo(() => {
     const existingNames = new Set(accounts.map((a) => a.name.trim().toLowerCase()));
@@ -288,6 +427,7 @@ export function PersonalAccountsPanel() {
           username: preset.username,
           password: '',
           accountType: preset.accountType,
+          platform: preset.platform,
           status: 'Connected',
         });
         created.push(record);
@@ -329,11 +469,12 @@ export function PersonalAccountsPanel() {
         username: username.trim(),
         password,
         accountType: autoAccountType,
+        platform: autoPlatform,
         status: verifiedStatus,
       });
       setAccounts((prev) => [record, ...prev]);
       setSavedNotice(
-        `Saved "${record.name}" (${record.accountType})${record.hasPassword ? ' with hashed password' : ''} — Status: ${record.status}.`
+        `Saved "${record.name}" (${record.platform ? `${record.platform} · ` : ''}${record.accountType})${record.hasPassword ? ' with hashed password' : ''} — Status: ${record.status}.`
       );
       setName('');
       setUrl('');
@@ -521,6 +662,25 @@ export function PersonalAccountsPanel() {
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <label className="block text-xs font-medium text-slate-300">
+                    Platform
+                  </label>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-sky-300">
+                    <Sparkles className="w-3 h-3" />
+                    Auto-generated
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  readOnly
+                  value={autoPlatform}
+                  placeholder="Automatically generated from name or URL"
+                  className="w-full px-3 py-2 rounded-lg bg-[#050c1d] border border-sky-400/25 text-sm text-sky-200 placeholder:text-slate-500 focus:outline-none cursor-default"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-medium text-slate-300">
                     Type of Account
                   </label>
                   <span className="inline-flex items-center gap-1 text-[10px] font-medium text-sky-300">
@@ -537,7 +697,7 @@ export function PersonalAccountsPanel() {
                 />
               </div>
 
-              <div>
+              <div className="sm:col-span-2">
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <label className="block text-xs font-medium text-slate-300">
                     Status
@@ -598,6 +758,11 @@ export function PersonalAccountsPanel() {
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="text-sm font-semibold text-white truncate">{acc.name}</p>
+                          {(acc.platform || inferPlatform(acc.name, acc.url)) && (
+                            <span className="px-2 py-0.5 rounded bg-indigo-500/15 border border-indigo-400/30 text-[10px] font-medium text-indigo-200">
+                              {acc.platform || inferPlatform(acc.name, acc.url)}
+                            </span>
+                          )}
                           <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/25 text-[10px] font-medium text-sky-300">
                             {acc.accountType}
                           </span>

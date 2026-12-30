@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Bell,
+  BookOpen,
   Bot,
   Calendar,
   Check,
@@ -671,6 +672,13 @@ export function ElFabriXCommandDeck({
                   icon: NotebookPen,
                   iconBg: 'bg-violet-500 text-white shadow-[0_0_12px_rgba(139,92,246,0.45)]',
                   target: 'notes' as NavSection,
+                },
+                {
+                  name: 'MCP',
+                  detail: 'Notebook LM connector & source hub',
+                  icon: BookOpen,
+                  iconBg: 'bg-fuchsia-500 text-white shadow-[0_0_12px_rgba(217,70,239,0.45)]',
+                  target: 'mcp-notebooklm' as NavSection,
                 },
                 {
                   name: 'Workflows',

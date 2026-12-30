@@ -6,19 +6,32 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  FileSpreadsheet,
+  FileText,
+  Link2,
   Loader2,
   Maximize2,
   MessageSquare,
   NotebookPen,
   PanelRightClose,
   PanelRightOpen,
+  Paperclip,
   Pin,
   Plus,
   Search,
   Send,
   Trash2,
+  X,
 } from 'lucide-react';
 import { INITIAL_HEAD_AGENTS, type HeadAgentId } from '../data/elfabrixCommandData';
+import {
+  buildChatAttachmentFromFile,
+  buildGoogleSheetAttachment,
+  CHAT_ATTACHMENT_ACCEPT,
+  CHAT_ATTACHMENT_KIND_LABEL,
+  type ChatAttachment,
+} from '../utils/chatAttachment';
+import { CalendarDatePicker } from './CalendarDatePicker';
 import {
   createCalendarEvent,
   createWorkspaceNote,
@@ -44,6 +57,7 @@ interface ChatMessage {
   time: string;
   agentLabel?: string;
   summary?: string;
+  attachments?: ChatAttachment[];
 }
 
 interface InternalChatWorkspaceViewProps {
@@ -154,25 +168,115 @@ export function InternalChatWorkspaceView({
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [showSidePanels, setShowSidePanels] = useState(true);
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const [attaching, setAttaching] = useState(false);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [showSheetLinkInput, setShowSheetLinkInput] = useState(false);
+  const [sheetLinkUrl, setSheetLinkUrl] = useState('');
+  const [sheetLinkError, setSheetLinkError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const attachMenuRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, sending]);
 
+  useEffect(() => {
+    if (!attachMenuOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (attachMenuRef.current && !attachMenuRef.current.contains(event.target as Node)) {
+        setAttachMenuOpen(false);
+        setShowSheetLinkInput(false);
+        setSheetLinkError(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [attachMenuOpen]);
+
+  const handleFilesSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = event.target.files;
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList).slice(0, 6);
+    event.target.value = '';
+    setAttachMenuOpen(false);
+    setAttaching(true);
+    setChatError(null);
+
+    try {
+      const parsed: ChatAttachment[] = [];
+      for (const file of files) {
+        const attachment = await buildChatAttachmentFromFile(file);
+        parsed.push(attachment);
+      }
+      setPendingAttachments((prev) => [...prev, ...parsed].slice(0, 8));
+      onToast?.(`Attached ${parsed.length} file${parsed.length === 1 ? '' : 's'}.`);
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : 'Could not attach selected file.');
+    } finally {
+      setAttaching(false);
+    }
+  };
+
+  const handleAttachGoogleSheet = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSheetLinkError(null);
+    try {
+      const att = buildGoogleSheetAttachment(sheetLinkUrl);
+      setPendingAttachments((prev) => [...prev, att].slice(0, 8));
+      setSheetLinkUrl('');
+      setShowSheetLinkInput(false);
+      setAttachMenuOpen(false);
+      onToast?.('Google Sheet link attached.');
+    } catch (err) {
+      setSheetLinkError(err instanceof Error ? err.message : 'Invalid Google Sheet URL.');
+    }
+  };
+
   const handleSendMessage = async (rawText?: string) => {
+    const attachmentsToSend = rawText !== undefined ? [] : pendingAttachments;
     const trimmed = (rawText ?? chatInput).trim();
-    if (!trimmed || sending) return;
+    if ((!trimmed && attachmentsToSend.length === 0) || sending || attaching) return;
+
+    const displayText =
+      trimmed ||
+      `Please review the attached file${attachmentsToSend.length === 1 ? '' : 's'}.`;
+
+    const attachmentContextBlock = attachmentsToSend.length
+      ? '\n\n---\nAttached files:\n' +
+        attachmentsToSend
+          .map((att, idx) => {
+            const label = CHAT_ATTACHMENT_KIND_LABEL[att.kind];
+            const header = `${idx + 1}. [${label}] ${att.name} (${att.sizeLabel})${
+              att.url ? ` — ${att.url}` : ''
+            }`;
+            if (att.extractedText) {
+              return `${header}\n${att.extractedText}`;
+            }
+            if (att.note) {
+              return `${header}\nNote: ${att.note}`;
+            }
+            return header;
+          })
+          .join('\n\n')
+      : '';
+
+    const instructionForApi = `${displayText}${attachmentContextBlock}`.slice(0, 14000);
 
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
       role: 'user',
-      text: trimmed,
+      text: displayText,
       time: nowTimeLabel(),
+      ...(attachmentsToSend.length > 0 ? { attachments: attachmentsToSend } : {}),
     };
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
-    setChatInput('');
+    if (rawText === undefined) {
+      setChatInput('');
+      setPendingAttachments([]);
+    }
     setSending(true);
     setChatError(null);
 
@@ -181,7 +285,7 @@ export function InternalChatWorkspaceView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          instruction: trimmed,
+          instruction: instructionForApi,
           targetAgent,
           language,
           history: nextHistory.slice(-10).map((m) => ({
@@ -390,6 +494,7 @@ export function InternalChatWorkspaceView({
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
   const [draftTag, setDraftTag] = useState('');
+  const [draftDate, setDraftDate] = useState('');
   const [draftContent, setDraftContent] = useState('');
   const [draftPinned, setDraftPinned] = useState(false);
   const [noteSaving, setNoteSaving] = useState(false);
@@ -439,6 +544,7 @@ export function InternalChatWorkspaceView({
     if (activeNote) {
       setDraftTitle(activeNote.title);
       setDraftTag(activeNote.tag);
+      setDraftDate(activeNote.date ?? '');
       setDraftContent(activeNote.content);
       setDraftPinned(activeNote.pinned);
     }
@@ -455,18 +561,21 @@ export function InternalChatWorkspaceView({
       (n) =>
         n.title.toLowerCase().includes(q) ||
         n.content.toLowerCase().includes(q) ||
-        n.tag.toLowerCase().includes(q)
+        n.tag.toLowerCase().includes(q) ||
+        (n.date ?? '').toLowerCase().includes(q)
     );
   }, [notes, noteQuery]);
 
   const handleNewNote = async () => {
     setNoteSaving(true);
+    const defaultDate = todayDateKey();
     try {
       if (user?.uid) {
         const created = await createWorkspaceNote(user.uid, {
           title: 'Untitled Note',
           content: '',
           tag: 'General',
+          date: defaultDate,
           pinned: false,
         });
         setNotes((prev) => [created, ...prev]);
@@ -478,6 +587,7 @@ export function InternalChatWorkspaceView({
           title: 'Untitled Note',
           content: '',
           tag: 'General',
+          date: defaultDate,
           pinned: false,
           createdAt: nowIso,
           updatedAt: nowIso,
@@ -493,6 +603,7 @@ export function InternalChatWorkspaceView({
   };
 
   const handleSaveNote = async () => {
+    const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(draftDate.trim()) ? draftDate.trim() : '';
     if (!selectedNoteId) {
       setNoteSaving(true);
       try {
@@ -501,6 +612,7 @@ export function InternalChatWorkspaceView({
             title: draftTitle.trim() || 'Untitled Note',
             content: draftContent,
             tag: draftTag.trim(),
+            date: cleanDate,
             pinned: draftPinned,
           });
           setNotes((prev) => [created, ...prev]);
@@ -512,6 +624,7 @@ export function InternalChatWorkspaceView({
             title: (draftTitle.trim() || 'Untitled Note').slice(0, 120),
             content: draftContent.slice(0, 10000),
             tag: draftTag.trim().slice(0, 40),
+            date: cleanDate,
             pinned: draftPinned,
             createdAt: nowIso,
             updatedAt: nowIso,
@@ -537,13 +650,22 @@ export function InternalChatWorkspaceView({
           title: cleanTitle,
           content: cleanContent,
           tag: cleanTag,
+          date: cleanDate,
           pinned: draftPinned,
         });
       }
       setNotes((prev) =>
         prev.map((n) =>
           n.id === selectedNoteId
-            ? { ...n, title: cleanTitle, content: cleanContent, tag: cleanTag, pinned: draftPinned, updatedAt }
+            ? {
+                ...n,
+                title: cleanTitle,
+                content: cleanContent,
+                tag: cleanTag,
+                date: cleanDate,
+                pinned: draftPinned,
+                updatedAt,
+              }
             : n
         )
       );
@@ -581,6 +703,7 @@ export function InternalChatWorkspaceView({
       if (remaining.length === 0) {
         setDraftTitle('');
         setDraftTag('');
+        setDraftDate('');
         setDraftContent('');
         setDraftPinned(false);
       }
@@ -758,6 +881,48 @@ export function InternalChatWorkspaceView({
                         <span className="tabular-nums">{msg.time}</span>
                       </div>
                       <p className="whitespace-pre-wrap">{msg.text}</p>
+                      {msg.attachments && msg.attachments.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 mt-2.5">
+                          {msg.attachments.map((att) => {
+                            const label = CHAT_ATTACHMENT_KIND_LABEL[att.kind];
+                            const Icon =
+                              att.kind === 'excel' || att.kind === 'google-sheet'
+                                ? FileSpreadsheet
+                                : FileText;
+                            const chipClass =
+                              'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/25 border border-white/20 text-[11px] text-white max-w-full';
+                            if (att.url && att.url.startsWith('https://')) {
+                              return (
+                                <a
+                                  key={att.id}
+                                  href={att.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className={`${chipClass} hover:bg-black/40`}
+                                >
+                                  <Icon className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                                  <span className="font-mono text-[10px] opacity-80 shrink-0">
+                                    {label}
+                                  </span>
+                                  <span className="truncate underline">{att.name}</span>
+                                </a>
+                              );
+                            }
+                            return (
+                              <span key={att.id} className={chipClass}>
+                                <Icon className="w-3.5 h-3.5 text-cyan-200 shrink-0" />
+                                <span className="font-mono text-[10px] opacity-80 shrink-0">
+                                  {label}
+                                </span>
+                                <span className="truncate">{att.name}</span>
+                                <span className="text-[10px] opacity-70 shrink-0">
+                                  {att.sizeLabel}
+                                </span>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
                       {msg.summary && (
                         <p className="text-[11px] font-mono text-cyan-300 mt-2 pt-2 border-t border-white/10">
                           {msg.summary}
@@ -805,6 +970,50 @@ export function InternalChatWorkspaceView({
                     </button>
                   ))}
                 </div>
+                {(pendingAttachments.length > 0 || attaching) && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {pendingAttachments.map((att) => {
+                      const label = CHAT_ATTACHMENT_KIND_LABEL[att.kind];
+                      const Icon =
+                        att.kind === 'excel' || att.kind === 'google-sheet'
+                          ? FileSpreadsheet
+                          : FileText;
+                      return (
+                        <span
+                          key={att.id}
+                          title={att.note || att.url || att.name}
+                          className="inline-flex items-center gap-1.5 pl-2 pr-1 py-1 rounded-lg bg-[#0b193a] border border-cyan-400/35 text-[11px] text-slate-100 max-w-[260px]"
+                        >
+                          <Icon className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                          <span className="font-mono text-[10px] text-sky-300 shrink-0">
+                            {label}
+                          </span>
+                          <span className="truncate">{att.name}</span>
+                          <span className="text-[10px] text-slate-400 shrink-0">
+                            {att.sizeLabel}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPendingAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                            }
+                            aria-label={`Remove ${att.name}`}
+                            className="p-0.5 rounded hover:bg-white/10 text-slate-400 hover:text-white shrink-0"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      );
+                    })}
+                    {attaching && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0b193a] border border-sky-400/25 text-[11px] text-sky-200">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        Reading file…
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -812,6 +1021,115 @@ export function InternalChatWorkspaceView({
                   }}
                   className="flex items-end gap-2"
                 >
+                  <div ref={attachMenuRef} className="relative shrink-0">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      accept={CHAT_ATTACHMENT_ACCEPT}
+                      onChange={(e) => void handleFilesSelected(e)}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={sending || attaching}
+                      onClick={() => {
+                        setAttachMenuOpen((prev) => !prev);
+                        setShowSheetLinkInput(false);
+                        setSheetLinkError(null);
+                      }}
+                      aria-label="Attach file"
+                      title="Attach Word, Excel, Google Sheet, .MD, PowerPoint, or PDF"
+                      className={`h-[44px] w-[44px] rounded-xl border inline-flex items-center justify-center transition-colors disabled:opacity-50 ${
+                        attachMenuOpen || pendingAttachments.length > 0
+                          ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
+                          : 'bg-[#050c1d] border-white/15 text-slate-300 hover:text-white hover:border-cyan-400/45'
+                      }`}
+                    >
+                      {attaching ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Paperclip className="w-4 h-4" />
+                      )}
+                    </button>
+
+                    {attachMenuOpen && (
+                      <div className="absolute bottom-[52px] left-0 z-40 w-72 rounded-xl bg-[#091636] border border-sky-400/35 shadow-2xl p-2 space-y-1.5">
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="w-full px-3 py-2 rounded-lg text-left hover:bg-white/[0.08] flex items-start gap-2.5 transition-colors"
+                        >
+                          <Paperclip className="w-4 h-4 text-cyan-300 shrink-0 mt-0.5" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-white">Attach File</p>
+                            <p className="text-[10.5px] text-slate-400 leading-snug">
+                              Word, Excel, Google Sheet (.ods), .MD, PowerPoint, PDF
+                            </p>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowSheetLinkInput((prev) => !prev);
+                            setSheetLinkError(null);
+                          }}
+                          className="w-full px-3 py-2 rounded-lg text-left hover:bg-white/[0.08] flex items-start gap-2.5 transition-colors"
+                        >
+                          <Link2 className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-white">Google Sheet Link</p>
+                            <p className="text-[10.5px] text-slate-400 leading-snug">
+                              Paste a docs.google.com/spreadsheets URL
+                            </p>
+                          </div>
+                        </button>
+
+                        {showSheetLinkInput && (
+                          <div className="px-2 pt-1 pb-1.5 space-y-1.5 border-t border-white/10">
+                            <input
+                              type="url"
+                              value={sheetLinkUrl}
+                              onChange={(e) => setSheetLinkUrl(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAttachGoogleSheet(e);
+                                }
+                              }}
+                              placeholder="https://docs.google.com/spreadsheets/…"
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-[#050c1d] border border-white/15 text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
+                            />
+                            {sheetLinkError && (
+                              <p className="text-[10.5px] text-rose-300">{sheetLinkError}</p>
+                            )}
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowSheetLinkInput(false);
+                                  setSheetLinkError(null);
+                                }}
+                                className="px-2 py-1 rounded text-[10.5px] text-slate-400 hover:text-white"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => handleAttachGoogleSheet(e)}
+                                disabled={!sheetLinkUrl.trim()}
+                                className="px-2.5 py-1 rounded-md text-[10.5px] font-semibold bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-50"
+                              >
+                                Attach
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
                   <textarea
                     rows={2}
                     value={chatInput}
@@ -827,7 +1145,7 @@ export function InternalChatWorkspaceView({
                   />
                   <button
                     type="submit"
-                    disabled={sending || !chatInput.trim()}
+                    disabled={sending || attaching || (!chatInput.trim() && pendingAttachments.length === 0)}
                     className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-blue-600 to-cyan-500 text-white hover:brightness-110 disabled:opacity-50 inline-flex items-center gap-1.5 shrink-0 h-[44px]"
                   >
                     {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
@@ -1113,9 +1431,16 @@ export function InternalChatWorkspaceView({
                               : 'bg-[#050c1d]/70 border-white/[0.06] text-slate-300 hover:border-sky-400/35'
                           }`}
                         >
-                          <span className="text-[11.5px] font-medium truncate">
-                            {note.title || 'Untitled Note'}
-                          </span>
+                          <div className="min-w-0 flex items-center gap-2">
+                            <span className="text-[11.5px] font-medium truncate">
+                              {note.title || 'Untitled Note'}
+                            </span>
+                            {note.date && (
+                              <span className="text-[9.5px] font-mono text-sky-300/80 shrink-0 tabular-nums">
+                                {note.date}
+                              </span>
+                            )}
+                          </div>
                           {note.pinned && <Pin className="w-3 h-3 text-amber-300 shrink-0" />}
                         </button>
                       );
@@ -1133,6 +1458,16 @@ export function InternalChatWorkspaceView({
                     placeholder="Note title…"
                     className="w-full px-2.5 py-1.5 rounded-lg bg-[#050c1d] border border-white/15 text-xs font-semibold text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
                   />
+                  <div className="flex items-center gap-1.5">
+                    <CalendarDatePicker
+                      value={draftDate}
+                      onChange={setDraftDate}
+                      allowManualInput
+                      placeholder="YYYY-MM-DD"
+                      ariaLabel="Note date"
+                      className="!h-8 !bg-[#050c1d]"
+                    />
+                  </div>
                   <textarea
                     rows={4}
                     maxLength={10000}
@@ -1171,7 +1506,10 @@ export function InternalChatWorkspaceView({
                         type="button"
                         disabled={!draftTitle.trim() && !draftContent.trim()}
                         onClick={() => {
-                          const snippet = [draftTitle.trim(), draftContent.trim()].filter(Boolean).join('\n');
+                          const dateLine = draftDate.trim() ? `Date: ${draftDate.trim()}` : '';
+                          const snippet = [draftTitle.trim(), dateLine, draftContent.trim()]
+                            .filter(Boolean)
+                            .join('\n');
                           setChatInput((prev) => (prev.trim() ? `${prev.trim()}\n\n${snippet}` : snippet));
                         }}
                         className="px-2 py-1 rounded-lg text-[10.5px] font-medium bg-white/[0.05] border border-white/10 text-sky-200 hover:bg-white/10 disabled:opacity-40"
@@ -1492,10 +1830,20 @@ export function InternalChatWorkspaceView({
                       <p className="text-[11px] text-slate-400 line-clamp-2 mt-1">
                         {note.content || 'Empty note…'}
                       </p>
-                      {note.tag && (
-                        <span className="inline-block mt-1.5 px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] text-sky-300">
-                          {note.tag}
-                        </span>
+                      {(note.tag || note.date) && (
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                          {note.date && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/25 text-[10px] font-mono text-sky-200 tabular-nums">
+                              <CalendarIcon className="w-2.5 h-2.5" />
+                              {note.date}
+                            </span>
+                          )}
+                          {note.tag && (
+                            <span className="inline-block px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] text-sky-300">
+                              {note.tag}
+                            </span>
+                          )}
+                        </div>
                       )}
                     </button>
                   );
@@ -1515,7 +1863,17 @@ export function InternalChatWorkspaceView({
                 placeholder="Note title…"
                 className="flex-1 min-w-[200px] bg-transparent border-b border-white/10 pb-2 text-lg font-bold text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
               />
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="w-40">
+                  <CalendarDatePicker
+                    value={draftDate}
+                    onChange={setDraftDate}
+                    allowManualInput
+                    placeholder="YYYY-MM-DD"
+                    ariaLabel="Note date"
+                    className="!h-9"
+                  />
+                </div>
                 <input
                   type="text"
                   maxLength={40}

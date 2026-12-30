@@ -4,6 +4,7 @@ export type NavSection =
   | 'internal-chat'
   | 'calendar'
   | 'notes'
+  | 'mcp-notebooklm'
   | 'telegram'
   | 'diagnostics'
   | 'efx-mod-i'
@@ -185,6 +186,20 @@ export interface AppSettings {
   workspaceName: string;
   operatorName: string;
   operatorRole: string;
+  operatorAddress?: string;
+  operatorCellphone?: string;
+  operatorEmail?: string;
+  operatorDateOfBirth?: string;
+  operatorPosition?: string;
+  operatorEmployer?: string;
+  operatorEmployerAddress?: string;
+  operatorDepEdEmployeeNumber?: string;
+  operatorTinNo?: string;
+  operatorSssNo?: string;
+  operatorGsisNo?: string;
+  operatorUmidNo?: string;
+  operatorPhilHealthNo?: string;
+  operatorPagIbigNo?: string;
   defaultProvider: ModelProvider;
   monthlyBudgetUsd: number;
   maxGlobalConcurrency: number;
@@ -350,6 +365,7 @@ export interface PersonalAccountRecord {
   username?: string;
   hasPassword?: boolean;
   accountType: string;
+  platform?: string;
   status: PersonalAccountStatus;
   createdAt: string;
 }

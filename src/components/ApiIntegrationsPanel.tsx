@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -7,14 +7,11 @@ import {
   CheckCircle2,
   CloudUpload,
   Copy,
-  ExternalLink,
-  Globe,
   KeyRound,
   Loader2,
   Plug,
   Plus,
   RefreshCw,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -89,17 +86,11 @@ export function ApiIntegrationsPanel({
 
   // Add API form
   const [name, setName] = useState('');
-  const [generatedUrl, setGeneratedUrl] = useState('');
-  const [urlSources, setUrlSources] = useState<Array<{ title: string; url: string }>>([]);
-  const [generatingUrl, setGeneratingUrl] = useState(false);
-  const [urlError, setUrlError] = useState<string | null>(null);
   const [envVarName, setEnvVarName] = useState('');
   const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>(() =>
     agents.slice(0, 2).map((a) => a.id)
   );
   const [saving, setSaving] = useState(false);
-  const lastLookedUpNameRef = useRef('');
-  const lookupSeqRef = useRef(0);
 
   const loadIntegrations = useCallback(async () => {
     try {
@@ -198,87 +189,9 @@ export function ApiIntegrationsPanel({
   };
 
   const resetAddForm = useCallback(() => {
-    lookupSeqRef.current += 1;
-    lastLookedUpNameRef.current = '';
     setName('');
-    setGeneratedUrl('');
-    setUrlSources([]);
-    setUrlError(null);
-    setGeneratingUrl(false);
     setEnvVarName('');
   }, []);
-
-  const resolveUrlFromWeb = useCallback(
-    async (rawName: string) => {
-      const trimmed = rawName.trim();
-      if (trimmed.length < 2) return;
-
-      const reqId = ++lookupSeqRef.current;
-      setGeneratingUrl(true);
-      setUrlError(null);
-
-      try {
-        const res = await fetch('/api/api-integrations/resolve-url', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: trimmed }),
-        });
-        const data = (await res.json()) as {
-          url?: string;
-          envVarName?: string;
-          sources?: Array<{ title: string; url: string }>;
-          error?: string;
-        };
-
-        if (reqId !== lookupSeqRef.current) return;
-
-        if (!res.ok || !data.url) {
-          setGeneratedUrl('');
-          setUrlSources([]);
-          setUrlError(data.error || 'Could not auto-generate API URL from the web.');
-          lastLookedUpNameRef.current = trimmed;
-          return;
-        }
-
-        setGeneratedUrl(data.url);
-        setUrlSources(Array.isArray(data.sources) ? data.sources : []);
-        setUrlError(null);
-        lastLookedUpNameRef.current = trimmed;
-        if (data.envVarName) {
-          setEnvVarName((prev) => (prev.trim() ? prev : data.envVarName!));
-        }
-      } catch {
-        if (reqId !== lookupSeqRef.current) return;
-        setUrlError('Could not reach the web lookup service.');
-      } finally {
-        if (reqId === lookupSeqRef.current) {
-          setGeneratingUrl(false);
-        }
-      }
-    },
-    []
-  );
-
-  useEffect(() => {
-    if (!showAdd) return;
-    const trimmed = name.trim();
-    if (!trimmed) {
-      lookupSeqRef.current += 1;
-      lastLookedUpNameRef.current = '';
-      setGeneratedUrl('');
-      setUrlSources([]);
-      setUrlError(null);
-      setGeneratingUrl(false);
-      return;
-    }
-    if (trimmed.length < 3 || trimmed === lastLookedUpNameRef.current) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      void resolveUrlFromWeb(trimmed);
-    }, 900);
-    return () => window.clearTimeout(timer);
-  }, [name, showAdd, resolveUrlFromWeb]);
 
   const handleAddIntegration = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -295,7 +208,7 @@ export function ApiIntegrationsPanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: name.trim(),
-          endpointUrl: generatedUrl.trim(),
+          endpointUrl: '',
           envVarName: trimmedEnvVar || 'NONE',
           authScheme: trimmedEnvVar ? 'bearer' : 'none',
           assignedAgentIds: selectedAgentIds,
@@ -386,8 +299,9 @@ export function ApiIntegrationsPanel({
             )}
           </div>
           <p className="text-xs text-slate-400">
-            Register API endpoints used by your agents with automatic server-side health checks. Paste secret values securely in{' '}
-            <span className="text-sky-300 font-medium">Settings → Secrets</span>.
+            Register API integrations used by your agents. Saved entries sync to Supabase when{' '}
+            <span className="font-mono text-sky-300">SUPABASE_URL</span> and{' '}
+            <span className="font-mono text-sky-300">SUPABASE_SECRET_KEY</span> are configured in your server environment.
           </p>
         </div>
 
@@ -463,7 +377,7 @@ export function ApiIntegrationsPanel({
           className="rounded-xl bg-[#07122a]/90 border border-sky-400/30 p-4 space-y-4"
         >
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold text-white">Add Agent API Integration</h3>
+            <h3 className="text-xs font-semibold text-white">Add API Integration</h3>
             <span className="text-[11px] text-slate-400">
               Secrets are read from server-side environment variables only
             </span>
@@ -481,81 +395,6 @@ export function ApiIntegrationsPanel({
               placeholder="e.g. OpenAI API or Resend Email"
               className="w-full h-9 px-3 rounded-lg bg-[#050c1d] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
             />
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
-                <Globe className="w-3.5 h-3.5 text-sky-300" />
-                <span>URL</span>
-              </label>
-              <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-sky-300/90">
-                <Sparkles className="w-3 h-3" />
-                AI auto-generated from Web
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1 min-w-0">
-                <input
-                  type="text"
-                  readOnly
-                  value={generatedUrl}
-                  placeholder={
-                    generatingUrl
-                      ? 'Searching the web with AI…'
-                      : 'Automatically generated from Web once you enter Name of API'
-                  }
-                  className="w-full h-9 px-3 pr-8 rounded-lg bg-[#050c1d] border border-white/15 text-xs font-mono text-sky-200 placeholder:text-slate-500 focus:outline-none"
-                />
-                {generatingUrl && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-300 absolute right-2.5 top-1/2 -translate-y-1/2" />
-                )}
-              </div>
-              <button
-                type="button"
-                disabled={!name.trim() || name.trim().length < 2 || generatingUrl}
-                onClick={() => void resolveUrlFromWeb(name)}
-                className="h-9 px-3 rounded-lg text-[11px] font-medium bg-[#0e1f44] border border-sky-400/35 text-sky-200 hover:bg-sky-500/15 disabled:opacity-50 inline-flex items-center gap-1.5 shrink-0"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                {generatingUrl ? 'Searching…' : generatedUrl ? 'Regenerate' : 'Generate from Web'}
-              </button>
-            </div>
-
-            {urlError && (
-              <p className="text-[11px] text-amber-200 inline-flex items-start gap-1.5">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-300" />
-                <span>{urlError}</span>
-              </p>
-            )}
-
-            {urlSources.length > 0 && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
-                <span className="text-[10.5px] text-slate-400">Sources:</span>
-                {urlSources.map((source) => {
-                  let safeHref = '';
-                  try {
-                    const parsed = new URL(source.url);
-                    if (parsed.protocol === 'https:') safeHref = parsed.toString();
-                  } catch {
-                    safeHref = '';
-                  }
-                  if (!safeHref) return null;
-                  return (
-                    <a
-                      key={safeHref}
-                      href={safeHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[10.5px] text-sky-300 hover:text-sky-200 underline decoration-sky-400/40 inline-flex items-center gap-1 max-w-[200px] truncate"
-                    >
-                      <span className="truncate">{source.title}</span>
-                      <ExternalLink className="w-2.5 h-2.5 shrink-0" />
-                    </a>
-                  );
-                })}
-              </div>
-            )}
           </div>
 
           <div>

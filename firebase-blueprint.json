@@ -45,6 +45,11 @@
           "minLength": 1,
           "maxLength": 60
         },
+        "platform": {
+          "type": "string",
+          "description": "Automatically inferred platform name from account name or URL.",
+          "maxLength": 60
+        },
         "status": {
           "type": "string",
           "description": "Verification status for the connected account URL.",
@@ -168,6 +173,12 @@
           "type": "string",
           "description": "Optional short tag or category.",
           "maxLength": 40
+        },
+        "date": {
+          "type": "string",
+          "description": "Optional note date in YYYY-MM-DD format (empty string when unset).",
+          "maxLength": 10,
+          "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$"
         },
         "pinned": {
           "type": "boolean",
