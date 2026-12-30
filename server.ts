@@ -6134,6 +6134,21 @@ Response rules:
     return 'Not Connected';
   };
 
+  app.get('/api/secrets/status', (_req: Request, res: Response) => {
+    const entries = [
+      { key: 'GEMINI_API_KEY', label: 'Gemini API Key', configured: Boolean(process.env.GEMINI_API_KEY?.trim()) },
+      { key: 'GITHUB_TOKEN', label: 'GitHub Token', configured: Boolean(process.env.GITHUB_TOKEN?.trim()) },
+      { key: 'GOOGLE_DRIVE_SHEETS_CLIENT_ID', label: 'Google Sheets & Drive Client ID', configured: Boolean(process.env.GOOGLE_DRIVE_SHEETS_CLIENT_ID?.trim()) },
+      { key: 'GOOGLE_DRIVE_SHEETS_CLIENT_SECRET', label: 'Google Sheets & Drive Client Secret', configured: Boolean(process.env.GOOGLE_DRIVE_SHEETS_CLIENT_SECRET?.trim()) },
+      { key: 'MY_SECRET_KEY', label: 'DataSphere Secret Key', configured: Boolean(process.env.MY_SECRET_KEY?.trim()) },
+      { key: 'HOSTINGER_API_TOKEN', label: 'Hostinger API Token', configured: Boolean(process.env.HOSTINGER_API_TOKEN?.trim()) },
+      { key: 'TELEGRAM_BOT_TOKEN', label: 'Telegram Bot Token', configured: Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim()) },
+      { key: 'TELEGRAM_CHAT_ID', label: 'Telegram Chat ID', configured: Boolean(process.env.TELEGRAM_CHAT_ID?.trim()) },
+      { key: 'OPENCLAW_GATEWAY_TOKEN', label: 'OpenClaw Gateway Token', configured: Boolean(process.env.OPENCLAW_GATEWAY_TOKEN?.trim()) },
+    ];
+    res.json({ secrets: entries });
+  });
+
   app.post('/api/personal-accounts/check-url', async (req: Request, res: Response) => {
     const body = req.body as { name?: unknown; url?: unknown };
     const name = typeof body.name === 'string' ? body.name.trim().slice(0, 100) : '';

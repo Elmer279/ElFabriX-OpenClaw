@@ -1,6 +1,9 @@
 export type NavSection =
   | 'dashboard'
   | 'elfabrix'
+  | 'internal-chat'
+  | 'calendar'
+  | 'notes'
   | 'telegram'
   | 'diagnostics'
   | 'efx-mod-i'

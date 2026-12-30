@@ -90,6 +90,90 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCalendarEvent(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'date',
+          'time',
+          'category',
+          'details',
+          'completed',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'date',
+          'time',
+          'category',
+          'details',
+          'completed',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.date is string
+        && data.date.size() == 10
+        && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.time is string
+        && data.time.size() <= 20
+        && data.category is string
+        && (
+          data.category == 'Meeting'
+          || data.category == 'Task'
+          || data.category == 'Reminder'
+          || data.category == 'Release'
+        )
+        && data.details is string
+        && data.details.size() <= 500
+        && data.completed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceNote(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'content',
+          'tag',
+          'pinned',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'content',
+          'tag',
+          'pinned',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.content is string
+        && data.content.size() <= 10000
+        && data.tag is string
+        && data.tag.size() <= 40
+        && data.pinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId}/connectedAccounts/{accountId} {
       allow get: if isVerifiedEmail()
         && isValidId(userId)
@@ -138,6 +222,106 @@ service cloud.firestore {
       allow delete: if isVerifiedEmail()
         && isValidId(userId)
         && isValidId(accountId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{userId}/calendarEvents/{eventId} {
+      allow get: if isVerifiedEmail()
+        && isValidId(userId)
+        && isValidId(eventId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isVerifiedEmail()
+        && isValidId(userId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedEmail()
+        && isValidId(userId)
+        && isValidId(eventId)
+        && isOwner(userId)
+        && isValidCalendarEvent(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedEmail()
+        && isValidId(userId)
+        && isValidId(eventId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid
+        && isValidCalendarEvent(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Toggle completion
+          incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'updatedAt'])
+          // Action: Edit event details
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'date',
+            'time',
+            'category',
+            'details',
+            'completed',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedEmail()
+        && isValidId(userId)
+        && isValidId(eventId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{userId}/notes/{noteId} {
+      allow get: if isVerifiedEmail()
+        && isValidId(userId)
+        && isValidId(noteId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isVerifiedEmail()
+        && isValidId(userId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedEmail()
+        && isValidId(userId)
+        && isValidId(noteId)
+        && isOwner(userId)
+        && isValidWorkspaceNote(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedEmail()
+        && isValidId(userId)
+        && isValidId(noteId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid
+        && isValidWorkspaceNote(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Toggle pin state
+          incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt'])
+          // Action: Edit note content
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'content',
+            'tag',
+            'pinned',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedEmail()
+        && isValidId(userId)
+        && isValidId(noteId)
         && isOwner(userId)
         && existing().ownerId == request.auth.uid;
     }

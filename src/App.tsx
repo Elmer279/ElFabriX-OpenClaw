@@ -25,6 +25,7 @@ import {
 } from './components/ModulesViews';
 import { OverviewView } from './components/OverviewView';
 import { ElFabriXCommandCenterView } from './components/ElFabriXCommandCenterView';
+import { InternalChatWorkspaceView } from './components/InternalChatWorkspaceView';
 import { ElFabriXLaptopManagerView } from './components/ElFabriXLaptopManagerView';
 import { AppProjectApplicationView } from './components/AppProjectApplicationView';
 import { WebAppProjectApplicationView } from './components/WebAppProjectApplicationView';
@@ -906,6 +907,40 @@ export default function App() {
   const queuedTaskCount = tasks.filter(
     (t) => t.status === 'Queued' || t.status === 'Retrying'
   ).length;
+
+  const isFullPageWorkspace =
+    activeSection === 'internal-chat' ||
+    activeSection === 'calendar' ||
+    activeSection === 'notes';
+
+  if (isFullPageWorkspace) {
+    return (
+      <div className="h-screen w-screen bg-[#050c1d] text-slate-100 overflow-hidden">
+        <InternalChatWorkspaceView
+          initialTab={
+            activeSection === 'calendar'
+              ? 'calendar'
+              : activeSection === 'notes'
+                ? 'notes'
+                : 'chat'
+          }
+          operatorName={settings.operatorName}
+          onBack={() => setActiveSection('elfabrix')}
+          onToast={showToast}
+        />
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-5 right-5 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0d2148] border border-sky-400/40 shadow-2xl text-xs font-medium text-white"
+          >
+            <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+            <span>{toast}</span>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#050c1d] text-slate-100 flex flex-col">

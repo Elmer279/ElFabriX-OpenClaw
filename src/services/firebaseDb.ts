@@ -244,3 +244,245 @@ export async function deleteConnectedAccount(uid: string, id: string): Promise<v
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export type CalendarEventCategory = 'Meeting' | 'Task' | 'Reminder' | 'Release';
+
+export interface CalendarEventRecord {
+  id: string;
+  title: string;
+  date: string;
+  time: string;
+  category: CalendarEventCategory;
+  details: string;
+  completed: boolean;
+  createdAt: string;
+}
+
+export interface WorkspaceNoteRecord {
+  id: string;
+  title: string;
+  content: string;
+  tag: string;
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function calendarCollectionPath(uid: string): string {
+  return `users/${uid}/calendarEvents`;
+}
+
+function notesCollectionPath(uid: string): string {
+  return `users/${uid}/notes`;
+}
+
+const VALID_EVENT_CATEGORIES = new Set<CalendarEventCategory>([
+  'Meeting',
+  'Task',
+  'Reminder',
+  'Release',
+]);
+
+export async function listCalendarEvents(uid: string): Promise<CalendarEventRecord[]> {
+  const path = calendarCollectionPath(uid);
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(100));
+    const snapshot = await getDocs(q);
+    return snapshot.docs
+      .map((snap) => {
+        const d = snap.data() as Record<string, unknown>;
+        const cat =
+          typeof d.category === 'string' && VALID_EVENT_CATEGORIES.has(d.category as CalendarEventCategory)
+            ? (d.category as CalendarEventCategory)
+            : 'Task';
+        return {
+          id: snap.id,
+          title: typeof d.title === 'string' ? d.title : '',
+          date: typeof d.date === 'string' ? d.date : '',
+          time: typeof d.time === 'string' ? d.time : '',
+          category: cat,
+          details: typeof d.details === 'string' ? d.details : '',
+          completed: d.completed === true,
+          createdAt: formatDocTimestamp(d.createdAt),
+        };
+      })
+      .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createCalendarEvent(
+  uid: string,
+  input: {
+    title: string;
+    date: string;
+    time: string;
+    category: CalendarEventCategory;
+    details: string;
+  }
+): Promise<CalendarEventRecord> {
+  const id = `evt-${Date.now()}-${bytesToHex(crypto.getRandomValues(new Uint8Array(6)))}`;
+  const path = `${calendarCollectionPath(uid)}/${id}`;
+  const title = input.title.trim().slice(0, 120);
+  const date = input.date.trim().slice(0, 10);
+  const time = input.time.trim().slice(0, 20);
+  const category = VALID_EVENT_CATEGORIES.has(input.category) ? input.category : 'Task';
+  const details = input.details.trim().slice(0, 500);
+  try {
+    await setDoc(doc(db, calendarCollectionPath(uid), id), {
+      ownerId: uid,
+      title,
+      date,
+      time,
+      category,
+      details,
+      completed: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      id,
+      title,
+      date,
+      time,
+      category,
+      details,
+      completed: false,
+      createdAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function toggleCalendarEventCompleted(
+  uid: string,
+  id: string,
+  completed: boolean
+): Promise<void> {
+  const path = `${calendarCollectionPath(uid)}/${id}`;
+  try {
+    await updateDoc(doc(db, calendarCollectionPath(uid), id), {
+      completed,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteCalendarEvent(uid: string, id: string): Promise<void> {
+  const path = `${calendarCollectionPath(uid)}/${id}`;
+  try {
+    await deleteDoc(doc(db, calendarCollectionPath(uid), id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function listWorkspaceNotes(uid: string): Promise<WorkspaceNoteRecord[]> {
+  const path = notesCollectionPath(uid);
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(100));
+    const snapshot = await getDocs(q);
+    return snapshot.docs
+      .map((snap) => {
+        const d = snap.data() as Record<string, unknown>;
+        return {
+          id: snap.id,
+          title: typeof d.title === 'string' ? d.title : 'Untitled Note',
+          content: typeof d.content === 'string' ? d.content : '',
+          tag: typeof d.tag === 'string' ? d.tag : '',
+          pinned: d.pinned === true,
+          createdAt: formatDocTimestamp(d.createdAt),
+          updatedAt: formatDocTimestamp(d.updatedAt),
+        };
+      })
+      .sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createWorkspaceNote(
+  uid: string,
+  input: { title: string; content: string; tag: string; pinned?: boolean }
+): Promise<WorkspaceNoteRecord> {
+  const id = `note-${Date.now()}-${bytesToHex(crypto.getRandomValues(new Uint8Array(6)))}`;
+  const path = `${notesCollectionPath(uid)}/${id}`;
+  const title = (input.title.trim() || 'Untitled Note').slice(0, 120);
+  const content = input.content.slice(0, 10000);
+  const tag = input.tag.trim().slice(0, 40);
+  const pinned = Boolean(input.pinned);
+  const nowIso = new Date().toISOString();
+  try {
+    await setDoc(doc(db, notesCollectionPath(uid), id), {
+      ownerId: uid,
+      title,
+      content,
+      tag,
+      pinned,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      id,
+      title,
+      content,
+      tag,
+      pinned,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateWorkspaceNote(
+  uid: string,
+  id: string,
+  input: { title: string; content: string; tag: string; pinned: boolean }
+): Promise<void> {
+  const path = `${notesCollectionPath(uid)}/${id}`;
+  try {
+    await updateDoc(doc(db, notesCollectionPath(uid), id), {
+      title: (input.title.trim() || 'Untitled Note').slice(0, 120),
+      content: input.content.slice(0, 10000),
+      tag: input.tag.trim().slice(0, 40),
+      pinned: input.pinned,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleWorkspaceNotePinned(
+  uid: string,
+  id: string,
+  pinned: boolean
+): Promise<void> {
+  const path = `${notesCollectionPath(uid)}/${id}`;
+  try {
+    await updateDoc(doc(db, notesCollectionPath(uid), id), {
+      pinned,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteWorkspaceNote(uid: string, id: string): Promise<void> {
+  const path = `${notesCollectionPath(uid)}/${id}`;
+  try {
+    await deleteDoc(doc(db, notesCollectionPath(uid), id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

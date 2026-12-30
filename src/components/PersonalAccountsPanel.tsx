@@ -199,6 +199,20 @@ export function PersonalAccountsPanel() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [secretStatuses, setSecretStatuses] = useState<
+    Array<{ key: string; label: string; configured: boolean }>
+  >([]);
+
+  useEffect(() => {
+    fetch('/api/secrets/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.secrets)) {
+          setSecretStatuses(data.secrets);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const autoAccountType = useMemo(() => inferAccountType(name, url), [name, url]);
 
@@ -700,6 +714,37 @@ export function PersonalAccountsPanel() {
           </div>
         ))}
       </dl>
+    </section>
+
+    <section className="panel-surface rounded-2xl p-6 space-y-4">
+      <div>
+        <h2 className="text-sm font-semibold text-white">Server Environment Secrets Status</h2>
+        <p className="text-[11.5px] text-slate-400 mt-0.5">
+          Private secrets must be set in your server environment / Secrets panel (never stored in Firebase documents or client code).
+        </p>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        {secretStatuses.map((item) => (
+          <div
+            key={item.key}
+            className="rounded-xl bg-[#07122a]/80 border border-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-3"
+          >
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-slate-200 truncate">{item.label}</p>
+              <p className="text-[10.5px] font-mono text-slate-400 truncate">{item.key}</p>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-semibold shrink-0 ${
+                item.configured
+                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                  : 'bg-white/[0.05] border-white/15 text-slate-400'
+              }`}
+            >
+              {item.configured ? 'Configured' : 'Not Set'}
+            </span>
+          </div>
+        ))}
+      </div>
     </section>
     </div>
   );

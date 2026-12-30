@@ -73,6 +73,126 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CalendarEvent": {
+      "title": "CalendarEvent",
+      "description": "A user-owned calendar event or schedule item in the ElFabriX Internal Chat workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Short title for the calendar event.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "date": {
+          "type": "string",
+          "description": "Event date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "time": {
+          "type": "string",
+          "description": "Optional time label (e.g. 09:30 or 14:00).",
+          "maxLength": 20
+        },
+        "category": {
+          "type": "string",
+          "description": "Event category.",
+          "enum": ["Meeting", "Task", "Reminder", "Release"]
+        },
+        "details": {
+          "type": "string",
+          "description": "Optional notes or agenda details.",
+          "maxLength": 500
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the event has been completed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on every mutation."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "date",
+        "time",
+        "category",
+        "details",
+        "completed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceNote": {
+      "title": "WorkspaceNote",
+      "description": "A user-owned note in the ElFabriX Internal Chat workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Note heading.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "content": {
+          "type": "string",
+          "description": "Plain-text note body.",
+          "maxLength": 10000
+        },
+        "tag": {
+          "type": "string",
+          "description": "Optional short tag or category.",
+          "maxLength": 40
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the note is pinned to the top of the list."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on every mutation."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "content",
+        "tag",
+        "pinned",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -81,6 +201,18 @@
         "$ref": "#/entities/ConnectedAccount"
       },
       "description": "Private connected account records owned strictly by the authenticated user matching userId."
+    },
+    "/users/{userId}/calendarEvents/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/CalendarEvent"
+      },
+      "description": "Private calendar events owned strictly by the authenticated user matching userId."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": {
+        "$ref": "#/entities/WorkspaceNote"
+      },
+      "description": "Private workspace notes owned strictly by the authenticated user matching userId."
     }
   }
 }
