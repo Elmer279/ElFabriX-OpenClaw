@@ -340,6 +340,23 @@ interface ServerState {
   freeLlmLastScannedAt?: string;
   freeLlmLastQuery?: string;
   freeLlmSources: Array<{ title: string; url: string }>;
+  envRows: Array<{
+    no: number;
+    key: string;
+    hasValue: boolean;
+    valueMasked: string;
+    updatedAt?: string;
+    supabaseSynced?: boolean;
+    lastSyncMessage?: string;
+  }>;
+  envSheetConfig: {
+    title: string;
+    tabName: string;
+    spreadsheetUrl: string;
+    lastSupabaseSyncedAt?: string;
+    lastSupabaseMessage?: string;
+    supabaseSynced?: boolean;
+  };
 }
 
 function createInitialState(): ServerState {
@@ -357,6 +374,20 @@ function createInitialState(): ServerState {
     personalAccounts: [],
     freeLlmDiscoveries: [],
     freeLlmSources: [],
+    envRows: [
+      {
+        no: 1,
+        key: 'GEMINI_API_KEY1',
+        hasValue: false,
+        valueMasked: '',
+      },
+    ],
+    envSheetConfig: {
+      title: 'Environment OpenClaw - LLM',
+      tabName: 'LLM',
+      spreadsheetUrl: '',
+      supabaseSynced: false,
+    },
   };
 }
 
@@ -420,6 +451,17 @@ function loadState(): ServerState {
         freeLlmSources: Array.isArray(parsed.freeLlmSources)
           ? parsed.freeLlmSources
           : [],
+        envRows:
+          Array.isArray(parsed.envRows) && parsed.envRows.length > 0
+            ? parsed.envRows
+            : fallback.envRows,
+        envSheetConfig:
+          parsed.envSheetConfig && typeof parsed.envSheetConfig === 'object'
+            ? {
+                ...fallback.envSheetConfig,
+                ...parsed.envSheetConfig,
+              }
+            : fallback.envSheetConfig,
       };
     }
   } catch (err) {
@@ -4939,6 +4981,355 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     }
   };
 
+  // In-memory store for newly submitted plaintext env row values (never written to JSON or returned via GET)
+  const runtimeEnvRowValues = new Map<number, string>();
+
+  const maskEnvValue = (val: string): string => {
+    const trimmed = val.trim();
+    if (!trimmed) return '';
+    if (trimmed.length <= 6) return '••••••';
+    return `••••••••${trimmed.slice(-4)}`;
+  };
+
+  const isValidGoogleSheetUrl = (raw: string): boolean => {
+    if (!raw.trim()) return true;
+    try {
+      const parsed = new URL(raw.trim());
+      return (
+        parsed.protocol === 'https:' &&
+        parsed.hostname === 'docs.google.com' &&
+        parsed.pathname.startsWith('/spreadsheets/')
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  const syncEnvRowsToSupabase = async (
+    rowsToSync: Array<{ no: number; key: string; value?: string; updated_at: string }>
+  ): Promise<{ synced: boolean; target: string; message: string; syncedCount: number }> => {
+    const rawSupabaseUrl = (process.env.SUPABASE_URL?.trim() || '').replace(/\/+$/, '');
+    const supabaseHost = (() => {
+      try {
+        return rawSupabaseUrl ? new URL(rawSupabaseUrl).host : 'Supabase';
+      } catch {
+        return 'Supabase';
+      }
+    })();
+    const supabaseKey =
+      process.env.SUPABASE_SECRET_KEY?.trim() ||
+      process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+      '';
+    if (!rawSupabaseUrl || !supabaseKey) {
+      return {
+        synced: false,
+        target: supabaseHost,
+        message:
+          'Add SUPABASE_URL and SUPABASE_SECRET_KEY in server environment secrets to enable automatic Supabase sync.',
+        syncedCount: 0,
+      };
+    }
+
+    const safeBaseUrl = await validatePublicHttpsUrl(rawSupabaseUrl);
+    if (!safeBaseUrl) {
+      return {
+        synced: false,
+        target: supabaseHost,
+        message: 'Configured SUPABASE_URL must be a valid public HTTPS URL.',
+        syncedCount: 0,
+      };
+    }
+
+    const payload = rowsToSync.map((r) => ({
+      no: r.no,
+      key: r.key,
+      ...(typeof r.value === 'string' && r.value.length > 0 ? { value: r.value } : {}),
+      updated_at: r.updated_at,
+    }));
+    if (payload.length === 0) {
+      return {
+        synced: true,
+        target: safeBaseUrl.host,
+        message: 'No populated Key rows to sync to Supabase yet.',
+        syncedCount: 0,
+      };
+    }
+
+    const endpoint = `${safeBaseUrl.origin}/rest/v1/environment_openclaw_llm?on_conflict=no`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
+          Prefer: 'resolution=merge-duplicates,return=minimal',
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+        redirect: 'manual',
+      });
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        const missingTable =
+          response.status === 404 ||
+          errText.includes('PGRST205') ||
+          /relation .*environment_openclaw_llm.* does not exist/i.test(errText);
+        return {
+          synced: false,
+          target: safeBaseUrl.host,
+          message: missingTable
+            ? 'Create table public.environment_openclaw_llm (no int primary key, key text, value text, updated_at timestamptz) in Supabase, then click Sync.'
+            : `Supabase rejected sync (HTTP ${response.status}).`,
+          syncedCount: 0,
+        };
+      }
+
+      return {
+        synced: true,
+        target: safeBaseUrl.host,
+        message: `Auto-synced ${payload.length} row(s) to Supabase (${safeBaseUrl.host}).`,
+        syncedCount: payload.length,
+      };
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      return {
+        synced: false,
+        target: safeBaseUrl.host,
+        message: isTimeout
+          ? `Supabase sync timed out (${safeBaseUrl.host}).`
+          : `Could not reach Supabase (${safeBaseUrl.host}).`,
+        syncedCount: 0,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  app.get('/api/api-integrations/env-rows', (_req: Request, res: Response) => {
+    const supabaseConfigured = Boolean(
+      process.env.SUPABASE_URL?.trim() &&
+        (process.env.SUPABASE_SECRET_KEY?.trim() || process.env.SUPABASE_SERVICE_ROLE_KEY?.trim())
+    );
+    const supabaseHost = (() => {
+      try {
+        const u = process.env.SUPABASE_URL?.trim();
+        return u ? new URL(u).host : 'Supabase';
+      } catch {
+        return 'Supabase';
+      }
+    })();
+    res.json({
+      rows: state.envRows,
+      sheetConfig: state.envSheetConfig,
+      supabaseConfigured,
+      supabaseHost,
+    });
+  });
+
+  app.post('/api/api-integrations/env-rows', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      rows?: unknown;
+      sheetConfig?: { title?: unknown; tabName?: unknown; spreadsheetUrl?: unknown };
+    };
+
+    if (body.sheetConfig && typeof body.sheetConfig === 'object') {
+      const nextUrl =
+        typeof body.sheetConfig.spreadsheetUrl === 'string'
+          ? body.sheetConfig.spreadsheetUrl.trim().slice(0, 300)
+          : state.envSheetConfig.spreadsheetUrl;
+      if (!isValidGoogleSheetUrl(nextUrl)) {
+        res.status(400).json({
+          error: 'Google Sheet URL must start with https://docs.google.com/spreadsheets/',
+        });
+        return;
+      }
+      state.envSheetConfig = {
+        ...state.envSheetConfig,
+        title:
+          typeof body.sheetConfig.title === 'string' && body.sheetConfig.title.trim()
+            ? body.sheetConfig.title.trim().slice(0, 120)
+            : state.envSheetConfig.title,
+        tabName:
+          typeof body.sheetConfig.tabName === 'string' && body.sheetConfig.tabName.trim()
+            ? body.sheetConfig.tabName.trim().slice(0, 60)
+            : state.envSheetConfig.tabName,
+        spreadsheetUrl: nextUrl,
+      };
+    }
+
+    const incomingRows = Array.isArray(body.rows) ? body.rows : [];
+    if (incomingRows.length > 500) {
+      res.status(400).json({ error: 'Maximum of 500 rows supported per save.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const existingByNo = new Map(state.envRows.map((r) => [r.no, r]));
+    const nextMap = new Map(existingByNo);
+    const syncPayload: Array<{ no: number; key: string; value?: string; updated_at: string }> = [];
+
+    for (const rawRow of incomingRows) {
+      if (!rawRow || typeof rawRow !== 'object') continue;
+      const item = rawRow as { no?: unknown; key?: unknown; value?: unknown };
+      const no = Number(item.no);
+      if (!Number.isInteger(no) || no < 1 || no > 1000) continue;
+
+      const key =
+        typeof item.key === 'string'
+          ? item.key.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 64)
+          : '';
+      const rawVal = typeof item.value === 'string' ? item.value.trim().slice(0, 2000) : '';
+      const prev = existingByNo.get(no);
+
+      if (rawVal.length > 0) {
+        runtimeEnvRowValues.set(no, rawVal);
+      }
+
+      const effectiveHasValue = rawVal.length > 0 || Boolean(prev?.hasValue);
+      const effectiveMask = rawVal.length > 0 ? maskEnvValue(rawVal) : prev?.valueMasked || '';
+
+      nextMap.set(no, {
+        no,
+        key,
+        hasValue: effectiveHasValue,
+        valueMasked: effectiveMask,
+        updatedAt: nowIso,
+        supabaseSynced: prev?.supabaseSynced ?? false,
+        lastSyncMessage: prev?.lastSyncMessage,
+      });
+
+      if (key) {
+        const memVal = runtimeEnvRowValues.get(no);
+        syncPayload.push({
+          no,
+          key,
+          ...(memVal ? { value: memVal } : {}),
+          updated_at: nowIso,
+        });
+      }
+    }
+
+    const mergedRows = Array.from(nextMap.values()).sort((a, b) => a.no - b.no);
+    const supabaseSync = await syncEnvRowsToSupabase(syncPayload);
+
+    const syncedNos = new Set(supabaseSync.synced ? syncPayload.map((r) => r.no) : []);
+    state.envRows = mergedRows.map((row) =>
+      syncedNos.has(row.no)
+        ? { ...row, supabaseSynced: true, lastSyncMessage: supabaseSync.message }
+        : row
+    );
+    state.envSheetConfig = {
+      ...state.envSheetConfig,
+      supabaseSynced: supabaseSync.synced,
+      lastSupabaseMessage: supabaseSync.message,
+      ...(supabaseSync.synced
+        ? {
+            lastSupabaseSyncedAt: new Date().toLocaleTimeString('en-US', {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+          }
+        : {}),
+    };
+    persistState();
+
+    res.json({
+      rows: state.envRows,
+      sheetConfig: state.envSheetConfig,
+      supabaseSync,
+    });
+  });
+
+  app.post('/api/api-integrations/env-rows/sync-supabase', async (_req: Request, res: Response) => {
+    const nowIso = new Date().toISOString();
+    const syncPayload = state.envRows
+      .filter((r) => Boolean(r.key))
+      .map((r) => {
+        const memVal = runtimeEnvRowValues.get(r.no);
+        return {
+          no: r.no,
+          key: r.key,
+          ...(memVal ? { value: memVal } : {}),
+          updated_at: r.updatedAt || nowIso,
+        };
+      });
+    const supabaseSync = await syncEnvRowsToSupabase(syncPayload);
+    const syncedNos = new Set(supabaseSync.synced ? syncPayload.map((r) => r.no) : []);
+    state.envRows = state.envRows.map((row) =>
+      syncedNos.has(row.no)
+        ? { ...row, supabaseSynced: true, lastSyncMessage: supabaseSync.message }
+        : row
+    );
+    state.envSheetConfig = {
+      ...state.envSheetConfig,
+      supabaseSynced: supabaseSync.synced,
+      lastSupabaseMessage: supabaseSync.message,
+      ...(supabaseSync.synced
+        ? {
+            lastSupabaseSyncedAt: new Date().toLocaleTimeString('en-US', {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+          }
+        : {}),
+    };
+    persistState();
+    res.json({
+      rows: state.envRows,
+      sheetConfig: state.envSheetConfig,
+      supabaseSync,
+    });
+  });
+
+  app.delete('/api/api-integrations/env-rows/:no', async (req: Request, res: Response) => {
+    const no = Number(req.params.no);
+    if (!Number.isInteger(no) || no < 1 || no > 1000) {
+      res.status(400).json({ error: 'Invalid row number.' });
+      return;
+    }
+    runtimeEnvRowValues.delete(no);
+    state.envRows = state.envRows.filter((r) => r.no !== no);
+    persistState();
+
+    const rawSupabaseUrl = (process.env.SUPABASE_URL?.trim() || '').replace(/\/+$/, '');
+    const supabaseKey =
+      process.env.SUPABASE_SECRET_KEY?.trim() ||
+      process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+      '';
+    if (rawSupabaseUrl && supabaseKey) {
+      const safeBaseUrl = await validatePublicHttpsUrl(rawSupabaseUrl);
+      if (safeBaseUrl) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 6000);
+        try {
+          await fetch(
+            `${safeBaseUrl.origin}/rest/v1/environment_openclaw_llm?no=eq.${encodeURIComponent(String(no))}`,
+            {
+              method: 'DELETE',
+              headers: {
+                apikey: supabaseKey,
+                Authorization: `Bearer ${supabaseKey}`,
+              },
+              signal: controller.signal,
+              redirect: 'manual',
+            }
+          );
+        } catch {
+          // ignore transient Supabase delete failures
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    }
+
+    res.json({ ok: true, rows: state.envRows });
+  });
+
   app.get('/api/api-integrations', (_req: Request, res: Response) => {
     res.json({
       integrations: state.apiIntegrations.map(hydrateIntegration),
@@ -6227,12 +6618,16 @@ Response rules:
       return;
     }
 
-    const body = req.body as { text?: unknown; language?: unknown };
+    const body = req.body as { text?: unknown; language?: unknown; voice?: unknown };
     const text = typeof body.text === 'string' ? body.text.trim().slice(0, 1200) : '';
     if (!text) {
       res.status(400).json({ error: 'Missing text to speak.' });
       return;
     }
+
+    const allowedVoices = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
+    const requestedVoice = typeof body.voice === 'string' ? body.voice.trim() : '';
+    const voice = allowedVoices.has(requestedVoice) ? requestedVoice : 'Kore';
 
     const langCode = body.language === 'Filipino' ? 'fil-PH' : 'en-US';
     try {
@@ -6246,7 +6641,10 @@ Response rules:
             annotations: [
               {
                 type: 'speech_metadata',
-                style: 'Calm, confident, executive assistant tone',
+                style:
+                  body.language === 'Taglish'
+                    ? 'Calm, confident, natural Filipino-English executive assistant tone'
+                    : 'Calm, confident, executive assistant tone',
               },
             ],
           },
@@ -6256,7 +6654,7 @@ Response rules:
           speech_config: [
             {
               language: langCode,
-              voice: 'Kore',
+              voice,
             },
           ],
         },
@@ -6272,6 +6670,7 @@ Response rules:
       res.json({
         audioBase64: audioData,
         mimeType: interaction.output_audio?.mime_type || 'audio/wav',
+        voice,
       });
     } catch (err: any) {
       const status = Number(err?.status ?? err?.code ?? 502);

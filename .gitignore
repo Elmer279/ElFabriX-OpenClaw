@@ -7,3 +7,4 @@ coverage/
 .openclaw/tmp/
 .env*
 !.env.example
+.aistudio/

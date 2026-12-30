@@ -66,8 +66,8 @@ const DEFAULT_SETTINGS: TelegramSettings = {
 };
 
 const DEFAULT_PAIRING: TelegramPairingState = {
-  botUsername: '@ElFabriX_bot',
-  botId: '8759432558',
+  botUsername: '@Master_ElFabriX_bot',
+  botId: '9132285805',
   userId: '8345352256',
   pairingCode: 'ALHKDS4V',
   pairingApproved: false,
@@ -288,7 +288,7 @@ export function TelegramView({ onNavigate: _onNavigate }: TelegramViewProps) {
           <div className="space-y-0.5">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold text-white">
-                OpenClaw Telegram Pairing ({pairing.botUsername || '@ElFabriX_bot'})
+                OpenClaw Telegram Pairing ({pairing.botUsername || '@Master_ElFabriX_bot'})
               </h2>
               <span
                 className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border ${
@@ -317,14 +317,34 @@ export function TelegramView({ onNavigate: _onNavigate }: TelegramViewProps) {
           )}
         </div>
 
-        <form onSubmit={(e) => void handleSavePairing(e)} className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <form onSubmit={(e) => void handleSavePairing(e)} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
             <label className="block text-[11px] font-medium text-slate-300 mb-1">Bot Username</label>
             <input
               type="text"
               value={pairing.botUsername}
               onChange={(e) => setPairing({ ...pairing, botUsername: e.target.value })}
-              placeholder="@ElFabriX_bot"
+              placeholder="@Master_ElFabriX_bot"
+              className="w-full h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-cyan-400/70"
+            />
+          </div>
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-[11px] font-medium text-slate-300">Bot ID</label>
+              <button
+                type="button"
+                onClick={() => handleCopy('botId', pairing.botId)}
+                className="inline-flex items-center gap-1 text-[10px] text-cyan-300 hover:text-cyan-200"
+              >
+                {copiedKey === 'botId' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                {copiedKey === 'botId' ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <input
+              type="text"
+              value={pairing.botId}
+              onChange={(e) => setPairing({ ...pairing, botId: e.target.value })}
+              placeholder="9132285805"
               className="w-full h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-cyan-400/70"
             />
           </div>
@@ -369,7 +389,7 @@ export function TelegramView({ onNavigate: _onNavigate }: TelegramViewProps) {
             />
           </div>
 
-          <div className="md:col-span-3 rounded-xl bg-[#050c1d] border border-white/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="md:col-span-2 lg:col-span-4 rounded-xl bg-[#050c1d] border border-white/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="min-w-0 space-y-0.5">
               <p className="text-[10.5px] text-slate-400">
                 Run this on the machine hosting your OpenClaw gateway to approve pairing:
@@ -388,7 +408,7 @@ export function TelegramView({ onNavigate: _onNavigate }: TelegramViewProps) {
             </button>
           </div>
 
-          <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="md:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-2 pt-1">
             <p className="text-[11px] text-amber-200/90">
               Security reminder: rotate your bot token via <span className="font-mono">@BotFather</span> if it ever appeared in a screenshot, and set <span className="font-mono">TELEGRAM_BOT_TOKEN</span> only in server environment secrets.
             </p>

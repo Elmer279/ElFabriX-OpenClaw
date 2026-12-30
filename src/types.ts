@@ -369,3 +369,23 @@ export interface PersonalAccountRecord {
   status: PersonalAccountStatus;
   createdAt: string;
 }
+
+export interface EnvKeyValueRow {
+  no: number;
+  key: string;
+  hasValue: boolean;
+  valueMasked: string;
+  updatedAt?: string;
+  supabaseSynced?: boolean;
+  lastSyncMessage?: string;
+}
+
+export interface EnvSheetConfig {
+  title: string;
+  tabName: string;
+  spreadsheetUrl: string;
+  lastSupabaseSyncedAt?: string;
+  lastSupabaseMessage?: string;
+  supabaseSynced?: boolean;
+}
+

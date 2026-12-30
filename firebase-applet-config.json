@@ -1,12 +1,11 @@
 {
-  "projectId": "elfabrix-music-playlist",
-  "appId": "1:689159225139:web:cfb37361c2857544a54846",
-  "apiKey": "AIzaSyDypoFTSIji46Z4q06bZWIlsPHTJxBYV7U",
-  "authDomain": "elfabrix-music-playlist.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-elfabrixopenclaw-91d40eca-3eb7-4115-aa5c-55a55e188b4b",
-  "storageBucket": "elfabrix-music-playlist.firebasestorage.app",
-  "messagingSenderId": "689159225139",
+  "projectId": "gen-lang-client-0627578382",
+  "appId": "1:426800367328:web:d499e13da052843c8c7285",
+  "apiKey": "AIzaSyDsJeEzAZtVzx1VP4P9TaB4y5sGnpMRIfU",
+  "authDomain": "gen-lang-client-0627578382.firebaseapp.com",
+  "storageBucket": "gen-lang-client-0627578382.firebasestorage.app",
+  "messagingSenderId": "426800367328",
   "measurementId": "",
-  "oAuthClientId": "689159225139-conavh2dhntmegvlhrt9nv03a3otvnng.apps.googleusercontent.com",
+  "oAuthClientId": "426800367328-fmf36l87fitl1c53qd5lsp0epqqfl14i.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

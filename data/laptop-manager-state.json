@@ -1,0 +1,138 @@
+{
+  "logs": [
+    {
+      "id": "lm-log-1798658445096-cb0vk",
+      "timestamp": "2026-12-30T19:20:45.096Z",
+      "kind": "telegram",
+      "severity": "warning",
+      "actor": "Telegram Bridge",
+      "action": "Notification skipped: ElFabriX Command Center Check",
+      "detail": "Set TELEGRAM_BOT_TOKEN (and TELEGRAM_CHAT_ID or paired user ID) in Settings > Secrets to enable live delivery.",
+      "status": "Failed"
+    },
+    {
+      "id": "lm-init-1798658378346",
+      "timestamp": "2026-12-30T19:19:38.346Z",
+      "kind": "security",
+      "severity": "info",
+      "actor": "OpenClaw Policy",
+      "action": "Safety allowlist initialized",
+      "detail": "20 allowlisted actions active; arbitrary shell execution is blocked.",
+      "status": "Info"
+    }
+  ],
+  "repairs": [],
+  "schedules": [
+    {
+      "id": "sched-health-30m",
+      "name": "System Health Check",
+      "description": "Checks CPU, RAM, disk, temperature, battery, and internet connectivity.",
+      "frequencyLabel": "Every 30 minutes",
+      "intervalMinutes": 30,
+      "actionId": "sys_health_snapshot",
+      "enabled": true,
+      "notifyTelegram": true,
+      "lastRunAt": null
+    },
+    {
+      "id": "sched-battery",
+      "name": "Battery & Power Monitoring",
+      "description": "Tracks charge level, wear percentage, and alerts when battery is low.",
+      "frequencyLabel": "Every 60 minutes",
+      "intervalMinutes": 60,
+      "actionId": "battery_report",
+      "enabled": true,
+      "notifyTelegram": true,
+      "lastRunAt": null
+    },
+    {
+      "id": "sched-storage",
+      "name": "Storage Threshold Monitor",
+      "description": "Monitors available disk capacity and scans for oversized temp caches.",
+      "frequencyLabel": "Every 6 hours",
+      "intervalMinutes": 360,
+      "actionId": "storage_scan_large",
+      "enabled": true,
+      "notifyTelegram": true,
+      "lastRunAt": null
+    },
+    {
+      "id": "sched-performance",
+      "name": "Performance & RAM Audit",
+      "description": "Flags runaway CPU or memory-intensive processes before slowdowns worsen.",
+      "frequencyLabel": "Every 2 hours",
+      "intervalMinutes": 120,
+      "actionId": "proc_top_consumers",
+      "enabled": true,
+      "notifyTelegram": false,
+      "lastRunAt": null
+    },
+    {
+      "id": "sched-security",
+      "name": "Security & Defender Check",
+      "description": "Verifies Windows Defender protection, signature freshness, and firewall.",
+      "frequencyLabel": "Every 4 hours",
+      "intervalMinutes": 240,
+      "actionId": "security_audit",
+      "enabled": true,
+      "notifyTelegram": true,
+      "lastRunAt": null
+    },
+    {
+      "id": "sched-daily-report",
+      "name": "Daily System Health Report",
+      "description": "Compiles an executive health digest and sends it via Telegram.",
+      "frequencyLabel": "Daily (08:00 AM)",
+      "intervalMinutes": 1440,
+      "actionId": "sys_health_snapshot",
+      "enabled": true,
+      "notifyTelegram": true,
+      "lastRunAt": null
+    },
+    {
+      "id": "sched-weekly-cleanup",
+      "name": "Weekly Temp File Cleanup",
+      "description": "Clears stale cache files strictly inside approved temporary folders.",
+      "frequencyLabel": "Weekly (Sunday)",
+      "intervalMinutes": 10080,
+      "actionId": "temp_cleanup_safe",
+      "enabled": false,
+      "notifyTelegram": true,
+      "lastRunAt": null
+    },
+    {
+      "id": "sched-backup-monitor",
+      "name": "Backup & Event Log Check",
+      "description": "Monitors critical Windows Event Viewer errors and restore point readiness.",
+      "frequencyLabel": "Daily (06:00 PM)",
+      "intervalMinutes": 1440,
+      "actionId": "event_log_scan",
+      "enabled": true,
+      "notifyTelegram": true,
+      "lastRunAt": null
+    }
+  ],
+  "telegram": {
+    "notifyCriticalErrors": true,
+    "notifyHighResource": true,
+    "notifyLowDisk": true,
+    "notifyLowBattery": true,
+    "notifySecurityAlerts": true,
+    "notifyRepairResults": true,
+    "notifyScheduledReports": true,
+    "allowAuthorizedCommands": true
+  },
+  "telegramPairing": {
+    "botUsername": "@Master_ElFabriX_bot",
+    "botId": "9132285805",
+    "userId": "8345352256",
+    "pairingCode": "ALHKDS4V",
+    "pairingApproved": false,
+    "updatedAt": "2026-12-30T19:23:00.000Z"
+  },
+  "approvedDirs": [
+    "Downloads",
+    "Documents",
+    "Desktop"
+  ]
+}

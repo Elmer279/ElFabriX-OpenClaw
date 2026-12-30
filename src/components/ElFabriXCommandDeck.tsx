@@ -48,6 +48,7 @@ interface ElFabriXCommandDeckProps {
   orbState: OrbState;
   activeOperation: string;
   micActive: boolean;
+  audioLevel?: number;
   isMuted: boolean;
   isOrbProcessing: boolean;
   orbQuickInput: string;
@@ -195,6 +196,7 @@ export function ElFabriXCommandDeck({
   orbState,
   activeOperation,
   micActive,
+  audioLevel = 0,
   isMuted,
   isOrbProcessing,
   orbQuickInput,
@@ -518,6 +520,7 @@ export function ElFabriXCommandDeck({
                 reducedMotion={reducedMotion}
                 activeOperation={activeOperation}
                 micActive={micActive}
+                audioLevel={audioLevel}
                 onToggleListen={onToggleMic}
                 variant="deck"
               />

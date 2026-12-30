@@ -37,6 +37,16 @@ import {
 import { ElFabriXOrb } from './ElFabriXOrb';
 import { ElFabriXCommandDeck } from './ElFabriXCommandDeck';
 import { ELFABRIX_LOGO_SRC } from './OpenClawArt';
+import {
+  ORB_VOICE_STORAGE_KEYS,
+  ORB_VOICES,
+  type OrbVoiceLanguage,
+  type OrbVoiceName,
+  createMicLevelMonitor,
+  loadSavedSpeechRate,
+  loadSavedVoiceLanguage,
+  loadSavedVoiceName,
+} from '../utils/orbVoice';
 import type {
   ActivityEvent,
   AgentRecord,
@@ -112,15 +122,24 @@ export function ElFabriXCommandCenterView({
     'Ready for your instruction, Sir Elmer. Orb AI and Laptop Manager use live backend routes; head-agent cards are Demo Data.'
   );
   const [micActive, setMicActive] = useState(false);
-  const [isMuted, setIsMuted] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [isMuted, setIsMuted] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(ORB_VOICE_STORAGE_KEYS.muted) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [handsFree, setHandsFree] = useState(false);
+  const [voiceName, setVoiceName] = useState<OrbVoiceName>(() => loadSavedVoiceName());
   const [caption, setCaption] = useState(
     'Microphone is inactive. Tap “Tap to talk” only when you want to issue a voice command.'
   );
   const [lastReply, setLastReply] = useState(
     'Good day, Sir Elmer. Morning briefing draft is queued with Admin Agent and 3 approvals await your review.'
   );
-  const [voiceLanguage, setVoiceLanguage] = useState<'English' | 'Filipino' | 'Taglish'>('Taglish');
-  const [speechRate, setSpeechRate] = useState(1);
+  const [voiceLanguage, setVoiceLanguage] = useState<OrbVoiceLanguage>(() => loadSavedVoiceLanguage());
+  const [speechRate, setSpeechRate] = useState<number>(() => loadSavedSpeechRate());
   const [isOrbProcessing, setIsOrbProcessing] = useState(false);
   const [orbError, setOrbError] = useState<string | null>(null);
   const [orbConversation, setOrbConversation] = useState<
@@ -186,6 +205,7 @@ export function ElFabriXCommandCenterView({
   const recognitionRef = useRef<{ stop: () => void; abort?: () => void } | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const stopLevelMonitorRef = useRef<(() => void) | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const finalTranscriptRef = useRef('');
   const manualStopDiscardRef = useRef(false);
@@ -193,10 +213,16 @@ export function ElFabriXCommandCenterView({
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const audioObjectUrlRef = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const handsFreeRef = useRef(false);
+  const startMicRef = useRef<() => void>(() => undefined);
   const sendInstructionRef = useRef<(rawText: string, viaVoice?: boolean) => Promise<void>>(
     async () => undefined
   );
   const notifRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    handsFreeRef.current = handsFree;
+  }, [handsFree]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 1000);
@@ -220,6 +246,8 @@ export function ElFabriXCommandCenterView({
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         mediaRecorderRef.current.stop();
       }
+      stopLevelMonitorRef.current?.();
+      stopLevelMonitorRef.current = null;
       mediaStreamRef.current?.getTracks().forEach((tr) => tr.stop());
       abortRef.current?.abort();
       if (audioPlayerRef.current) {
@@ -282,7 +310,17 @@ export function ElFabriXCommandCenterView({
     }
   };
 
-  const speakWithBrowserFallback = (text: string) => {
+  const handleAfterSpeechEnded = (allowHandsFree: boolean) => {
+    setOrbState((prev) => (prev === 'SPEAKING' ? 'IDLE' : prev));
+    if (allowHandsFree && handsFreeRef.current) {
+      const t = window.setTimeout(() => {
+        if (handsFreeRef.current) startMicRef.current();
+      }, 350);
+      timersRef.current.push(t);
+    }
+  };
+
+  const speakWithBrowserFallback = (text: string, allowHandsFree = true) => {
     if (isMuted || typeof window === 'undefined' || !('speechSynthesis' in window)) {
       setOrbState((prev) => (prev === 'SPEAKING' ? 'IDLE' : prev));
       return;
@@ -292,9 +330,7 @@ export function ElFabriXCommandCenterView({
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = voiceLanguage === 'Filipino' ? 'fil-PH' : 'en-PH';
       utterance.rate = speechRate;
-      utterance.onend = () => {
-        setOrbState((prev) => (prev === 'SPEAKING' ? 'IDLE' : prev));
-      };
+      utterance.onend = () => handleAfterSpeechEnded(allowHandsFree);
       utterance.onerror = () => {
         setOrbState((prev) => (prev === 'SPEAKING' ? 'IDLE' : prev));
       };
@@ -304,7 +340,7 @@ export function ElFabriXCommandCenterView({
     }
   };
 
-  const speakText = async (text: string) => {
+  const speakText = async (text: string, allowHandsFree = true) => {
     if (isMuted || !text.trim()) return;
     stopAudioPlayback();
     setOrbState('SPEAKING');
@@ -313,15 +349,15 @@ export function ElFabriXCommandCenterView({
       const res = await fetch('/api/elfabrix/orb/speak', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, language: voiceLanguage }),
+        body: JSON.stringify({ text, language: voiceLanguage, voice: voiceName }),
       });
       if (!res.ok) {
-        speakWithBrowserFallback(text);
+        speakWithBrowserFallback(text, allowHandsFree);
         return;
       }
       const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
       if (!data.audioBase64) {
-        speakWithBrowserFallback(text);
+        speakWithBrowserFallback(text, allowHandsFree);
         return;
       }
       const binary = atob(data.audioBase64);
@@ -341,14 +377,14 @@ export function ElFabriXCommandCenterView({
           audioObjectUrlRef.current = null;
         }
         audioPlayerRef.current = null;
-        setOrbState((prev) => (prev === 'SPEAKING' ? 'IDLE' : prev));
+        handleAfterSpeechEnded(allowHandsFree);
       };
       audio.onerror = () => {
-        speakWithBrowserFallback(text);
+        speakWithBrowserFallback(text, allowHandsFree);
       };
       await audio.play();
     } catch {
-      speakWithBrowserFallback(text);
+      speakWithBrowserFallback(text, allowHandsFree);
     }
   };
 
@@ -363,9 +399,12 @@ export function ElFabriXCommandCenterView({
       mediaRecorderRef.current.stop();
     }
     mediaRecorderRef.current = null;
+    stopLevelMonitorRef.current?.();
+    stopLevelMonitorRef.current = null;
     mediaStreamRef.current?.getTracks().forEach((tr) => tr.stop());
     mediaStreamRef.current = null;
     setMicActive(false);
+    setHandsFree(false);
     setIsOrbProcessing(false);
     stopAudioPlayback();
     setHeadAgents((prev) => prev.map((a) => ({ ...a, isExecuting: false })));
@@ -707,6 +746,8 @@ export function ElFabriXCommandCenterView({
       });
       mediaStreamRef.current = stream;
       audioChunksRef.current = [];
+      stopLevelMonitorRef.current?.();
+      stopLevelMonitorRef.current = createMicLevelMonitor(stream, setAudioLevel);
 
       const mimeCandidates = [
         'audio/webm;codecs=opus',
@@ -741,6 +782,8 @@ export function ElFabriXCommandCenterView({
         setOrbState('ERROR');
       };
       recorder.onstop = () => {
+        stopLevelMonitorRef.current?.();
+        stopLevelMonitorRef.current = null;
         stream.getTracks().forEach((tr) => tr.stop());
         mediaStreamRef.current = null;
         mediaRecorderRef.current = null;
@@ -950,6 +993,10 @@ export function ElFabriXCommandCenterView({
     }
   };
 
+  startMicRef.current = () => {
+    if (!micActive) handleToggleMic();
+  };
+
   const handleSubmitCommand = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = commandText.trim();
@@ -1019,6 +1066,7 @@ export function ElFabriXCommandCenterView({
         orbState={orbState}
         activeOperation={activeOperation}
         micActive={micActive}
+        audioLevel={audioLevel}
         isMuted={isMuted}
         isOrbProcessing={isOrbProcessing}
         orbQuickInput={orbQuickInput}
@@ -1039,8 +1087,14 @@ export function ElFabriXCommandCenterView({
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onToggleMic={handleToggleMic}
         onToggleMute={() => {
-          if (!isMuted) stopAudioPlayback();
-          setIsMuted((m) => !m);
+          const next = !isMuted;
+          if (next) stopAudioPlayback();
+          setIsMuted(next);
+          try {
+            window.localStorage.setItem(ORB_VOICE_STORAGE_KEYS.muted, String(next));
+          } catch {
+            // ignore storage errors
+          }
         }}
         onStopOperation={handleStopOperation}
         onOpenSettings={() => onOpenWorkspace?.('settings')}
@@ -1060,34 +1114,132 @@ export function ElFabriXCommandCenterView({
           <div className="flex flex-wrap items-center gap-2">
             <span className={`font-mono text-[11px] font-semibold ${accentText}`}>Voice Controls:</span>
             <select
+              aria-label="Orb voice persona"
+              value={voiceName}
+              onChange={(e) => {
+                const next = e.target.value as OrbVoiceName;
+                setVoiceName(next);
+                try {
+                  window.localStorage.setItem(ORB_VOICE_STORAGE_KEYS.voice, next);
+                } catch {
+                  // ignore storage errors
+                }
+              }}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium focus:outline-none ${inputClass}`}
+            >
+              {ORB_VOICES.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label} ({v.style})
+                </option>
+              ))}
+            </select>
+            <select
               aria-label="Orb reply language"
               value={voiceLanguage}
-              onChange={(e) => setVoiceLanguage(e.target.value as 'English' | 'Filipino' | 'Taglish')}
+              onChange={(e) => {
+                const next = e.target.value as OrbVoiceLanguage;
+                setVoiceLanguage(next);
+                try {
+                  window.localStorage.setItem(ORB_VOICE_STORAGE_KEYS.language, next);
+                } catch {
+                  // ignore storage errors
+                }
+              }}
               className={`px-2.5 py-1.5 rounded-lg text-xs font-medium focus:outline-none ${inputClass}`}
             >
               <option value="Taglish">Taglish</option>
               <option value="English">English</option>
               <option value="Filipino">Filipino</option>
             </select>
+            <select
+              aria-label="Orb speech speed"
+              value={speechRate}
+              onChange={(e) => {
+                const next = Number(e.target.value) || 1;
+                setSpeechRate(next);
+                try {
+                  window.localStorage.setItem(ORB_VOICE_STORAGE_KEYS.rate, String(next));
+                } catch {
+                  // ignore storage errors
+                }
+              }}
+              className={`px-2 py-1.5 rounded-lg text-xs font-mono focus:outline-none ${inputClass}`}
+            >
+              <option value={0.85}>0.85x</option>
+              <option value={1}>1.0x</option>
+              <option value={1.15}>1.15x</option>
+              <option value={1.3}>1.3x</option>
+            </select>
+            {orbState === 'SPEAKING' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  stopAudioPlayback();
+                  setOrbState('IDLE');
+                }}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border border-rose-400/50 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25 transition-colors"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>Stop speaking</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  void speakText(lastReply, false);
+                }}
+                disabled={isMuted || isOrbProcessing}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors disabled:opacity-45 ${
+                  isDark
+                    ? 'bg-[#0B1220] border-slate-700 text-slate-200 hover:border-cyan-400/60'
+                    : 'bg-slate-50 border-slate-300 text-slate-800 hover:border-cyan-600'
+                }`}
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>Speak reply</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
-                void speakText(lastReply);
+                void speakText(
+                  voiceLanguage === 'Filipino'
+                    ? 'Kamusta Sir Elmer, handa na po ang ElFabriX AI voice assistant.'
+                    : voiceLanguage === 'Taglish'
+                    ? 'Ready na po ang ElFabriX AI voice system, Sir Elmer. How may I assist you?'
+                    : 'ElFabriX AI voice system is online and ready for your instructions.',
+                  false
+                );
               }}
               disabled={isMuted || isOrbProcessing}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors disabled:opacity-45 ${
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors disabled:opacity-45 ${
                 isDark
                   ? 'bg-[#0B1220] border-slate-700 text-slate-200 hover:border-cyan-400/60'
                   : 'bg-slate-50 border-slate-300 text-slate-800 hover:border-cyan-600'
               }`}
             >
-              <Volume2 className="w-3.5 h-3.5" />
-              <span>Speak reply</span>
+              <Mic className="w-3.5 h-3.5" />
+              <span>Test Voice</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setHandsFree((prev) => !prev)}
+              aria-pressed={handsFree}
+              title="When enabled, ElFabriX listens again automatically after finishing a spoken reply."
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors ${
+                handsFree
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                  : isDark
+                  ? 'bg-[#0B1220] border-slate-700 text-slate-300 hover:border-slate-500'
+                  : 'bg-slate-50 border-slate-300 text-slate-700 hover:border-slate-400'
+              }`}
+            >
+              <span>Hands-free: {handsFree ? 'ON' : 'OFF'}</span>
             </button>
           </div>
 
           <span className={`font-mono text-[11px] ${micActive ? 'text-emerald-400' : mutedText}`}>
-            Mic: {micActive ? 'Listening' : 'Off (Privacy Guard)'}
+            Mic: {micActive ? 'Listening' : handsFree ? 'Auto-Resume Ready' : 'Off (Privacy Guard)'}
           </span>
         </div>
 

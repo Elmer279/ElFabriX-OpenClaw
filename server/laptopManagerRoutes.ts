@@ -32,8 +32,8 @@ interface LaptopManagerPersistedState {
 }
 
 const DEFAULT_TELEGRAM_PAIRING: TelegramPairingState = {
-  botUsername: '@ElFabriX_bot',
-  botId: '8759432558',
+  botUsername: '@Master_ElFabriX_bot',
+  botId: '9132285805',
   userId: '8345352256',
   pairingCode: 'ALHKDS4V',
   pairingApproved: false,

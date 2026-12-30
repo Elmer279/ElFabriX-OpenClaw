@@ -19,6 +19,10 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import type { PersonalAccountRecord, PersonalAccountStatus } from '../types';
 import { app, auth } from './googleAuth';
 
+const configuredDatabaseId = (
+  firebaseConfig as { firestoreDatabaseId?: string }
+).firestoreDatabaseId;
+
 function createDbInstance(): Firestore {
   try {
     return initializeFirestore(
@@ -26,10 +30,12 @@ function createDbInstance(): Firestore {
       {
         experimentalForceLongPolling: true,
       },
-      firebaseConfig.firestoreDatabaseId
+      configuredDatabaseId || undefined
     );
   } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    return configuredDatabaseId
+      ? getFirestore(app, configuredDatabaseId)
+      : getFirestore(app);
   }
 }
 

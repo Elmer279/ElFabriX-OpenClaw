@@ -7,6 +7,7 @@ interface ElFabriXOrbProps {
   reducedMotion: boolean;
   activeOperation: string;
   micActive?: boolean;
+  audioLevel?: number;
   onToggleListen?: () => void;
   variant?: 'default' | 'deck';
 }
@@ -87,6 +88,7 @@ export function ElFabriXOrb({
   reducedMotion,
   activeOperation,
   micActive = false,
+  audioLevel = 0,
   onToggleListen,
   variant = 'default',
 }: ElFabriXOrbProps) {
@@ -98,6 +100,7 @@ export function ElFabriXOrb({
     state === 'SPEAKING' ||
     state === 'WORKING';
   const isStopped = reducedMotion || state === 'OFFLINE';
+  const clampedLevel = Math.max(0, Math.min(1, audioLevel));
 
   if (variant === 'deck') {
     return (
@@ -114,12 +117,16 @@ export function ElFabriXOrb({
           title={micActive ? 'Tap to stop & send' : 'Tap ElFabriX to speak'}
           className="relative flex items-center justify-center w-[210px] h-[210px] sm:w-[238px] sm:h-[238px] rounded-full cursor-pointer transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
         >
-          {/* Ambient blue halo */}
+          {/* Ambient blue halo (pulses with live voice level) */}
           <div
-            className="absolute -inset-3 rounded-full pointer-events-none"
+            className="absolute -inset-3 rounded-full pointer-events-none transition-transform duration-100"
             style={{
               background: `radial-gradient(circle, ${palette.glow} 0%, rgba(14,165,233,0.18) 45%, transparent 72%)`,
-              opacity: state === 'OFFLINE' ? 0.3 : 1,
+              opacity: state === 'OFFLINE' ? 0.3 : 0.92 + clampedLevel * 0.08,
+              transform:
+                !isStopped && (micActive || state === 'SPEAKING')
+                  ? `scale(${(1 + clampedLevel * 0.16).toFixed(3)})`
+                  : undefined,
             }}
           />
 
@@ -224,7 +231,7 @@ export function ElFabriXOrb({
             />
           </svg>
 
-          {/* Centered Bold Metallic Typography */}
+          {/* Centered Bold Metallic Typography + Live Voice Waveform */}
           <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center">
             <span
               className="text-xl sm:text-2xl font-extrabold tracking-tight text-white drop-shadow-[0_0_16px_rgba(34,211,238,0.85)]"
@@ -234,6 +241,28 @@ export function ElFabriXOrb({
             <span className={`text-[10px] font-mono uppercase tracking-[0.22em] mt-1 ${palette.labelDark}`}>
               {meta.label}
             </span>
+            {(micActive || state === 'SPEAKING' || state === 'THINKING') && (
+              <div className="flex items-center justify-center gap-[3px] h-5 mt-1.5" aria-hidden="true">
+                {[0.55, 0.9, 1.2, 0.85, 1.35, 0.85, 1.2, 0.9, 0.55].map((mult, idx) => {
+                  const base = state === 'THINKING' ? 7 : 6 + clampedLevel * 12;
+                  const barHeight = Math.max(4, Math.min(20, Math.round(base * mult)));
+                  return (
+                    <span
+                      key={idx}
+                      className={`w-[2.5px] rounded-full transition-all duration-75 ${
+                        !isStopped && clampedLevel < 0.05 ? 'efx-wave-bar' : ''
+                      }`}
+                      style={{
+                        height: `${barHeight}px`,
+                        backgroundColor: palette.primary,
+                        animationDelay: `${(idx * 0.07).toFixed(2)}s`,
+                        animationDuration: state === 'LISTENING' || state === 'SPEAKING' ? '0.65s' : '1s',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            )}
           </div>
         </button>
 
@@ -444,7 +473,11 @@ export function ElFabriXOrb({
               isStopped || !isEnergetic ? 'efx-anim-paused' : ''
             }`}
             style={{
-              height: `${isEnergetic ? h : Math.round(h * 0.32)}px`,
+              height: `${
+                isEnergetic
+                  ? Math.min(58, Math.round(h * (0.72 + clampedLevel * 0.55)))
+                  : Math.round(h * 0.32)
+              }px`,
               backgroundColor: palette.primary,
               opacity: state === 'OFFLINE' ? 0.3 : isEnergetic ? 0.92 : 0.45,
               animationDelay: `${(i * 0.08).toFixed(2)}s`,
