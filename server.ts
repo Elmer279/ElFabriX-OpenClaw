@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import dns from 'dns/promises';
 import net from 'net';
+import nodeCrypto from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
@@ -348,6 +349,7 @@ interface ServerState {
     updatedAt?: string;
     supabaseSynced?: boolean;
     lastSyncMessage?: string;
+    assignedAgentIds?: string[];
   }>;
   envSheetConfig: {
     title: string;
@@ -5320,6 +5322,42 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     });
   });
 
+  const suggestAgentsForEnvKey = (key: string): string[] => {
+    const upper = key.trim().toUpperCase();
+    const availableIds = new Set(state.agents.map((a) => a.id));
+    const pick = (ids: string[]) => ids.filter((id) => availableIds.has(id));
+
+    let preferred: string[];
+    if (upper === 'GEMINI_API_KEY1') {
+      preferred = ['ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-marrow', 'ag-quill'];
+    } else if (upper === 'GEMINI_API_KEY2') {
+      preferred = ['ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
+    } else if (upper === 'GEMINI_API_KEY3') {
+      preferred = ['ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-review', 'ag-store-deploy'];
+    } else if (upper.startsWith('GEMINI_') || upper.startsWith('OPENAI_') || upper.startsWith('ANTHROPIC_')) {
+      preferred = ['ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-vesper', 'ag-quill'];
+    } else if (upper.startsWith('COHERE_') || upper.startsWith('FIRECRAWL_') || upper.startsWith('PERPLEXITY_')) {
+      preferred = ['ag-atlas', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
+    } else if (upper.startsWith('AGNES_')) {
+      preferred = ['ag-atlas', 'ag-delta', 'ag-quill', 'ag-vesper'];
+    } else if (upper.startsWith('BLAZE')) {
+      preferred = ['ag-kestrel', 'ag-marrow', 'ag-sable', 'ag-lumen'];
+    } else if (upper.startsWith('SUPABASE_')) {
+      preferred = ['ag-atlas', 'ag-kestrel', 'ag-marrow', 'ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-deploy'];
+    } else if (upper.startsWith('TELEGRAM_')) {
+      preferred = ['ag-atlas', 'ag-sable', 'ag-lumen'];
+    } else if (upper.startsWith('GITHUB_') || upper.startsWith('HOSTINGER_')) {
+      preferred = ['ag-kestrel', 'ag-marrow', 'ag-store-deploy'];
+    } else if (upper.startsWith('STRIPE_') || upper.startsWith('RESEND_')) {
+      preferred = ['ag-atlas', 'ag-sable', 'ag-lumen'];
+    } else {
+      preferred = ['ag-atlas', 'ag-delta'];
+    }
+
+    const picked = pick(preferred);
+    return picked.length > 0 ? picked : state.agents.slice(0, 2).map((a) => a.id);
+  };
+
   const syncEnvRowsFromGoogleSheet = async (options?: {
     spreadsheetUrl?: string;
     tabName?: string;
@@ -5429,6 +5467,12 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         updatedAt: nowIso,
         supabaseSynced: prev?.supabaseSynced ?? false,
         lastSyncMessage: prev?.lastSyncMessage,
+        assignedAgentIds:
+          Array.isArray(prev?.assignedAgentIds) && prev.assignedAgentIds.length > 0
+            ? prev.assignedAgentIds
+            : row.key
+            ? suggestAgentsForEnvKey(row.key)
+            : [],
       });
 
       if (row.key) {
@@ -5583,6 +5627,12 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         updatedAt: nowIso,
         supabaseSynced: prev?.supabaseSynced ?? false,
         lastSyncMessage: prev?.lastSyncMessage,
+        assignedAgentIds:
+          Array.isArray(prev?.assignedAgentIds) && prev.assignedAgentIds.length > 0
+            ? prev.assignedAgentIds
+            : key
+            ? suggestAgentsForEnvKey(key)
+            : [],
       });
 
       if (key) {
@@ -5666,6 +5716,59 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       sheetConfig: state.envSheetConfig,
       supabaseSync,
     });
+  });
+
+  app.post('/api/api-integrations/env-rows/auto-assign-agents', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { overwrite?: unknown };
+    const overwrite = Boolean(body.overwrite);
+    let updatedCount = 0;
+    state.envRows = state.envRows.map((row) => {
+      if (!row.key.trim()) return row;
+      const existing = Array.isArray(row.assignedAgentIds) ? row.assignedAgentIds : [];
+      if (!overwrite && existing.length > 0) return row;
+      const suggested = suggestAgentsForEnvKey(row.key);
+      updatedCount++;
+      return {
+        ...row,
+        assignedAgentIds: suggested,
+        updatedAt: new Date().toISOString(),
+      };
+    });
+    persistState();
+    res.json({ rows: state.envRows, updatedCount });
+  });
+
+  app.patch('/api/api-integrations/env-rows/:no/agents', (req: Request, res: Response) => {
+    const no = Number(req.params.no);
+    if (!Number.isInteger(no) || no < 1 || no > 1000) {
+      res.status(400).json({ error: 'Invalid row number.' });
+      return;
+    }
+    const idx = state.envRows.findIndex((r) => r.no === no);
+    if (idx === -1) {
+      res.status(404).json({ error: 'API integration row not found.' });
+      return;
+    }
+    const body = (req.body ?? {}) as { assignedAgentIds?: unknown };
+    if (!Array.isArray(body.assignedAgentIds)) {
+      res.status(400).json({ error: 'assignedAgentIds must be an array of agent IDs.' });
+      return;
+    }
+    const validAgentIds = new Set(state.agents.map((a) => a.id));
+    const uniqueIds = Array.from(
+      new Set(
+        body.assignedAgentIds.filter(
+          (id): id is string => typeof id === 'string' && validAgentIds.has(id)
+        )
+      )
+    );
+    state.envRows[idx] = {
+      ...state.envRows[idx],
+      assignedAgentIds: uniqueIds,
+      updatedAt: new Date().toISOString(),
+    };
+    persistState();
+    res.json({ row: state.envRows[idx], rows: state.envRows });
   });
 
   app.delete('/api/api-integrations/env-rows/:no', async (req: Request, res: Response) => {
@@ -7233,10 +7336,16 @@ Response rules:
     const body = req.body as {
       name?: unknown;
       url?: unknown;
+      username?: unknown;
+      password?: unknown;
+      platform?: unknown;
       accountType?: unknown;
     };
     const name = typeof body.name === 'string' ? body.name.trim().slice(0, 100) : '';
     const rawUrl = typeof body.url === 'string' ? body.url.trim().slice(0, 300) : '';
+    const username = typeof body.username === 'string' ? body.username.trim().slice(0, 120) : '';
+    const rawPassword = typeof body.password === 'string' ? body.password : '';
+    const platform = typeof body.platform === 'string' ? body.platform.trim().slice(0, 60) : '';
     if (!name) {
       res.status(400).json({ error: 'Name of Account is required.' });
       return;
@@ -7252,10 +7361,20 @@ Response rules:
         ? body.accountType.trim().slice(0, 60)
         : inferServerAccountType(name, normalizedUrl);
 
+    // Derive salted PBKDF2-SHA256 hash when a password is supplied (never store plaintext)
+    const hasPassword = rawPassword.length > 0;
+    if (hasPassword) {
+      const salt = nodeCrypto.randomBytes(16).toString('hex');
+      nodeCrypto.pbkdf2Sync(rawPassword, salt, 100000, 32, 'sha256');
+    }
+
     const record: PersonalAccountRecord = {
-      id: `acc-${Date.now()}`,
+      id: `acc-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       name,
       url: normalizedUrl,
+      ...(username ? { username } : {}),
+      ...(platform ? { platform } : {}),
+      hasPassword,
       accountType,
       status,
       createdAt: new Date().toISOString(),
@@ -7366,6 +7485,16 @@ Response rules:
       .catch((err) => {
         console.warn('Initial API integration health check failed:', err);
       });
+    // Auto-assign agents for any envRows that currently have none configured
+    let assignedAny = false;
+    state.envRows = state.envRows.map((row) => {
+      if (!row.key.trim()) return row;
+      if (Array.isArray(row.assignedAgentIds) && row.assignedAgentIds.length > 0) return row;
+      assignedAny = true;
+      return { ...row, assignedAgentIds: suggestAgentsForEnvKey(row.key) };
+    });
+    if (assignedAny) persistState();
+
     // Automatically fetch and sync configured Google Sheet into memory on startup
     if (state.envSheetConfig.spreadsheetUrl && state.envSheetConfig.autoSyncSheet !== false) {
       void syncEnvRowsFromGoogleSheet().catch((err) => {

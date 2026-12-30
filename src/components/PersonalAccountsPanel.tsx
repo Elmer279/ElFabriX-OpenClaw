@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertCircle,
   CheckCircle2,
@@ -18,13 +17,6 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { PersonalAccountRecord, PersonalAccountStatus } from '../types';
-import {
-  createConnectedAccount,
-  deleteConnectedAccount,
-  listConnectedAccounts,
-  updateConnectedAccountStatus,
-} from '../services/firebaseDb';
-import { auth, googleSignIn } from '../services/googleAuth';
 
 function inferAccountType(name: string, url: string): string {
   const raw = `${name} ${url}`.toLowerCase().trim();
@@ -320,9 +312,6 @@ async function checkAccountUrlStatus(
 }
 
 export function PersonalAccountsPanel() {
-  const [user, setUser] = useState<User | null>(() => auth.currentUser);
-  const [authReady, setAuthReady] = useState(false);
-  const [authBusy, setAuthBusy] = useState(false);
 
   const [accounts, setAccounts] = useState<PersonalAccountRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -362,51 +351,27 @@ export function PersonalAccountsPanel() {
     ).length;
   }, [accounts]);
 
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
-      setAuthReady(true);
-    });
-    return unsubscribe;
-  }, []);
-
-  const loadAccounts = useCallback(async (uid: string) => {
+  const loadAccounts = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const records = await listConnectedAccounts(uid);
-      setAccounts(records);
+      const res = await fetch('/api/personal-accounts');
+      if (!res.ok) throw new Error('Could not load saved accounts.');
+      const data = (await res.json()) as { accounts?: PersonalAccountRecord[] };
+      setAccounts(Array.isArray(data.accounts) ? data.accounts : []);
     } catch (err) {
-      setError(formatReadableError(err, 'Could not load saved accounts from the database.'));
+      setError(formatReadableError(err, 'Could not load saved accounts.'));
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (!authReady) return;
-    if (!user?.uid) {
-      setAccounts([]);
-      setLoading(false);
-      return;
-    }
-    void loadAccounts(user.uid);
-  }, [authReady, user?.uid, loadAccounts]);
-
-  const handleSignIn = async () => {
-    setAuthBusy(true);
-    setError(null);
-    try {
-      await googleSignIn();
-    } catch (err) {
-      setError(formatReadableError(err, 'Google sign-in was cancelled or failed.'));
-    } finally {
-      setAuthBusy(false);
-    }
-  };
+    void loadAccounts();
+  }, [loadAccounts]);
 
   const handleSaveDataSpherePresets = async () => {
-    if (!user?.uid || savingPresets) return;
+    if (savingPresets) return;
     const existingNames = new Set(accounts.map((a) => a.name.trim().toLowerCase()));
     const toCreate = DATASPHERE_PRESET_ACCOUNTS.filter(
       (p) => !existingNames.has(p.name.trim().toLowerCase())
@@ -421,20 +386,24 @@ export function PersonalAccountsPanel() {
     try {
       const created: PersonalAccountRecord[] = [];
       for (const preset of toCreate) {
-        const record = await createConnectedAccount(user.uid, {
-          name: preset.name,
-          url: preset.url,
-          username: preset.username,
-          password: '',
-          accountType: preset.accountType,
-          platform: preset.platform,
-          status: 'Connected',
+        const res = await fetch('/api/personal-accounts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: preset.name,
+            url: preset.url,
+            username: preset.username,
+            accountType: preset.accountType,
+            platform: preset.platform,
+          }),
         });
+        if (!res.ok) throw new Error(`Could not save ${preset.name}.`);
+        const record = (await res.json()) as PersonalAccountRecord;
         created.push(record);
       }
       setAccounts((prev) => [...created.reverse(), ...prev]);
       setSavedNotice(
-        `Added ${created.length} DataSphere reference entr${created.length === 1 ? 'y' : 'ies'} to your database (secrets excluded).`
+        `Added ${created.length} DataSphere reference entr${created.length === 1 ? 'y' : 'ies'} (secrets excluded).`
       );
     } catch (err) {
       setError(formatReadableError(err, 'Could not save DataSphere reference entries.'));
@@ -445,10 +414,6 @@ export function PersonalAccountsPanel() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user?.uid) {
-      setError('Sign in with Google above to save accounts to the database.');
-      return;
-    }
     if (!name.trim() || saving) return;
 
     const trimmedUrl = url.trim();
@@ -462,16 +427,23 @@ export function PersonalAccountsPanel() {
     setSavedNotice(null);
 
     try {
-      const verifiedStatus = await checkAccountUrlStatus(name.trim(), trimmedUrl);
-      const record = await createConnectedAccount(user.uid, {
-        name: name.trim(),
-        url: trimmedUrl,
-        username: username.trim(),
-        password,
-        accountType: autoAccountType,
-        platform: autoPlatform,
-        status: verifiedStatus,
+      const res = await fetch('/api/personal-accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: name.trim(),
+          url: trimmedUrl,
+          username: username.trim(),
+          password,
+          accountType: autoAccountType,
+          platform: autoPlatform,
+        }),
       });
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || 'Could not save account.');
+      }
+      const record = (await res.json()) as PersonalAccountRecord;
       setAccounts((prev) => [record, ...prev]);
       setSavedNotice(
         `Saved "${record.name}" (${record.platform ? `${record.platform} · ` : ''}${record.accountType})${record.hasPassword ? ' with hashed password' : ''} — Status: ${record.status}.`
@@ -482,21 +454,23 @@ export function PersonalAccountsPanel() {
       setPassword('');
       setShowPassword(false);
     } catch (err) {
-      setError(formatReadableError(err, 'Could not save account to the database.'));
+      setError(formatReadableError(err, 'Could not save account.'));
     } finally {
       setSaving(false);
     }
   };
 
   const handleVerifyAccount = async (acc: PersonalAccountRecord) => {
-    if (!user?.uid) return;
     setVerifyingId(acc.id);
     setError(null);
     try {
-      const nextStatus = await checkAccountUrlStatus(acc.name, acc.url);
-      await updateConnectedAccountStatus(user.uid, acc.id, nextStatus);
+      const res = await fetch(`/api/personal-accounts/${encodeURIComponent(acc.id)}/verify`, {
+        method: 'POST',
+      });
+      if (!res.ok) throw new Error('Could not verify account status.');
+      const updated = (await res.json()) as PersonalAccountRecord;
       setAccounts((prev) =>
-        prev.map((row) => (row.id === acc.id ? { ...row, status: nextStatus } : row))
+        prev.map((row) => (row.id === acc.id ? { ...row, status: updated.status } : row))
       );
     } catch (err) {
       setError(formatReadableError(err, 'Could not update verification status.'));
@@ -506,15 +480,20 @@ export function PersonalAccountsPanel() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!user?.uid) return;
     const previous = accounts;
     setAccounts((prev) => prev.filter((item) => item.id !== id));
     setError(null);
     try {
-      await deleteConnectedAccount(user.uid, id);
+      const res = await fetch(`/api/personal-accounts/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) {
+        setAccounts(previous);
+        setError('Could not remove account.');
+      }
     } catch (err) {
       setAccounts(previous);
-      setError(formatReadableError(err, 'Could not remove account from the database.'));
+      setError(formatReadableError(err, 'Could not remove account.'));
     }
   };
 
@@ -563,24 +542,7 @@ export function PersonalAccountsPanel() {
         </div>
       )}
 
-      {authReady && !user ? (
-        <div className="rounded-xl border border-sky-400/25 bg-[#07122a]/80 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-semibold text-white">Sign in to access saved accounts</p>
-            <p className="text-[11.5px] text-slate-400 mt-0.5">
-              Connected Account records are isolated per signed-in user in the database.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void handleSignIn()}
-            disabled={authBusy}
-            className="px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-50 whitespace-nowrap"
-          >
-            {authBusy ? 'Connecting…' : 'Sign in with Google'}
-          </button>
-        </div>
-      ) : (
+      {(
         <>
           <form onSubmit={handleSave} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -849,23 +811,21 @@ export function PersonalAccountsPanel() {
             Non-secret project identifiers for <span className="font-mono text-sky-300">{DATASPHERE_PROJECT_ID}</span>. Private secrets stay in server environment variables only.
           </p>
         </div>
-        {user && (
-          <button
-            type="button"
-            disabled={savingPresets || missingPresetCount === 0}
-            onClick={() => void handleSaveDataSpherePresets()}
-            className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0e1f44] border border-sky-400/35 text-sky-200 hover:bg-sky-500/15 disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            {savingPresets && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            <span>
-              {missingPresetCount === 0
-                ? 'All 4 Entries Saved'
-                : savingPresets
-                  ? 'Saving…'
-                  : `Save ${missingPresetCount} DataSphere Entr${missingPresetCount === 1 ? 'y' : 'ies'}`}
-            </span>
-          </button>
-        )}
+        <button
+          type="button"
+          disabled={savingPresets || missingPresetCount === 0}
+          onClick={() => void handleSaveDataSpherePresets()}
+          className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0e1f44] border border-sky-400/35 text-sky-200 hover:bg-sky-500/15 disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+        >
+          {savingPresets && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+          <span>
+            {missingPresetCount === 0
+              ? 'All 4 Entries Saved'
+              : savingPresets
+                ? 'Saving…'
+                : `Save ${missingPresetCount} DataSphere Entr${missingPresetCount === 1 ? 'y' : 'ies'}`}
+          </span>
+        </button>
       </div>
 
       <dl className="grid grid-cols-1 md:grid-cols-2 gap-3">

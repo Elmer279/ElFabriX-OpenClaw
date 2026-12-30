@@ -10,18 +10,15 @@ import {
   EyeOff,
   GitBranch,
   KeyRound,
-  LogOut,
   Pause,
   Play,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
-  ShieldCheck,
   Trash2,
   UserCircle,
 } from 'lucide-react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Bar,
   BarChart,
@@ -50,7 +47,6 @@ import { downloadCsv, downloadJson } from '../utils/export';
 import { ApiIntegrationsPanel } from './ApiIntegrationsPanel';
 import { FreeLlmAgentPanel } from './FreeLlmAgentPanel';
 import { PersonalAccountsPanel } from './PersonalAccountsPanel';
-import { auth, googleSignIn, googleSignOut } from '../services/googleAuth';
 
 const ALL_ROLES: AgentRole[] = [
   'Orchestrator',
@@ -1730,50 +1726,15 @@ export function SettingsView({
   };
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [integrationsRefreshToken, setIntegrationsRefreshToken] = useState(0);
-  const [googleUser, setGoogleUser] = useState<User | null>(() => auth.currentUser);
-  const [authBusy, setAuthBusy] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
   const [showGovIds, setShowGovIds] = useState(false);
 
   useEffect(() => {
     setDraft(settings);
   }, [settings]);
 
-  useEffect(() => {
-    return onAuthStateChanged(auth, (user) => {
-      setGoogleUser(user);
-    });
-  }, []);
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onSave(draft);
-  };
-
-  const handleGoogleSignIn = async () => {
-    setAuthError(null);
-    setAuthBusy(true);
-    try {
-      const { user } = await googleSignIn();
-      setGoogleUser(user);
-    } catch (err: any) {
-      setAuthError(err?.message || 'Google sign-in was cancelled or failed.');
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleGoogleSignOut = async () => {
-    setAuthError(null);
-    setAuthBusy(true);
-    try {
-      await googleSignOut();
-      setGoogleUser(null);
-    } catch (err: any) {
-      setAuthError(err?.message || 'Could not sign out.');
-    } finally {
-      setAuthBusy(false);
-    }
   };
 
   const settingsTabs: Array<{
@@ -1968,70 +1929,6 @@ export function SettingsView({
 
       {activeTab === 'personal-account' && (
         <div className="space-y-5">
-          <div className="panel-surface rounded-2xl p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5 min-w-0">
-                {googleUser?.photoURL ? (
-                  <img
-                    src={googleUser.photoURL}
-                    alt={googleUser.displayName || 'Connected account'}
-                    referrerPolicy="no-referrer"
-                    className="w-12 h-12 rounded-full border border-sky-400/40 object-cover shrink-0"
-                  />
-                ) : (
-                  <div className="w-12 h-12 rounded-full bg-sky-500/15 border border-sky-400/30 flex items-center justify-center shrink-0">
-                    <UserCircle className="w-6 h-6 text-sky-300" />
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <p className="text-sm font-bold text-white truncate">
-                      {googleUser?.displayName || draft.operatorName || 'Connected Account'}
-                    </p>
-                    {googleUser && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-emerald-500/15 border border-emerald-400/35 text-emerald-300">
-                        <ShieldCheck className="w-3 h-3" />
-                        Connected
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-400 truncate mt-0.5">
-                    {googleUser?.email || 'No Google account signed in yet.'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {googleUser ? (
-                  <button
-                    type="button"
-                    onClick={handleGoogleSignOut}
-                    disabled={authBusy}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-rose-400/35 text-rose-200 hover:bg-rose-500/15 disabled:opacity-50"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>{authBusy ? 'Signing out…' : 'Sign Out'}</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleGoogleSignIn}
-                    disabled={authBusy}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-50"
-                  >
-                    <span>{authBusy ? 'Connecting…' : 'Sign in with Google'}</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {authError && (
-              <p className="text-xs text-rose-200 bg-rose-500/15 border border-rose-400/35 rounded-lg px-3 py-2">
-                {authError}
-              </p>
-            )}
-          </div>
-
           <form onSubmit={handleSubmit} className="panel-surface rounded-2xl p-6 space-y-6">
             <div>
               <h2 className="text-sm font-semibold text-white">Workspace Identity &amp; Operator Profile</h2>

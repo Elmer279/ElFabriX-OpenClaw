@@ -1,17 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
   AlertCircle,
   Bot,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CloudUpload,
   Copy,
   Database,
   FileSpreadsheet,
   KeyRound,
   Loader2,
-  Pencil,
   Plug,
   Plus,
   RefreshCw,
@@ -20,13 +20,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type {
-  AgentRecord,
-  ApiIntegrationAuthScheme,
-  ApiIntegrationRecord,
-  EnvKeyValueRow,
-  EnvSheetConfig,
-} from '../types';
+import type { AgentRecord, EnvKeyValueRow, EnvSheetConfig } from '../types';
 import { AddApiIntegrationTable } from './AddApiIntegrationTable';
 
 interface ApiIntegrationsPanelProps {
@@ -34,71 +28,48 @@ interface ApiIntegrationsPanelProps {
   refreshToken?: number;
 }
 
-const ENV_VAR_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
-const ENV_VAR_SUFFIXES = ['_KEY', '_TOKEN', '_SECRET', '_PAT', '_APIKEY'];
+type KeyStatusFilter = 'all' | 'configured' | 'unset';
 
-const AUTH_SCHEMES: Array<{ value: ApiIntegrationAuthScheme; label: string }> = [
-  { value: 'bearer', label: 'Bearer Token' },
-  { value: 'x-api-key', label: 'x-api-key Header' },
-  { value: 'query-key', label: 'Query Parameter (?key=)' },
-  { value: 'none', label: 'No Auth' },
-];
+function suggestAgentsForEnvKey(key: string, agents: AgentRecord[]): string[] {
+  const upper = key.trim().toUpperCase();
+  const availableIds = new Set(agents.map((a) => a.id));
+  const pick = (ids: string[]) => ids.filter((id) => availableIds.has(id));
 
-const isValidEnvVarName = (value: string): boolean => {
-  const trimmed = value.trim().toUpperCase();
-  if (!trimmed || trimmed === 'NONE') return true;
-  return ENV_VAR_RE.test(trimmed) && ENV_VAR_SUFFIXES.some((s) => trimmed.endsWith(s));
-};
+  let preferred: string[];
+  if (upper === 'GEMINI_API_KEY1') {
+    preferred = ['ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-marrow', 'ag-quill'];
+  } else if (upper === 'GEMINI_API_KEY2') {
+    preferred = ['ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
+  } else if (upper === 'GEMINI_API_KEY3') {
+    preferred = ['ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-review', 'ag-store-deploy'];
+  } else if (upper.startsWith('GEMINI_') || upper.startsWith('OPENAI_') || upper.startsWith('ANTHROPIC_')) {
+    preferred = ['ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-vesper', 'ag-quill'];
+  } else if (upper.startsWith('COHERE_') || upper.startsWith('FIRECRAWL_') || upper.startsWith('PERPLEXITY_')) {
+    preferred = ['ag-atlas', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
+  } else if (upper.startsWith('AGNES_')) {
+    preferred = ['ag-atlas', 'ag-delta', 'ag-quill', 'ag-vesper'];
+  } else if (upper.startsWith('BLAZE')) {
+    preferred = ['ag-kestrel', 'ag-marrow', 'ag-sable', 'ag-lumen'];
+  } else if (upper.startsWith('SUPABASE_')) {
+    preferred = ['ag-atlas', 'ag-kestrel', 'ag-marrow', 'ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-deploy'];
+  } else if (upper.startsWith('TELEGRAM_')) {
+    preferred = ['ag-atlas', 'ag-sable', 'ag-lumen'];
+  } else if (upper.startsWith('GITHUB_') || upper.startsWith('HOSTINGER_')) {
+    preferred = ['ag-kestrel', 'ag-marrow', 'ag-store-deploy'];
+  } else if (upper.startsWith('STRIPE_') || upper.startsWith('RESEND_')) {
+    preferred = ['ag-atlas', 'ag-sable', 'ag-lumen'];
+  } else {
+    preferred = ['ag-atlas', 'ag-delta'];
+  }
 
-/** Best-effort suggestion, e.g. "Firecrawl API" → FIRECRAWL_API_KEY. */
-const suggestEnvVarName = (rawName: string): string => {
-  const slug = rawName
-    .trim()
-    .toUpperCase()
-    .replace(/\bAPI\b/g, '')
-    .replace(/[^A-Z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '');
-  if (!slug) return '';
-  const base = slug.endsWith('_') ? slug.slice(0, -1) : slug;
-  return `${base}_API_KEY`;
-};
-
-const STATUS_BADGE: Record<
-  ApiIntegrationRecord['lastStatus'],
-  { label: string; className: string }
-> = {
-  working: {
-    label: 'Working',
-    className: 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300',
-  },
-  'missing-secret': {
-    label: 'Missing Secret',
-    className: 'bg-amber-500/15 border-amber-400/40 text-amber-200',
-  },
-  error: {
-    label: 'Error',
-    className: 'bg-rose-500/15 border-rose-400/40 text-rose-200',
-  },
-  unchecked: {
-    label: 'Not Checked',
-    className: 'bg-white/[0.06] border-white/15 text-slate-300',
-  },
-};
+  const picked = pick(preferred);
+  return picked.length > 0 ? picked : agents.slice(0, 2).map((a) => a.id);
+}
 
 export function ApiIntegrationsPanel({
   agents = [],
   refreshToken = 0,
 }: ApiIntegrationsPanelProps) {
-  const [integrations, setIntegrations] = useState<ApiIntegrationRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [checkingAll, setCheckingAll] = useState(false);
-  const [checkingId, setCheckingId] = useState<string | null>(null);
-  const [syncingId, setSyncingId] = useState<string | null>(null);
-  const [autoCheck, setAutoCheck] = useState(true);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [showAdd, setShowAdd] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [envRows, setEnvRows] = useState<EnvKeyValueRow[]>([]);
   const [envSheetConfig, setEnvSheetConfig] = useState<EnvSheetConfig>({
     title: 'Environment OpenClaw - LLM',
@@ -107,100 +78,171 @@ export function ApiIntegrationsPanel({
     sheetSynced: false,
     supabaseSynced: false,
   });
-  const [fetchingEnvSheet, setFetchingEnvSheet] = useState(false);
+  const [supabaseHost, setSupabaseHost] = useState('Supabase');
+  const [supabaseConfigured, setSupabaseConfigured] = useState(false);
 
-  // Filters
+  const [loading, setLoading] = useState(true);
+  const [fetchingSheet, setFetchingSheet] = useState(false);
+  const [syncingSupabase, setSyncingSupabase] = useState(false);
+  const [deletingNo, setDeletingNo] = useState<number | null>(null);
+  const [savingAgentsNo, setSavingAgentsNo] = useState<number | null>(null);
+  const [editingAgentsNo, setEditingAgentsNo] = useState<number | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [showAdd, setShowAdd] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | ApiIntegrationRecord['lastStatus']>('all');
-  const [categoryFilter, setCategoryFilter] = useState<string>('All');
+  const [statusFilter, setStatusFilter] = useState<KeyStatusFilter>('all');
 
-  // Add API form
-  const [name, setName] = useState('');
-  const [category, setCategory] = useState('Custom API');
-  const [endpointUrl, setEndpointUrl] = useState('');
-  const [authScheme, setAuthScheme] = useState<ApiIntegrationAuthScheme>('bearer');
-  const [envVarName, setEnvVarName] = useState('');
-  const [resolvingUrl, setResolvingUrl] = useState(false);
-  const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>(() =>
-    agents.slice(0, 2).map((a) => a.id)
+  const agentById = useMemo(
+    () => new Map(agents.map((a) => [a.id, a])),
+    [agents]
   );
-  const [saving, setSaving] = useState(false);
 
-  // Edit API form state
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editDraft, setEditDraft] = useState<{
-    name: string;
-    category: string;
-    endpointUrl: string;
-    authScheme: ApiIntegrationAuthScheme;
-    envVarName: string;
-  } | null>(null);
-  const [savingEdit, setSavingEdit] = useState(false);
-  const [resolvingEditUrl, setResolvingEditUrl] = useState(false);
-
-  const loadIntegrations = useCallback(async () => {
-    try {
-      const res = await fetch('/api/api-integrations');
-      if (!res.ok) return;
-      const data = (await res.json()) as { integrations?: ApiIntegrationRecord[] };
-      if (Array.isArray(data.integrations)) {
-        setIntegrations(data.integrations);
-      }
-    } catch {
-      // Keep UI responsive
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  const checkAllNow = useCallback(async () => {
-    setCheckingAll(true);
-    setError(null);
-    try {
-      const res = await fetch('/api/api-integrations/check-all', { method: 'POST' });
-      let data: { integrations?: ApiIntegrationRecord[]; error?: string } = {};
-      try {
-        data = (await res.json()) as { integrations?: ApiIntegrationRecord[]; error?: string };
-      } catch {
-        setError('Health check service returned an invalid response — showing last saved status.');
-        void loadIntegrations();
-        return;
-      }
-      if (!res.ok || !Array.isArray(data.integrations)) {
-        setError(data.error || 'Could not complete health check.');
-        return;
-      }
-      setIntegrations(data.integrations);
-    } catch {
-      void loadIntegrations();
-      setError('Automatic health check is temporarily unavailable — showing last saved status.');
-    } finally {
-      setCheckingAll(false);
-    }
-  }, [loadIntegrations]);
-
-  const loadEnvRowsSummary = useCallback(async () => {
+  const loadEnvRows = useCallback(async () => {
     try {
       const res = await fetch('/api/api-integrations/env-rows');
       if (!res.ok) return;
       const data = (await res.json()) as {
         rows?: EnvKeyValueRow[];
         sheetConfig?: EnvSheetConfig;
+        supabaseConfigured?: boolean;
+        supabaseHost?: string;
       };
       if (Array.isArray(data.rows)) setEnvRows(data.rows);
       if (data.sheetConfig) setEnvSheetConfig(data.sheetConfig);
+      if (typeof data.supabaseConfigured === 'boolean') {
+        setSupabaseConfigured(data.supabaseConfigured);
+      }
+      if (data.supabaseHost) setSupabaseHost(data.supabaseHost);
     } catch {
-      // Keep UI responsive
+      setError('Could not load API Integrations.');
+    } finally {
+      setLoading(false);
     }
   }, []);
 
-  const handleQuickFetchSheet = async () => {
+  useEffect(() => {
+    void loadEnvRows();
+  }, [loadEnvRows, refreshToken]);
+
+  const addedRows = useMemo(
+    () =>
+      envRows
+        .filter((r) => r.key.trim().length > 0)
+        .sort((a, b) => a.no - b.no),
+    [envRows]
+  );
+
+  const configuredCount = addedRows.filter((r) => r.hasValue).length;
+  const unsetCount = addedRows.length - configuredCount;
+
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return addedRows.filter((r) => {
+      if (statusFilter === 'configured' && !r.hasValue) return false;
+      if (statusFilter === 'unset' && r.hasValue) return false;
+      if (q) {
+        const assignedNames = (r.assignedAgentIds ?? [])
+          .map((id) => agentById.get(id)?.name.toLowerCase() ?? '')
+          .join(' ');
+        return (
+          r.key.toLowerCase().includes(q) ||
+          `#${r.no}`.includes(q) ||
+          String(r.no) === q ||
+          assignedNames.includes(q)
+        );
+      }
+      return true;
+    });
+  }, [addedRows, search, statusFilter, agentById]);
+
+  const persistRowAgents = async (rowNo: number, nextAgentIds: string[]) => {
+    const previous = envRows.find((r) => r.no === rowNo)?.assignedAgentIds ?? [];
+    setEnvRows((prev) =>
+      prev.map((r) =>
+        r.no === rowNo ? { ...r, assignedAgentIds: nextAgentIds } : r
+      )
+    );
+    setSavingAgentsNo(rowNo);
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/api-integrations/env-rows/${encodeURIComponent(String(rowNo))}/agents`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ assignedAgentIds: nextAgentIds }),
+        }
+      );
+      if (!res.ok) {
+        setEnvRows((prev) =>
+          prev.map((r) =>
+            r.no === rowNo ? { ...r, assignedAgentIds: previous } : r
+          )
+        );
+        setError('Could not save agent assignments for this API.');
+        return;
+      }
+      const data = (await res.json()) as { row?: EnvKeyValueRow };
+      if (data.row) {
+        setEnvRows((prev) =>
+          prev.map((r) => (r.no === rowNo ? { ...r, ...data.row } : r))
+        );
+      }
+    } catch {
+      setEnvRows((prev) =>
+        prev.map((r) =>
+          r.no === rowNo ? { ...r, assignedAgentIds: previous } : r
+        )
+      );
+      setError('Could not reach the server to save agent assignments.');
+    } finally {
+      setSavingAgentsNo(null);
+    }
+  };
+
+  const handleToggleAgent = (row: EnvKeyValueRow, agentId: string) => {
+    const current = row.assignedAgentIds ?? [];
+    const next = current.includes(agentId)
+      ? current.filter((id) => id !== agentId)
+      : [...current, agentId];
+    void persistRowAgents(row.no, next);
+  };
+
+  const handleAutoAssignAll = async () => {
+    setError(null);
+    setSavedNotice(null);
+    try {
+      const res = await fetch('/api/api-integrations/env-rows/auto-assign-agents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ overwrite: true }),
+      });
+      if (!res.ok) {
+        setError('Could not auto-select agents.');
+        return;
+      }
+      const data = (await res.json()) as { rows?: EnvKeyValueRow[]; updatedCount?: number };
+      if (Array.isArray(data.rows)) setEnvRows(data.rows);
+      setSavedNotice(
+        `Automatically selected matching agents for ${data.updatedCount ?? addedRows.length} API(s).`
+      );
+    } catch {
+      setError('Could not reach server to auto-select agents.');
+    }
+  };
+
+  const handleFetchSheet = async () => {
     if (!envSheetConfig.spreadsheetUrl.trim()) {
       setShowAdd(true);
-      setError('Paste the full Google Sheet URL for "Environment OpenClaw - LLM" below, then click Fetch & Sync Sheet.');
+      setError(
+        'Paste the full Google Sheet URL for "Environment OpenClaw - LLM" below, then click Fetch & Sync Sheet.'
+      );
       return;
     }
-    setFetchingEnvSheet(true);
+    setFetchingSheet(true);
     setError(null);
     setSavedNotice(null);
     try {
@@ -230,291 +272,64 @@ export function ApiIntegrationsPanel({
     } catch {
       setError('Could not reach the Google Sheet sync endpoint.');
     } finally {
-      setFetchingEnvSheet(false);
+      setFetchingSheet(false);
     }
   };
 
-  useEffect(() => {
-    void loadEnvRowsSummary();
-    void loadIntegrations().then(() => {
-      void checkAllNow();
-    });
-  }, [loadEnvRowsSummary, loadIntegrations, checkAllNow, refreshToken]);
-
-  useEffect(() => {
-    if (!autoCheck) return;
-    const timer = window.setInterval(() => {
-      void checkAllNow();
-    }, 60_000);
-    return () => window.clearInterval(timer);
-  }, [autoCheck, checkAllNow]);
-
-  const categories = useMemo(() => {
-    const set = new Set<string>(['All']);
-    integrations.forEach((item) => {
-      if (item.category) set.add(item.category);
-    });
-    return Array.from(set);
-  }, [integrations]);
-
-  const filteredIntegrations = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return integrations.filter((item) => {
-      if (statusFilter !== 'all' && item.lastStatus !== statusFilter) return false;
-      if (categoryFilter !== 'All' && item.category !== categoryFilter) return false;
-      if (q) {
-        return (
-          item.name.toLowerCase().includes(q) ||
-          item.category.toLowerCase().includes(q) ||
-          item.envVarName.toLowerCase().includes(q) ||
-          (item.endpointUrl || '').toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [integrations, search, statusFilter, categoryFilter]);
-
-  const handleCheckOne = async (id: string) => {
-    setCheckingId(id);
+  const handleSyncSupabase = async () => {
+    setSyncingSupabase(true);
     setError(null);
+    setSavedNotice(null);
     try {
-      const res = await fetch(`/api/api-integrations/${id}/check`, { method: 'POST' });
-      const data = (await res.json()) as ApiIntegrationRecord & { error?: string };
-      if (!res.ok || !data.id) {
-        setError(data.error || 'Health check failed.');
-        return;
-      }
-      setIntegrations((prev) => prev.map((item) => (item.id === id ? data : item)));
-    } catch {
-      setError('Could not reach the API health check service.');
-    } finally {
-      setCheckingId(null);
-    }
-  };
-
-  const handleToggleAgent = async (item: ApiIntegrationRecord, agentId: string) => {
-    const nextIds = item.assignedAgentIds.includes(agentId)
-      ? item.assignedAgentIds.filter((id) => id !== agentId)
-      : [...item.assignedAgentIds, agentId];
-
-    setIntegrations((prev) =>
-      prev.map((row) => (row.id === item.id ? { ...row, assignedAgentIds: nextIds } : row))
-    );
-
-    try {
-      await fetch(`/api/api-integrations/${item.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ assignedAgentIds: nextIds }),
-      });
-    } catch {
-      // Revert only if needed on next load
-    }
-  };
-
-  const resolveEndpointUrl = async (targetName: string, mode: 'add' | 'edit') => {
-    const trimmed = targetName.trim();
-    if (trimmed.length < 2) {
-      setError('Enter an API name (at least 2 characters) before auto-generating its URL.');
-      return;
-    }
-    setError(null);
-    if (mode === 'add') setResolvingUrl(true);
-    else setResolvingEditUrl(true);
-    try {
-      const res = await fetch('/api/api-integrations/resolve-url', {
+      const res = await fetch('/api/api-integrations/env-rows/sync-supabase', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: trimmed }),
       });
       const data = (await res.json().catch(() => ({}))) as {
-        url?: string;
-        category?: string;
-        envVarName?: string;
-        authScheme?: ApiIntegrationAuthScheme;
-        error?: string;
+        rows?: EnvKeyValueRow[];
+        sheetConfig?: EnvSheetConfig;
+        supabaseSync?: { synced: boolean; message: string };
       };
-      if (!data.url) {
-        setError(data.error || `Could not locate an official endpoint URL for "${trimmed}".`);
+      if (!res.ok) {
+        setError('Supabase sync failed.');
         return;
       }
-      if (mode === 'add') {
-        setEndpointUrl(data.url);
-        if (data.category) setCategory(data.category);
-        if (data.envVarName && !envVarName.trim()) setEnvVarName(data.envVarName);
-        if (data.authScheme) setAuthScheme(data.authScheme);
-        setSavedNotice(`Auto-filled endpoint for "${trimmed}".`);
-      } else if (editDraft) {
-        setEditDraft({
-          ...editDraft,
-          endpointUrl: data.url,
-          category: data.category || editDraft.category,
-          envVarName: editDraft.envVarName || data.envVarName || '',
-          authScheme: data.authScheme || editDraft.authScheme,
-        });
+      if (Array.isArray(data.rows)) setEnvRows(data.rows);
+      if (data.sheetConfig) setEnvSheetConfig(data.sheetConfig);
+      if (data.supabaseSync?.message) {
+        setSavedNotice(data.supabaseSync.message);
       }
     } catch {
-      setError('Could not reach the URL lookup service.');
+      setError('Could not reach Supabase sync endpoint.');
     } finally {
-      if (mode === 'add') setResolvingUrl(false);
-      else setResolvingEditUrl(false);
+      setSyncingSupabase(false);
     }
   };
 
-  const resetAddForm = useCallback(() => {
-    setName('');
-    setCategory('Custom API');
-    setEndpointUrl('');
-    setAuthScheme('bearer');
-    setEnvVarName('');
-  }, []);
-
-  const handleAddIntegration = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim() || saving) return;
-    if (authScheme !== 'none' && !isValidEnvVarName(envVarName)) {
-      setError('Secret variable name must be UPPER_SNAKE_CASE ending in _KEY, _TOKEN, _SECRET, _PAT, or _APIKEY.');
-      return;
-    }
-    setSaving(true);
+  const handleDeleteRow = async (row: EnvKeyValueRow) => {
+    setDeletingNo(row.no);
     setError(null);
-    setSavedNotice(null);
-
-    const trimmedEnvVar = authScheme === 'none' ? 'NONE' : envVarName.trim().toUpperCase();
-
     try {
-      const res = await fetch('/api/api-integrations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: name.trim(),
-          category: category.trim() || 'Custom API',
-          endpointUrl: endpointUrl.trim(),
-          envVarName: trimmedEnvVar || 'NONE',
-          authScheme: authScheme === 'none' ? 'none' : trimmedEnvVar ? authScheme : 'none',
-          assignedAgentIds: selectedAgentIds,
-          autoCheck: Boolean(endpointUrl.trim()),
-        }),
+      const res = await fetch(`/api/api-integrations/env-rows/${encodeURIComponent(String(row.no))}`, {
+        method: 'DELETE',
       });
-      const data = (await res.json()) as ApiIntegrationRecord & { error?: string };
-      if (!res.ok || !data.id) {
-        setError(data.error || 'Could not save API integration.');
-        return;
+      if (res.ok) {
+        setEnvRows((prev) => prev.filter((item) => item.no !== row.no));
+        if (editingAgentsNo === row.no) setEditingAgentsNo(null);
+      } else {
+        setError(`Could not remove ${row.key}.`);
       }
-      setIntegrations((prev) => [data, ...prev]);
-      const baseSavedMsg = data.endpointUrl
-        ? `Saved "${data.name}" and ran health check (${STATUS_BADGE[data.lastStatus].label}).`
-        : `Saved "${data.name}" to registry.`;
-      const syncMsg = data.remoteStorage
-        ? data.remoteStorage.synced
-          ? ` Also synced to ${data.remoteStorage.target} storage.`
-          : ` ${data.remoteStorage.target} storage: ${data.remoteStorage.message || 'not synced yet.'}`
-        : '';
-      setSavedNotice(`${baseSavedMsg}${syncMsg}`);
-      resetAddForm();
-      setShowAdd(false);
     } catch {
-      setError('Could not reach the API registry service.');
+      setError(`Could not remove ${row.key}.`);
     } finally {
-      setSaving(false);
+      setDeletingNo(null);
     }
   };
 
-  const startEdit = (item: ApiIntegrationRecord) => {
-    setError(null);
-    setEditingId(item.id);
-    setEditDraft({
-      name: item.name,
-      category: item.category,
-      endpointUrl: item.endpointUrl || '',
-      authScheme: item.authScheme,
-      envVarName: item.envVarName === 'NONE' ? '' : item.envVarName,
-    });
-  };
-
-  const cancelEdit = () => {
-    setEditingId(null);
-    setEditDraft(null);
-  };
-
-  const handleSaveEdit = async (e: React.FormEvent, id: string) => {
-    e.preventDefault();
-    if (!editDraft || !editDraft.name.trim() || savingEdit) return;
-    if (editDraft.authScheme !== 'none' && !isValidEnvVarName(editDraft.envVarName)) {
-      setError('Secret variable name must be UPPER_SNAKE_CASE ending in _KEY, _TOKEN, _SECRET, _PAT, or _APIKEY.');
-      return;
-    }
-    setSavingEdit(true);
-    setError(null);
-    setSavedNotice(null);
-    try {
-      const res = await fetch(`/api/api-integrations/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: editDraft.name.trim(),
-          category: editDraft.category.trim() || 'Custom API',
-          endpointUrl: editDraft.endpointUrl.trim(),
-          authScheme: editDraft.authScheme,
-          envVarName:
-            editDraft.authScheme === 'none'
-              ? 'NONE'
-              : editDraft.envVarName.trim().toUpperCase() || 'NONE',
-        }),
-      });
-      const data = (await res.json()) as ApiIntegrationRecord & { error?: string };
-      if (!res.ok || !data.id) {
-        setError(data.error || 'Could not update integration.');
-        return;
-      }
-      setIntegrations((prev) => prev.map((row) => (row.id === id ? data : row)));
-      setSavedNotice(`Updated "${data.name}" (${STATUS_BADGE[data.lastStatus].label}).`);
-      cancelEdit();
-    } catch {
-      setError('Could not reach the API registry service.');
-    } finally {
-      setSavingEdit(false);
-    }
-  };
-
-  const handleSyncOne = async (id: string) => {
-    setSyncingId(id);
-    setError(null);
-    try {
-      const res = await fetch(`/api/api-integrations/${id}/sync`, { method: 'POST' });
-      const data = (await res.json()) as ApiIntegrationRecord & { error?: string };
-      if (!res.ok || !data.id) {
-        setError(data.error || 'Storage sync failed.');
-        return;
-      }
-      setIntegrations((prev) => prev.map((item) => (item.id === id ? data : item)));
-    } catch {
-      setError('Could not reach the remote storage sync service.');
-    } finally {
-      setSyncingId(null);
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    setIntegrations((prev) => prev.filter((item) => item.id !== id));
-    if (editingId === id) cancelEdit();
-    try {
-      await fetch(`/api/api-integrations/${id}`, { method: 'DELETE' });
-    } catch {
-      // Keep UI responsive
-    }
-  };
-
-  const copyEnvName = (envName: string) => {
-    navigator.clipboard?.writeText(envName).catch(() => undefined);
-    setCopiedKey(envName);
+  const copyKeyName = (keyName: string) => {
+    navigator.clipboard?.writeText(keyName).catch(() => undefined);
+    setCopiedKey(keyName);
     window.setTimeout(() => setCopiedKey(null), 1600);
   };
-
-  const workingCount = integrations.filter((i) => i.lastStatus === 'working').length;
-  const missingCount = integrations.filter((i) => i.lastStatus === 'missing-secret').length;
-  const errorCount = integrations.filter((i) => i.lastStatus === 'error').length;
-  const uncheckedCount = integrations.filter((i) => i.lastStatus === 'unchecked').length;
 
   return (
     <section className="panel-surface rounded-2xl p-6 space-y-5">
@@ -525,66 +340,107 @@ export function ApiIntegrationsPanel({
             <Plug className="w-4 h-4 text-sky-300" />
             <h2 className="text-base font-bold text-white">API Integrations</h2>
             <span className="text-xs font-mono text-emerald-300 tabular-nums">
-              {workingCount} Working
+              {configuredCount} Configured
             </span>
-            {missingCount > 0 && (
+            {unsetCount > 0 && (
               <span className="text-xs font-mono text-amber-300 tabular-nums">
-                · {missingCount} Missing Secret
-              </span>
-            )}
-            {errorCount > 0 && (
-              <span className="text-xs font-mono text-rose-300 tabular-nums">
-                · {errorCount} Error
+                · {unsetCount} Unset
               </span>
             )}
           </div>
           <p className="text-xs text-slate-400">
-            Register, edit, auto-discover, and health-check API endpoints used by your agents. Secrets stay server-side only.
+            Displays only the keys added in <span className="text-slate-200 font-medium">API Integrations</span> and synchronized from Google Sheet{' '}
+            <span className="text-slate-200 font-medium">&ldquo;{envSheetConfig.title}&rdquo;</span>. Assign which agent(s) use each API below.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none px-2.5 py-1.5 rounded-lg bg-[#07122a] border border-white/10">
-            <input
-              type="checkbox"
-              checked={autoCheck}
-              onChange={(e) => setAutoCheck(e.target.checked)}
-              className="accent-sky-400"
-            />
-            <span>Auto-check (60s)</span>
-          </label>
           <button
             type="button"
-            onClick={() => void checkAllNow()}
-            disabled={checkingAll}
-            className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 disabled:opacity-50 inline-flex items-center gap-1.5"
+            onClick={() => void handleAutoAssignAll()}
+            className="px-3 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-cyan-400/35 text-cyan-200 hover:bg-cyan-500/15 inline-flex items-center gap-1.5"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${checkingAll ? 'animate-spin' : ''}`} />
-            {checkingAll ? 'Checking…' : 'Check All'}
+            <Sparkles className="w-3.5 h-3.5" />
+            Auto-Select Agents
           </button>
           <button
             type="button"
-            onClick={() => {
-              if (showAdd) resetAddForm();
-              setShowAdd((v) => !v);
-            }}
+            disabled={fetchingSheet}
+            onClick={() => void handleFetchSheet()}
+            className="px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50 inline-flex items-center gap-1.5"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${fetchingSheet ? 'animate-spin' : ''}`} />
+            {fetchingSheet ? 'Syncing…' : envSheetConfig.spreadsheetUrl ? 'Fetch & Sync' : 'Connect Sheet'}
+          </button>
+          <button
+            type="button"
+            disabled={syncingSupabase}
+            onClick={() => void handleSyncSupabase()}
+            className="px-3 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-sky-400/35 text-sky-200 hover:bg-sky-500/15 disabled:opacity-50 inline-flex items-center gap-1.5"
+          >
+            {syncingSupabase ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <CloudUpload className="w-3.5 h-3.5" />
+            )}
+            Sync Supabase
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAdd((v) => !v)}
             className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 inline-flex items-center gap-1.5"
           >
             {showAdd ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-            {showAdd ? 'Cancel' : 'Add API'}
+            {showAdd ? 'Hide Table' : 'Add API'}
           </button>
         </div>
       </div>
 
-      {/* Search & Filter Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+      {/* Sync Status Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl bg-[#061229]/90 border border-white/10 px-3.5 py-2.5 text-[11px]">
+        <div className="flex flex-wrap items-center gap-2">
+          <FileSpreadsheet className="w-4 h-4 text-emerald-300 shrink-0" />
+          <span className="font-semibold text-white">
+            {envSheetConfig.title} · {envSheetConfig.tabName}
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded border text-[10px] font-medium ${
+              envSheetConfig.sheetSynced
+                ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+            }`}
+          >
+            {envSheetConfig.sheetSynced
+              ? `Sheet Synced${envSheetConfig.lastSheetSyncedAt ? ` · ${envSheetConfig.lastSheetSyncedAt}` : ''}`
+              : 'Not Synced Yet'}
+          </span>
+        </div>
+
+        <span
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-medium ${
+            envSheetConfig.supabaseSynced
+              ? 'bg-sky-500/15 border-sky-400/35 text-sky-200'
+              : supabaseConfigured
+              ? 'bg-sky-500/10 border-sky-400/25 text-sky-300'
+              : 'bg-white/[0.06] border-white/15 text-slate-300'
+          }`}
+        >
+          <Database className="w-3 h-3" />
+          {envSheetConfig.supabaseSynced
+            ? `Supabase Synced${envSheetConfig.lastSupabaseSyncedAt ? ` · ${envSheetConfig.lastSupabaseSyncedAt}` : ''}`
+            : `Supabase (${supabaseHost})`}
+        </span>
+      </div>
+
+      {/* Search & Status Filter Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div className="relative flex-1 max-w-sm">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter by API name, category, URL, or env var..."
+            placeholder="Filter by row #, key name, or agent name..."
             className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
           />
         </div>
@@ -592,11 +448,9 @@ export function ApiIntegrationsPanel({
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
-              { id: 'all', label: `All (${integrations.length})` },
-              { id: 'working', label: `Working (${workingCount})` },
-              { id: 'missing-secret', label: `Missing Secret (${missingCount})` },
-              { id: 'error', label: `Error (${errorCount})` },
-              { id: 'unchecked', label: `Unchecked (${uncheckedCount})` },
+              { id: 'all', label: `All (${addedRows.length})` },
+              { id: 'configured', label: `Configured (${configuredCount})` },
+              { id: 'unset', label: `Unset (${unsetCount})` },
             ] as const
           ).map((f) => (
             <button
@@ -612,19 +466,6 @@ export function ApiIntegrationsPanel({
               {f.label}
             </button>
           ))}
-
-          <select
-            aria-label="Filter integrations by category"
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            className="h-7 px-2 rounded-lg bg-[#07122a] border border-white/15 text-[11px] text-slate-200 focus:outline-none focus:border-sky-400"
-          >
-            {categories.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat === 'All' ? 'All Categories' : cat}
-              </option>
-            ))}
-          </select>
         </div>
       </div>
 
@@ -658,419 +499,222 @@ export function ApiIntegrationsPanel({
         </div>
       )}
 
-      {/* Environment OpenClaw - LLM Google Sheet Sync Banner */}
-      <div className="rounded-xl bg-[#061229]/90 border border-emerald-400/25 p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="space-y-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <FileSpreadsheet className="w-4 h-4 text-emerald-300 shrink-0" />
-            <span className="text-xs font-semibold text-white truncate">
-              {envSheetConfig.title} · {envSheetConfig.tabName}
-            </span>
-            <span
-              className={`px-2 py-0.5 rounded border text-[10px] font-medium ${
-                envSheetConfig.sheetSynced
-                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
-                  : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
-              }`}
-            >
-              {envSheetConfig.sheetSynced
-                ? `Sheet Synced${envSheetConfig.lastSheetSyncedAt ? ` · ${envSheetConfig.lastSheetSyncedAt}` : ''}`
-                : envSheetConfig.spreadsheetUrl
-                ? 'Needs Public Share / CSV'
-                : 'Awaiting Full Sheet URL'}
-            </span>
-            <span
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-medium ${
-                envSheetConfig.supabaseSynced
-                  ? 'bg-sky-500/15 border-sky-400/35 text-sky-200'
-                  : 'bg-white/[0.06] border-white/15 text-slate-300'
-              }`}
-            >
-              <Database className="w-3 h-3" />
-              {envSheetConfig.supabaseSynced ? 'Supabase Synced' : 'Supabase Auto-Sync'}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-            {envRows.filter((r) => r.key).length > 0 ? (
-              envRows
-                .filter((r) => r.key)
-                .slice(0, 6)
-                .map((r) => (
-                  <span
-                    key={r.no}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#050c1d] border border-white/10 font-mono text-[10.5px]"
-                  >
-                    <span className="text-slate-500">#{r.no}</span>
-                    <span className="text-amber-200">{r.key}</span>
-                    <span className={r.hasValue ? 'text-emerald-300' : 'text-slate-500'}>
-                      {r.hasValue ? r.valueMasked : 'unset'}
-                    </span>
-                  </span>
-                ))
-            ) : (
-              <span>No keys configured yet. Open the table to link your Google Sheet or import CSV.</span>
-            )}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            disabled={fetchingEnvSheet}
-            onClick={() => void handleQuickFetchSheet()}
-            className="px-3 py-1.5 rounded-lg text-[11.5px] font-semibold bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50 inline-flex items-center gap-1.5"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${fetchingEnvSheet ? 'animate-spin' : ''}`} />
-            {fetchingEnvSheet ? 'Syncing…' : envSheetConfig.spreadsheetUrl ? 'Fetch & Sync' : 'Connect Sheet'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowAdd((v) => !v)}
-            className="px-3 py-1.5 rounded-lg text-[11.5px] font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10"
-          >
-            {showAdd ? 'Hide Table' : 'Open Table'}
-          </button>
-        </div>
-      </div>
-
       {/* Add API Integration Table (No. | Key | Value) */}
       {showAdd && (
         <AddApiIntegrationTable
-          onClose={() => {
-            resetAddForm();
-            setShowAdd(false);
-          }}
+          onClose={() => setShowAdd(false)}
           onSaved={(notice) => {
             setSavedNotice(notice);
-            void loadEnvRowsSummary();
+            void loadEnvRows();
           }}
         />
       )}
 
-      {/* Integrations List */}
+      {/* Display ONLY entries added in API Integrations */}
       {loading ? (
         <div className="py-8 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
           <Loader2 className="w-4 h-4 animate-spin text-sky-300" />
           Loading API integrations…
         </div>
-      ) : filteredIntegrations.length === 0 ? (
-        <div className="py-8 text-center text-xs text-slate-400">
-          {integrations.length === 0 ? (
+      ) : filteredRows.length === 0 ? (
+        <div className="py-8 text-center text-xs text-slate-400 rounded-xl bg-[#07122a]/60 border border-dashed border-white/10">
+          {addedRows.length === 0 ? (
             <>
               No API integrations added yet. Click{' '}
-              <span className="text-sky-300 font-semibold">Add API</span> to connect an endpoint for your agents.
+              <span className="text-sky-300 font-semibold">Add API</span> or{' '}
+              <span className="text-emerald-300 font-semibold">Fetch &amp; Sync</span> to populate from your Google Sheet.
             </>
           ) : (
-            <>No integrations match your current search or filter criteria.</>
+            <>No added API keys match your current search or filter.</>
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-          {filteredIntegrations.map((item) => {
-            const badge = STATUS_BADGE[item.lastStatus];
-            const isChecking = checkingId === item.id || checkingAll;
-            const isEditing = editingId === item.id && editDraft !== null;
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {filteredRows.map((row) => {
+            const assignedIds = row.assignedAgentIds ?? [];
+            const assignedAgents = assignedIds
+              .map((id) => agentById.get(id))
+              .filter((a): a is AgentRecord => Boolean(a));
+            const isPickerOpen = editingAgentsNo === row.no;
+            const isSavingAgents = savingAgentsNo === row.no;
 
             return (
               <article
-                key={item.id}
-                className={`rounded-xl bg-[#07122a]/80 border p-4 flex flex-col gap-3 ${
-                  isEditing ? 'border-sky-400/50' : 'border-white/[0.08]'
+                key={row.no}
+                className={`rounded-xl bg-[#07122a]/85 border transition-colors p-4 flex flex-col gap-3 ${
+                  isPickerOpen
+                    ? 'border-sky-400/45'
+                    : 'border-white/[0.08] hover:border-sky-400/25'
                 }`}
               >
-                {isEditing && editDraft ? (
-                  <form onSubmit={(e) => void handleSaveEdit(e, item.id)} className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-sky-200">Edit Integration</span>
-                      <button
-                        type="button"
-                        onClick={cancelEdit}
-                        className="text-slate-400 hover:text-white"
-                        aria-label="Cancel edit"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="block text-[10.5px] text-slate-400 mb-1">Name</label>
-                        <input
-                          type="text"
-                          required
-                          value={editDraft.name}
-                          onChange={(e) => setEditDraft({ ...editDraft, name: e.target.value })}
-                          className="w-full h-8 px-2.5 rounded-lg bg-[#050c1d] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10.5px] text-slate-400 mb-1">Category</label>
-                        <input
-                          type="text"
-                          value={editDraft.category}
-                          onChange={(e) => setEditDraft({ ...editDraft, category: e.target.value })}
-                          className="w-full h-8 px-2.5 rounded-lg bg-[#050c1d] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                          <label className="block text-[10.5px] text-slate-400">Endpoint URL</label>
-                          <button
-                            type="button"
-                            disabled={resolvingEditUrl || editDraft.name.trim().length < 2}
-                            onClick={() => void resolveEndpointUrl(editDraft.name, 'edit')}
-                            className="inline-flex items-center gap-1 text-[10.5px] text-sky-300 hover:text-sky-200 disabled:opacity-45"
-                          >
-                            {resolvingEditUrl ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <Sparkles className="w-3 h-3" />
-                            )}
-                            Auto-fill URL
-                          </button>
-                        </div>
-                        <input
-                          type="url"
-                          value={editDraft.endpointUrl}
-                          onChange={(e) =>
-                            setEditDraft({ ...editDraft, endpointUrl: e.target.value })
-                          }
-                          placeholder="https://api.example.com/v1/models"
-                          className="w-full h-8 px-2.5 rounded-lg bg-[#050c1d] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-sky-400"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10.5px] text-slate-400 mb-1">Auth Scheme</label>
-                        <select
-                          value={editDraft.authScheme}
-                          onChange={(e) =>
-                            setEditDraft({
-                              ...editDraft,
-                              authScheme: e.target.value as ApiIntegrationAuthScheme,
-                            })
-                          }
-                          className="w-full h-8 px-2 rounded-lg bg-[#050c1d] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
-                        >
-                          {AUTH_SCHEMES.map((s) => (
-                            <option key={s.value} value={s.value}>
-                              {s.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[10.5px] text-slate-400 mb-1">Env Var Name</label>
-                        <input
-                          type="text"
-                          disabled={editDraft.authScheme === 'none'}
-                          value={editDraft.authScheme === 'none' ? '' : editDraft.envVarName}
-                          onChange={(e) =>
-                            setEditDraft({
-                              ...editDraft,
-                              envVarName: e.target.value.toUpperCase(),
-                            })
-                          }
-                          placeholder={editDraft.authScheme === 'none' ? 'NONE' : 'OPENAI_API_KEY'}
-                          className="w-full h-8 px-2.5 rounded-lg bg-[#050c1d] border border-white/15 text-xs font-mono text-amber-200 focus:outline-none focus:border-sky-400 disabled:opacity-50"
-                        />
-                      </div>
-                    </div>
-                    <div className="flex justify-end gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={cancelEdit}
-                        className="px-3 py-1.5 rounded-lg text-[11px] text-slate-300 hover:text-white"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={savingEdit}
-                        className="px-3.5 py-1.5 rounded-lg text-[11px] font-semibold bg-sky-500 text-slate-950 hover:bg-sky-400 disabled:opacity-50 inline-flex items-center gap-1"
-                      >
-                        {savingEdit && <Loader2 className="w-3 h-3 animate-spin" />}
-                        Save Changes
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-sm font-bold text-white truncate">{item.name}</h3>
-                          <span className="text-[11px] text-slate-400">{item.category}</span>
-                        </div>
-                        {item.endpointUrl && (
-                          <p className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
-                            {item.endpointUrl}
-                          </p>
-                        )}
-                      </div>
-
-                      <span
-                        className={`px-2.5 py-1 rounded-md border text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 ${badge.className}`}
-                      >
-                        {isChecking ? (
-                          <>
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                            Checking
-                          </>
-                        ) : item.lastStatus === 'working' ? (
-                          <>
-                            <CheckCircle2 className="w-3 h-3" />
-                            {badge.label}
-                          </>
-                        ) : (
-                          <>
-                            <Activity className="w-3 h-3" />
-                            {badge.label}
-                          </>
-                        )}
-                      </span>
-                    </div>
-
-                    {/* Env Var & Health Metrics */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] rounded-lg bg-[#050c1d] border border-white/[0.06] px-3 py-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <KeyRound className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                        {item.id === 'api-freellmapi' && (
-                          <span className="text-slate-400 shrink-0">Unified API Key:</span>
-                        )}
-                        <span className="font-mono text-amber-200 truncate">
-                          {item.authScheme === 'none' ? 'No Auth' : item.envVarName}
-                        </span>
-                        {item.authScheme !== 'none' && (
-                          <button
-                            type="button"
-                            onClick={() => copyEnvName(item.envVarName)}
-                            title="Copy secret variable name"
-                            className="text-slate-400 hover:text-white p-0.5"
-                          >
-                            {copiedKey === item.envVarName ? (
-                              <Check className="w-3 h-3 text-emerald-300" />
-                            ) : (
-                              <Copy className="w-3 h-3" />
-                            )}
-                          </button>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 font-mono text-slate-400 shrink-0">
-                        {typeof item.lastLatencyMs === 'number' && (
-                          <span className="text-sky-300">{item.lastLatencyMs}ms</span>
-                        )}
-                        {item.lastCheckedAt && <span>{item.lastCheckedAt}</span>}
-                      </div>
-                    </div>
-
-                    {item.lastMessage && (
-                      <p
-                        className={`text-[11px] leading-snug ${
-                          item.lastStatus === 'working'
-                            ? 'text-emerald-300'
-                            : item.lastStatus === 'missing-secret'
-                            ? 'text-amber-200'
-                            : 'text-rose-300'
-                        }`}
-                      >
-                        {item.lastMessage}
-                      </p>
-                    )}
-
-                    {/* Assigned Agents */}
-                    {agents.length > 0 && (
-                      <div className="space-y-1">
-                        <p className="text-[10.5px] text-slate-400 inline-flex items-center gap-1">
-                          <Bot className="w-3 h-3 text-sky-300" />
-                          Used by Agents
-                        </p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {agents.map((agent) => {
-                            const active = item.assignedAgentIds.includes(agent.id);
-                            return (
-                              <button
-                                key={agent.id}
-                                type="button"
-                                onClick={() => void handleToggleAgent(item, agent.id)}
-                                className={`px-2 py-0.5 rounded text-[10.5px] font-medium border transition-colors ${
-                                  active
-                                    ? 'bg-sky-500/15 border-sky-400/40 text-sky-200'
-                                    : 'bg-[#050c1d] border-white/10 text-slate-500 hover:text-slate-200'
-                                }`}
-                              >
-                                {agent.name}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {item.remoteStorage && (
-                      <p
-                        className={`text-[10.5px] leading-snug inline-flex items-start gap-1.5 ${
-                          item.remoteStorage.synced ? 'text-emerald-300/90' : 'text-amber-200/90'
-                        }`}
-                      >
-                        <CloudUpload className="w-3 h-3 shrink-0 mt-0.5" />
-                        <span>
-                          {item.remoteStorage.synced
-                            ? `${item.remoteStorage.target} synced${
-                                item.remoteStorage.lastSyncedAt
-                                  ? ` · ${item.remoteStorage.lastSyncedAt}`
-                                  : ''
-                              }`
-                            : `${item.remoteStorage.target}: ${
-                                item.remoteStorage.message || 'Not synced yet'
-                              }`}
-                        </span>
-                      </p>
-                    )}
-
-                    <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-white/[0.06]">
-                      <button
-                        type="button"
-                        onClick={() => startEdit(item)}
-                        aria-label={`Edit ${item.name}`}
-                        className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1"
-                      >
-                        <Pencil className="w-3 h-3" />
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        disabled={syncingId === item.id}
-                        onClick={() => void handleSyncOne(item.id)}
-                        className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#0e1f44] border border-sky-400/25 text-sky-200 hover:bg-sky-500/15 disabled:opacity-50 inline-flex items-center gap-1"
-                      >
-                        {syncingId === item.id ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <CloudUpload className="w-3 h-3" />
-                        )}
-                        {item.remoteStorage?.synced ? 'Re-sync' : 'Sync Storage'}
-                      </button>
-                      {item.endpointUrl && (
-                        <button
-                          type="button"
-                          disabled={isChecking}
-                          onClick={() => void handleCheckOne(item.id)}
-                          className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 disabled:opacity-50 inline-flex items-center gap-1"
-                        >
-                          <RefreshCw className={`w-3 h-3 ${isChecking ? 'animate-spin' : ''}`} />
-                          Check Now
-                        </button>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10.5px] text-slate-400 tabular-nums shrink-0">
+                      #{row.no}
+                    </span>
+                    <h3 className="text-xs font-bold font-mono text-amber-200 truncate">
+                      {row.key}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => copyKeyName(row.key)}
+                      title="Copy key name"
+                      className="text-slate-400 hover:text-white p-0.5 shrink-0"
+                    >
+                      {copiedKey === row.key ? (
+                        <Check className="w-3 h-3 text-emerald-300" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
                       )}
-                      <button
-                        type="button"
-                        onClick={() => void handleDelete(item.id)}
-                        aria-label={`Remove ${item.name}`}
-                        className="p-1.5 rounded-md text-slate-400 hover:text-rose-300 hover:bg-rose-500/15"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                    </button>
+                  </div>
+
+                  <span
+                    className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold shrink-0 ${
+                      row.hasValue
+                        ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                        : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                    }`}
+                  >
+                    {row.hasValue ? 'Configured' : 'Unset'}
+                  </span>
+                </div>
+
+                {/* Masked Value */}
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-[#050c1d] border border-white/[0.06] px-2.5 py-1.5 text-[11px] font-mono">
+                  <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                    <KeyRound className="w-3 h-3 text-sky-300 shrink-0" />
+                    <span className={row.hasValue ? 'text-slate-200 truncate' : 'text-slate-500'}>
+                      {row.hasValue ? row.valueMasked : 'Not set'}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={deletingNo === row.no}
+                    onClick={() => void handleDeleteRow(row)}
+                    aria-label={`Remove ${row.key}`}
+                    className="p-1 rounded text-slate-500 hover:text-rose-300 hover:bg-rose-500/15 disabled:opacity-40 shrink-0"
+                  >
+                    {deletingNo === row.no ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-3 h-3" />
+                    )}
+                  </button>
+                </div>
+
+                {/* Agent Name & Assignment */}
+                <div className="space-y-2 pt-1 border-t border-white/[0.06]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
+                      <Bot className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                      <span>Agent Name</span>
+                      {isSavingAgents && (
+                        <Loader2 className="w-3 h-3 animate-spin text-sky-300" />
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingAgentsNo((prev) => (prev === row.no ? null : row.no))
+                      }
+                      className="inline-flex items-center gap-1 text-[10.5px] font-medium text-sky-300 hover:text-sky-200"
+                    >
+                      <span>{isPickerOpen ? 'Done' : 'Configure Agents'}</span>
+                      {isPickerOpen ? (
+                        <ChevronUp className="w-3 h-3" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3" />
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Assigned Agent Names */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {assignedAgents.length > 0 ? (
+                      assignedAgents.map((agent) => (
+                        <span
+                          key={agent.id}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/35 text-[10.5px] font-medium text-sky-100"
+                        >
+                          {agent.name}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-[11px] text-slate-500">
+                        Unassigned — click Configure Agents to assign
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Expandable Multi-Agent Picker */}
+                  {isPickerOpen && agents.length > 0 && (
+                    <div className="rounded-lg bg-[#050c1d] border border-white/10 p-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                        <span className="text-slate-400">
+                          Select agent(s) using <span className="font-mono text-amber-200">{row.key}</span>
+                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void persistRowAgents(
+                                row.no,
+                                suggestAgentsForEnvKey(row.key, agents)
+                              )
+                            }
+                            className="text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-0.5"
+                          >
+                            <Sparkles className="w-2.5 h-2.5" />
+                            Auto
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void persistRowAgents(
+                                row.no,
+                                agents.map((a) => a.id)
+                              )
+                            }
+                            className="text-sky-300 hover:text-sky-200"
+                          >
+                            All
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void persistRowAgents(row.no, [])}
+                            className="text-slate-400 hover:text-rose-200"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {agents.map((agent) => {
+                          const active = assignedIds.includes(agent.id);
+                          return (
+                            <button
+                              key={agent.id}
+                              type="button"
+                              onClick={() => handleToggleAgent(row, agent.id)}
+                              className={`px-2 py-1 rounded-md text-[10.5px] font-medium border transition-colors inline-flex items-center gap-1 ${
+                                active
+                                  ? 'bg-sky-500/20 border-sky-400/50 text-white'
+                                  : 'bg-[#07122a] border-white/10 text-slate-400 hover:text-slate-100 hover:border-white/25'
+                              }`}
+                            >
+                              {active && <Check className="w-2.5 h-2.5 text-sky-300" />}
+                              <span>{agent.name}</span>
+                              <span className="text-[9.5px] text-slate-500">
+                                {agent.role}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </>
-                )}
+                  )}
+                </div>
               </article>
             );
           })}

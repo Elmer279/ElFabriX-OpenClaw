@@ -378,6 +378,7 @@ export interface EnvKeyValueRow {
   updatedAt?: string;
   supabaseSynced?: boolean;
   lastSyncMessage?: string;
+  assignedAgentIds?: string[];
 }
 
 export interface EnvSheetConfig {
