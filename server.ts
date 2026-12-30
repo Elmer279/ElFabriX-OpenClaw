@@ -5234,6 +5234,52 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     }
     const existing = state.apiIntegrations[idx];
     const body = req.body as Partial<ApiIntegrationRecord>;
+
+    let nextEndpointUrl = existing.endpointUrl;
+    let shouldRecheck = false;
+    if (typeof body.endpointUrl === 'string') {
+      const trimmedUrl = body.endpointUrl.trim();
+      if (!trimmedUrl) {
+        nextEndpointUrl = '';
+        shouldRecheck = true;
+      } else {
+        const safeUrl = await validatePublicHttpsUrl(trimmedUrl);
+        if (!safeUrl) {
+          res.status(400).json({
+            error: 'Provide a valid public HTTPS endpoint URL (no localhost or private IPs).',
+          });
+          return;
+        }
+        nextEndpointUrl = safeUrl.toString();
+        shouldRecheck = nextEndpointUrl !== existing.endpointUrl;
+      }
+    }
+
+    let nextAuthScheme = existing.authScheme;
+    if (typeof body.authScheme === 'string' && VALID_AUTH_SCHEMES.has(body.authScheme as ApiIntegrationAuthScheme)) {
+      nextAuthScheme = body.authScheme as ApiIntegrationAuthScheme;
+      if (nextAuthScheme !== existing.authScheme) shouldRecheck = true;
+    }
+
+    let nextEnvVarName = existing.envVarName;
+    if (typeof body.envVarName === 'string') {
+      const normalizedEnv = body.envVarName.trim().toUpperCase() || 'NONE';
+      if (nextAuthScheme === 'none') {
+        nextEnvVarName = 'NONE';
+      } else if (!isValidSecretEnvVarName(normalizedEnv)) {
+        res.status(400).json({
+          error:
+            'Secret variable name must be UPPER_SNAKE_CASE ending in _KEY, _TOKEN, _SECRET, _PAT, or _APIKEY.',
+        });
+        return;
+      } else {
+        nextEnvVarName = normalizedEnv;
+      }
+      if (nextEnvVarName !== existing.envVarName) shouldRecheck = true;
+    } else if (nextAuthScheme === 'none') {
+      nextEnvVarName = 'NONE';
+    }
+
     const next: ApiIntegrationRecord = {
       ...existing,
       ...(typeof body.autoCheck === 'boolean' ? { autoCheck: body.autoCheck } : {}),
@@ -5247,13 +5293,35 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       ...(typeof body.name === 'string' && body.name.trim()
         ? { name: body.name.trim().slice(0, 80) }
         : {}),
+      ...(typeof body.category === 'string' && body.category.trim()
+        ? { category: body.category.trim().slice(0, 40) }
+        : {}),
+      endpointUrl: nextEndpointUrl,
+      authScheme: nextAuthScheme,
+      envVarName: nextEnvVarName,
     };
-    const remoteStorage = await syncIntegrationToRemoteStorage(next);
+
+    const checkedNext: ApiIntegrationRecord =
+      shouldRecheck && next.endpointUrl
+        ? await runIntegrationHealthCheck(next)
+        : shouldRecheck
+        ? {
+            ...hydrateIntegration(next),
+            lastStatus:
+              next.authScheme !== 'none' && next.envVarName !== 'NONE' && !hydrateIntegration(next).secretConfigured
+                ? 'missing-secret'
+                : 'unchecked',
+            lastMessage: next.endpointUrl ? existing.lastMessage : 'Saved to database',
+          }
+        : next;
+
+    const remoteStorage = await syncIntegrationToRemoteStorage(checkedNext);
     const syncedNext: ApiIntegrationRecord = {
-      ...next,
+      ...checkedNext,
       remoteStorage,
     };
     state.apiIntegrations[idx] = syncedNext;
+    logActivity('API integration updated', `${syncedNext.name} (${syncedNext.envVarName})`, 'route');
     persistState();
     res.json(hydrateIntegration(syncedNext));
   });
@@ -6331,17 +6399,33 @@ Response rules:
   app.get('/api/secrets/status', (_req: Request, res: Response) => {
     const entries = [
       { key: 'GEMINI_API_KEY', label: 'Gemini API Key', configured: Boolean(process.env.GEMINI_API_KEY?.trim()) },
+      { key: 'GROQ_API_KEY', label: 'Groq API Key', configured: Boolean(process.env.GROQ_API_KEY?.trim()) },
+      { key: 'MISTRAL_API_KEY', label: 'Mistral API Key', configured: Boolean(process.env.MISTRAL_API_KEY?.trim()) },
+      { key: 'OPENROUTER_API_KEY', label: 'OpenRouter API Key', configured: Boolean(process.env.OPENROUTER_API_KEY?.trim()) },
+      { key: 'NVIDIA_NIM_API_KEY', label: 'NVIDIA NIM API Key', configured: Boolean(process.env.NVIDIA_NIM_API_KEY?.trim()) },
+      { key: 'OLLAMA_API_KEY', label: 'Ollama Cloud API Key', configured: Boolean(process.env.OLLAMA_API_KEY?.trim()) },
+      { key: 'FREELLMAPI_KEY', label: 'FreeLLMAPI Key', configured: Boolean((process.env.FREELLMAPI_KEY || process.env.FREELLMAPI_API_KEY || process.env.FREE_LLM_API_KEY)?.trim()) },
+      { key: 'HUGGINGFACE_API_KEY', label: 'Hugging Face API Key', configured: Boolean((process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN)?.trim()) },
+      { key: 'OPENAI_API_KEY', label: 'OpenAI API Key', configured: Boolean(process.env.OPENAI_API_KEY?.trim()) },
+      { key: 'ANTHROPIC_API_KEY', label: 'Anthropic Claude API Key', configured: Boolean(process.env.ANTHROPIC_API_KEY?.trim()) },
+      { key: 'DEEPSEEK_API_KEY', label: 'DeepSeek API Key', configured: Boolean(process.env.DEEPSEEK_API_KEY?.trim()) },
+      { key: 'TOGETHER_API_KEY', label: 'Together AI API Key', configured: Boolean(process.env.TOGETHER_API_KEY?.trim()) },
+      { key: 'COHERE_API_KEY', label: 'Cohere API Key', configured: Boolean(process.env.COHERE_API_KEY?.trim()) },
       { key: 'GITHUB_TOKEN', label: 'GitHub Token', configured: Boolean(process.env.GITHUB_TOKEN?.trim()) },
-      { key: 'GOOGLE_DRIVE_SHEETS_CLIENT_ID', label: 'Google Sheets & Drive Client ID', configured: Boolean(process.env.GOOGLE_DRIVE_SHEETS_CLIENT_ID?.trim()) },
-      { key: 'GOOGLE_DRIVE_SHEETS_CLIENT_SECRET', label: 'Google Sheets & Drive Client Secret', configured: Boolean(process.env.GOOGLE_DRIVE_SHEETS_CLIENT_SECRET?.trim()) },
-      { key: 'MY_SECRET_KEY', label: 'DataSphere Secret Key', configured: Boolean(process.env.MY_SECRET_KEY?.trim()) },
       { key: 'HOSTINGER_API_TOKEN', label: 'Hostinger API Token', configured: Boolean(process.env.HOSTINGER_API_TOKEN?.trim()) },
       { key: 'TELEGRAM_BOT_TOKEN', label: 'Telegram Bot Token', configured: Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim()) },
       { key: 'TELEGRAM_CHAT_ID', label: 'Telegram Chat ID', configured: Boolean(process.env.TELEGRAM_CHAT_ID?.trim()) },
+      { key: 'RESEND_API_KEY', label: 'Resend Email API Key', configured: Boolean(process.env.RESEND_API_KEY?.trim()) },
+      { key: 'STRIPE_SECRET_KEY', label: 'Stripe Secret Key', configured: Boolean(process.env.STRIPE_SECRET_KEY?.trim()) },
+      { key: 'FIRECRAWL_API_KEY', label: 'Firecrawl API Key', configured: Boolean(process.env.FIRECRAWL_API_KEY?.trim()) },
+      { key: 'GOOGLE_DRIVE_SHEETS_CLIENT_ID', label: 'Google Sheets & Drive Client ID', configured: Boolean(process.env.GOOGLE_DRIVE_SHEETS_CLIENT_ID?.trim()) },
+      { key: 'GOOGLE_DRIVE_SHEETS_CLIENT_SECRET', label: 'Google Sheets & Drive Client Secret', configured: Boolean(process.env.GOOGLE_DRIVE_SHEETS_CLIENT_SECRET?.trim()) },
+      { key: 'MY_SECRET_KEY', label: 'DataSphere Secret Key', configured: Boolean(process.env.MY_SECRET_KEY?.trim()) },
       { key: 'OPENCLAW_GATEWAY_TOKEN', label: 'OpenClaw Gateway Token', configured: Boolean(process.env.OPENCLAW_GATEWAY_TOKEN?.trim()) },
       { key: 'SUPABASE_URL', label: 'Supabase Project URL', configured: Boolean(process.env.SUPABASE_URL?.trim()) },
       { key: 'SUPABASE_PUBLISHABLE_KEY', label: 'Supabase Publishable Key', configured: Boolean(process.env.SUPABASE_PUBLISHABLE_KEY?.trim()) },
       { key: 'SUPABASE_SECRET_KEY', label: 'Supabase Secret Key', configured: Boolean(process.env.SUPABASE_SECRET_KEY?.trim()) },
+      { key: 'SUPABASE_SERVICE_ROLE_KEY', label: 'Supabase Service Role Key', configured: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()) },
       { key: 'SUPABASE_JWKS_URL', label: 'Supabase JWKS URL', configured: Boolean(process.env.SUPABASE_JWKS_URL?.trim()) },
     ];
     res.json({ secrets: entries });

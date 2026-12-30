@@ -1,6 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bell, ChevronDown, Menu, Search, Settings, ShieldCheck } from 'lucide-react';
-import type { AgentRecord, AgentTask, AppNotification, NavSection, WorkflowPipeline } from '../types';
+import type {
+  AgentRecord,
+  AgentTask,
+  AppNotification,
+  NavSection,
+  ProjectApplication,
+  WorkflowPipeline,
+} from '../types';
 import { OpenClawEmblem, OperatorAvatar, TopBannerBackdrop } from './OpenClawArt';
 
 interface HeaderBarProps {
@@ -8,6 +15,7 @@ interface HeaderBarProps {
   operatorName: string;
   operatorRole: string;
   agents: AgentRecord[];
+  applications?: ProjectApplication[];
   tasks: AgentTask[];
   workflows: WorkflowPipeline[];
   notifications: AppNotification[];
@@ -23,6 +31,7 @@ export function HeaderBar({
   operatorName,
   operatorRole,
   agents,
+  applications = [],
   tasks,
   workflows,
   notifications,
@@ -55,8 +64,19 @@ export function HeaderBar({
         setProfileOpen(false);
       }
     };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSearchFocused(false);
+        setNotifOpen(false);
+        setProfileOpen(false);
+      }
+    };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
   const normalized = query.trim().toLowerCase();
@@ -67,6 +87,17 @@ export function HeaderBar({
             a.name.toLowerCase().includes(normalized) ||
             a.role.toLowerCase().includes(normalized) ||
             a.model.toLowerCase().includes(normalized)
+        )
+        .slice(0, 4)
+    : [];
+  const matchedApplications = normalized
+    ? applications
+        .filter(
+          (app) =>
+            app.name.toLowerCase().includes(normalized) ||
+            app.code.toLowerCase().includes(normalized) ||
+            app.summary.toLowerCase().includes(normalized) ||
+            (app.applicationType || '').toLowerCase().includes(normalized)
         )
         .slice(0, 4)
     : [];
@@ -89,7 +120,19 @@ export function HeaderBar({
         .slice(0, 3)
     : [];
   const hasResults =
-    matchedAgents.length > 0 || matchedTasks.length > 0 || matchedWorkflows.length > 0;
+    matchedAgents.length > 0 ||
+    matchedApplications.length > 0 ||
+    matchedTasks.length > 0 ||
+    matchedWorkflows.length > 0;
+
+  const resolveApplicationTarget = (app: ProjectApplication): NavSection => {
+    if (app.deployedToPortfolio) return `portfolio-${app.id}`;
+    if (app.applicationType === 'webapp' && app.deployedToWebApps) return `webapp-${app.id}`;
+    if (app.applicationType === 'mobile' && app.deployedToAppProjects) return `app-project-${app.id}`;
+    if (app.applicationType === 'webapp') return 'webapp-application';
+    if (app.applicationType === 'mobile') return 'app-application';
+    return 'applications';
+  };
 
   return (
     <header className="sticky top-0 z-40 h-[90px] w-full overflow-visible border-b border-sky-400/20 bg-[#07142e]">
@@ -136,7 +179,7 @@ export function HeaderBar({
           {/* Search box */}
           <div ref={searchRef} className="relative hidden md:block">
             <label htmlFor="openclaw-global-search" className="sr-only">
-              Search agents, workflows, or tasks
+              Search agents, projects, workflows, or tasks
             </label>
             <Search className="w-4 h-4 text-slate-300 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -145,7 +188,7 @@ export function HeaderBar({
               value={query}
               onFocus={() => setSearchFocused(true)}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search agent, workflow, task..."
+              placeholder="Search agent, project, task..."
               className="w-[240px] lg:w-[270px] h-9 pl-9 pr-3 rounded-full bg-[#09152e]/85 border border-white/15 text-xs text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-sky-400/70 focus:bg-[#09152e]"
             />
           </div>
@@ -232,6 +275,34 @@ export function HeaderBar({
                         </div>
                       </div>
                       <span className="text-[11px] text-sky-300">{agent.status}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {matchedApplications.length > 0 && (
+                <div>
+                  <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Projects &amp; Apps
+                  </p>
+                  {matchedApplications.map((app) => (
+                    <button
+                      key={app.id}
+                      type="button"
+                      onClick={() => {
+                        onNavigate(resolveApplicationTarget(app));
+                        setSearchFocused(false);
+                        setQuery('');
+                      }}
+                      className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left hover:bg-white/[0.06] text-xs"
+                    >
+                      <div className="min-w-0 pr-2">
+                        <div className="font-semibold text-white truncate">{app.name}</div>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {app.code} · {app.applicationType || 'multi'}
+                        </div>
+                      </div>
+                      <span className="text-[11px] text-emerald-300 shrink-0">{app.status}</span>
                     </button>
                   ))}
                 </div>

@@ -374,6 +374,193 @@ const ENDPOINTS: EndpointSpec[] = [
     path: '/api/settings',
     description: 'Read current ElFabriX AI Automation & Development workspace configuration.',
   },
+  {
+    id: 'secrets-status',
+    group: 'Logs & Settings',
+    method: 'GET',
+    path: '/api/secrets/status',
+    description: 'Check boolean configuration status of all server environment secrets (never exposes secret values).',
+  },
+  {
+    id: 'reset-state',
+    group: 'Logs & Settings',
+    method: 'POST',
+    path: '/api/reset',
+    description: 'Reset server workspace state back to default seed data.',
+    sampleBody: JSON.stringify({}, null, 2),
+  },
+  // API Integrations
+  {
+    id: 'api-int-list',
+    group: 'API Integrations',
+    method: 'GET',
+    path: '/api/api-integrations',
+    description: 'List all registered API integrations with live secret and health status.',
+  },
+  {
+    id: 'api-int-create',
+    group: 'API Integrations',
+    method: 'POST',
+    path: '/api/api-integrations',
+    description: 'Register a new API integration and optionally run an initial HTTPS health check.',
+    sampleBody: JSON.stringify(
+      {
+        name: 'Perplexity API',
+        category: 'Search & LLM',
+        endpointUrl: 'https://api.perplexity.ai/chat/completions',
+        envVarName: 'PERPLEXITY_API_KEY',
+        authScheme: 'bearer',
+        assignedAgentIds: ['ag-atlas'],
+      },
+      null,
+      2
+    ),
+  },
+  {
+    id: 'api-int-resolve',
+    group: 'API Integrations',
+    method: 'POST',
+    path: '/api/api-integrations/resolve-url',
+    description: 'Look up the official HTTPS endpoint URL and auth metadata for a named API.',
+    sampleBody: JSON.stringify({ name: 'Tavily Search API' }, null, 2),
+  },
+  {
+    id: 'api-int-check-all',
+    group: 'API Integrations',
+    method: 'POST',
+    path: '/api/api-integrations/check-all',
+    description: 'Run live health checks across all registered API integrations.',
+    sampleBody: JSON.stringify({}, null, 2),
+  },
+  {
+    id: 'api-int-patch',
+    group: 'API Integrations',
+    method: 'PATCH',
+    path: '/api/api-integrations/api-gemini',
+    description: 'Update name, category, endpointUrl, authScheme, envVarName, or assignedAgentIds for an integration.',
+    sampleBody: JSON.stringify({ autoCheck: true }, null, 2),
+  },
+  // Free LLM Discovery
+  {
+    id: 'free-llm-list',
+    group: 'Free LLM Agent',
+    method: 'GET',
+    path: '/api/free-llm-agent',
+    description: 'Read discovered free/open-tier LLM APIs and web sources.',
+  },
+  {
+    id: 'free-llm-scan',
+    group: 'Free LLM Agent',
+    method: 'POST',
+    path: '/api/free-llm-agent/scan',
+    description: 'Run a live discovery scan for free-tier LLM APIs.',
+    sampleBody: JSON.stringify({ focus: 'fast coding models', autoRegister: false }, null, 2),
+  },
+  {
+    id: 'free-llm-register-all',
+    group: 'Free LLM Agent',
+    method: 'POST',
+    path: '/api/free-llm-agent/register-all',
+    description: 'Register all discovered free LLM APIs into API Integrations.',
+    sampleBody: JSON.stringify({ assignedAgentIds: ['ag-atlas'] }, null, 2),
+  },
+  // WebApps & MCP
+  {
+    id: 'webapp-status',
+    group: 'WebApps & MCP',
+    method: 'GET',
+    path: '/api/webapps/integrations/status',
+    description: 'Check server-side GitHub and Hostinger deployment configuration.',
+  },
+  {
+    id: 'webapp-hostinger-sites',
+    group: 'WebApps & MCP',
+    method: 'GET',
+    path: '/api/webapps/hostinger/websites',
+    description: 'List configured Hostinger websites when HOSTINGER_API_TOKEN is set.',
+  },
+  {
+    id: 'webapp-design',
+    group: 'WebApps & MCP',
+    method: 'POST',
+    path: '/api/webapps/design',
+    description: 'Generate a full-stack web app design blueprint.',
+    sampleBody: JSON.stringify(
+      { prompt: 'Client booking portal with calendar reminders and payment links.' },
+      null,
+      2
+    ),
+  },
+  {
+    id: 'webapp-mcp-probe',
+    group: 'WebApps & MCP',
+    method: 'POST',
+    path: '/api/webapps/mcp/probe',
+    description: 'Probe a public HTTPS MCP endpoint URL for reachability and tool discovery.',
+    sampleBody: JSON.stringify({ url: 'https://example.com/mcp' }, null, 2),
+  },
+  // ElFabriX & Laptop Manager
+  {
+    id: 'laptop-status',
+    group: 'Laptop & Telegram',
+    method: 'GET',
+    path: '/api/laptop-manager/status',
+    description: 'Read live Telegram, Gemini, pairing, allowlist, and repair queue status.',
+  },
+  {
+    id: 'laptop-repairs-list',
+    group: 'Laptop & Telegram',
+    method: 'GET',
+    path: '/api/laptop-manager/repairs',
+    description: 'List queued allowlisted repair and approval tickets.',
+  },
+  {
+    id: 'laptop-repairs-create',
+    group: 'Laptop & Telegram',
+    method: 'POST',
+    path: '/api/laptop-manager/repairs',
+    description: 'Queue a new allowlisted diagnostic or repair ticket.',
+    sampleBody: JSON.stringify(
+      { actionId: 'sys_health_snapshot', rootCause: 'Scheduled verification check' },
+      null,
+      2
+    ),
+  },
+  {
+    id: 'laptop-logs',
+    group: 'Laptop & Telegram',
+    method: 'GET',
+    path: '/api/laptop-manager/logs',
+    description: 'Read Laptop Manager & Telegram audit logs. Supports ?kind= filter.',
+  },
+  {
+    id: 'laptop-schedules',
+    group: 'Laptop & Telegram',
+    method: 'GET',
+    path: '/api/laptop-manager/schedules',
+    description: 'Read automated laptop maintenance schedules.',
+  },
+  {
+    id: 'telegram-send',
+    group: 'Laptop & Telegram',
+    method: 'POST',
+    path: '/api/laptop-manager/telegram/send',
+    description: 'Deliver an outbound alert through the server-side Telegram Bot API bridge.',
+    sampleBody: JSON.stringify(
+      { title: 'API Explorer Check', message: 'Test notification from ElFabriX API Explorer.' },
+      null,
+      2
+    ),
+  },
+  // Personal Accounts
+  {
+    id: 'personal-accounts-check',
+    group: 'Personal Accounts',
+    method: 'POST',
+    path: '/api/personal-accounts/check-url',
+    description: 'Verify whether an account URL or matching integration secret is reachable.',
+    sampleBody: JSON.stringify({ name: 'GitHub', url: 'https://github.com' }, null, 2),
+  },
 ];
 
 const METHOD_STYLE: Record<HttpMethod, string> = {

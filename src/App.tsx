@@ -959,6 +959,7 @@ export default function App() {
         operatorName={settings.operatorName}
         operatorRole={settings.operatorRole}
         agents={agents}
+        applications={applications}
         tasks={tasks}
         workflows={workflows}
         notifications={notifications}

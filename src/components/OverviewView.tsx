@@ -105,6 +105,10 @@ export function OverviewView({
     geminiConfigured: boolean;
     telegramConfigured: boolean;
     pendingApprovals: number;
+    integrationsWorking: number;
+    integrationsTotal: number;
+    githubConfigured: boolean;
+    hostingerConfigured: boolean;
     checkedAt: string;
   } | null>(null);
   const [isRefreshingHealth, setIsRefreshingHealth] = useState(false);
@@ -112,25 +116,46 @@ export function OverviewView({
   const refreshLiveHealth = useCallback(async () => {
     setIsRefreshingHealth(true);
     try {
-      const [hRes, lRes] = await Promise.all([
+      const [hRes, lRes, apiRes, webRes] = await Promise.all([
         fetch('/api/health').catch(() => null),
         fetch('/api/laptop-manager/status').catch(() => null),
+        fetch('/api/api-integrations').catch(() => null),
+        fetch('/api/webapps/integrations/status').catch(() => null),
       ]);
       const apiHealthy = Boolean(hRes && hRes.ok);
       let geminiConfigured = false;
       let telegramConfigured = false;
       let pendingApprovals = 0;
+      let integrationsWorking = 0;
+      let integrationsTotal = 0;
+      let githubConfigured = false;
+      let hostingerConfigured = false;
       if (lRes && lRes.ok) {
         const lData = await lRes.json();
         geminiConfigured = Boolean(lData.geminiConfigured);
         telegramConfigured = Boolean(lData.telegramConfigured);
         pendingApprovals = Number(lData.counts?.pendingApprovals ?? 0);
       }
+      if (apiRes && apiRes.ok) {
+        const aData = await apiRes.json();
+        const list = Array.isArray(aData.integrations) ? aData.integrations : [];
+        integrationsTotal = list.length;
+        integrationsWorking = list.filter((i: { lastStatus?: string }) => i.lastStatus === 'working').length;
+      }
+      if (webRes && webRes.ok) {
+        const wData = await webRes.json();
+        githubConfigured = Boolean(wData.githubConfigured);
+        hostingerConfigured = Boolean(wData.hostingerConfigured);
+      }
       setLiveHealth({
         apiHealthy,
         geminiConfigured,
         telegramConfigured,
         pendingApprovals,
+        integrationsWorking,
+        integrationsTotal,
+        githubConfigured,
+        hostingerConfigured,
         checkedAt: new Date().toLocaleTimeString(),
       });
     } catch {
@@ -460,9 +485,46 @@ export function OverviewView({
             <span className={`w-2 h-2 rounded-full ${liveHealth?.telegramConfigured ? 'bg-emerald-400' : liveHealth ? 'bg-amber-400' : 'bg-slate-500'}`} />
             Telegram: {liveHealth === null ? 'Unknown' : liveHealth.telegramConfigured ? 'Configured' : 'Needs Setup'}
           </span>
-          <span className="px-2.5 py-1 rounded-full border bg-[#07122a] border-white/10 text-slate-400">
-            Host Telemetry: Unavailable
-          </span>
+          <button
+            type="button"
+            onClick={() => onNavigate('settings')}
+            className="px-2.5 py-1 rounded-full border bg-[#07122a] border-white/10 hover:border-sky-400/40 text-slate-200 inline-flex items-center gap-1.5 transition-colors"
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                liveHealth && liveHealth.integrationsWorking > 0
+                  ? 'bg-emerald-400'
+                  : liveHealth
+                  ? 'bg-amber-400'
+                  : 'bg-slate-500'
+              }`}
+            />
+            APIs:{' '}
+            {liveHealth === null
+              ? 'Unknown'
+              : `${liveHealth.integrationsWorking}/${liveHealth.integrationsTotal} Working`}
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('webapp-application')}
+            className="px-2.5 py-1 rounded-full border bg-[#07122a] border-white/10 hover:border-sky-400/40 text-slate-200 inline-flex items-center gap-1.5 transition-colors"
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                liveHealth?.githubConfigured && liveHealth?.hostingerConfigured
+                  ? 'bg-emerald-400'
+                  : liveHealth
+                  ? 'bg-amber-400'
+                  : 'bg-slate-500'
+              }`}
+            />
+            Deploy:{' '}
+            {liveHealth === null
+              ? 'Unknown'
+              : `GH ${liveHealth.githubConfigured ? 'OK' : 'Off'} · HS ${
+                  liveHealth.hostingerConfigured ? 'OK' : 'Off'
+                }`}
+          </button>
           {liveHealth?.checkedAt && (
             <span className="text-slate-500">Checked {liveHealth.checkedAt}</span>
           )}
