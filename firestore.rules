@@ -1,0 +1,145 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidConnectedAccount(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'url',
+          'username',
+          'hasPassword',
+          'passwordHash',
+          'accountType',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'url',
+          'username',
+          'hasPassword',
+          'passwordHash',
+          'accountType',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && data.url is string
+        && data.url.size() <= 300
+        && data.url.matches('^(|https?://.+)$')
+        && data.username is string
+        && data.username.size() <= 120
+        && data.hasPassword is bool
+        && data.passwordHash is string
+        && data.passwordHash.size() <= 200
+        && (
+          (data.hasPassword == false && data.passwordHash == '')
+          || (
+            data.hasPassword == true
+            && data.passwordHash.matches('^pbkdf2-sha256\\$[0-9a-f]{32}\\$[0-9a-f]{64}$')
+          )
+        )
+        && data.accountType is string
+        && data.accountType.size() >= 1
+        && data.accountType.size() <= 60
+        && data.status is string
+        && (data.status == 'Connected' || data.status == 'Not Connected')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/connectedAccounts/{accountId} {
+      allow get: if isVerifiedEmail()
+        && isValidId(userId)
+        && isValidId(accountId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isVerifiedEmail()
+        && isValidId(userId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedEmail()
+        && isValidId(userId)
+        && isValidId(accountId)
+        && isOwner(userId)
+        && isValidConnectedAccount(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedEmail()
+        && isValidId(userId)
+        && isValidId(accountId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid
+        && isValidConnectedAccount(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Verify connection status
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          // Action: Edit account metadata or rotate hashed password
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'url',
+            'username',
+            'hasPassword',
+            'passwordHash',
+            'accountType',
+            'status',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedEmail()
+        && isValidId(userId)
+        && isValidId(accountId)
+        && isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

@@ -344,6 +344,8 @@ export interface PersonalAccountRecord {
   id: string;
   name: string;
   url: string;
+  username?: string;
+  hasPassword?: boolean;
   accountType: string;
   status: PersonalAccountStatus;
   createdAt: string;

@@ -1,0 +1,86 @@
+{
+  "entities": {
+    "ConnectedAccount": {
+      "title": "ConnectedAccount",
+      "description": "A user-owned connected account record persisted privately in Firestore without storing raw plaintext passwords.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the connected account.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "url": {
+          "type": "string",
+          "description": "Optional http(s) URL for the account.",
+          "maxLength": 300,
+          "pattern": "^(|https?://.+)$"
+        },
+        "username": {
+          "type": "string",
+          "description": "Optional account username or identifier.",
+          "maxLength": 120
+        },
+        "hasPassword": {
+          "type": "boolean",
+          "description": "Whether a hashed optional password has been saved."
+        },
+        "passwordHash": {
+          "type": "string",
+          "description": "PBKDF2-SHA256 salted hash of the optional password; empty string when unset.",
+          "maxLength": 200,
+          "pattern": "^(|pbkdf2-sha256\\$[0-9a-f]{32}\\$[0-9a-f]{64})$"
+        },
+        "accountType": {
+          "type": "string",
+          "description": "Automatically inferred account category.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "status": {
+          "type": "string",
+          "description": "Verification status for the connected account URL.",
+          "enum": ["Connected", "Not Connected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on creation (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on every mutation."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "url",
+        "username",
+        "hasPassword",
+        "passwordHash",
+        "accountType",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/connectedAccounts/{accountId}": {
+      "schema": {
+        "$ref": "#/entities/ConnectedAccount"
+      },
+      "description": "Private connected account records owned strictly by the authenticated user matching userId."
+    }
+  }
+}

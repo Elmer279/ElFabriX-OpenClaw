@@ -6134,6 +6134,19 @@ Response rules:
     return 'Not Connected';
   };
 
+  app.post('/api/personal-accounts/check-url', async (req: Request, res: Response) => {
+    const body = req.body as { name?: unknown; url?: unknown };
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 100) : '';
+    const rawUrl = typeof body.url === 'string' ? body.url.trim().slice(0, 300) : '';
+    const normalizedUrl = normalizeAccountUrl(rawUrl);
+    if (normalizedUrl === null) {
+      res.status(400).json({ error: 'Provide a valid http(s) URL/Link.' });
+      return;
+    }
+    const status = await verifyAccountConnected(name, normalizedUrl);
+    res.json({ status });
+  });
+
   app.get('/api/personal-accounts', (_req: Request, res: Response) => {
     res.json({ accounts: state.personalAccounts });
   });

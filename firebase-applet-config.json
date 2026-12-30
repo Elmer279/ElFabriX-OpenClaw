@@ -3,6 +3,7 @@
   "appId": "1:689159225139:web:cfb37361c2857544a54846",
   "apiKey": "AIzaSyDypoFTSIji46Z4q06bZWIlsPHTJxBYV7U",
   "authDomain": "elfabrix-music-playlist.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-elfabrixopenclaw-91d40eca-3eb7-4115-aa5c-55a55e188b4b",
   "storageBucket": "elfabrix-music-playlist.firebasestorage.app",
   "messagingSenderId": "689159225139",
   "measurementId": "",
