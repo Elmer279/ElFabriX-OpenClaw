@@ -8,3 +8,6 @@ coverage/
 .env*
 !.env.example
 .aistudio/
+data/elfabrix-openclaw-state.json
+public/assets/aistudio/Environment_*
+public/assets/aistudio/Paste_*

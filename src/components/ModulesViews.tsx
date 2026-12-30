@@ -1,21 +1,27 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Bot,
   Check,
   CheckCircle2,
+  CloudUpload,
+  Copy,
   Database,
   Download,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   GitBranch,
   KeyRound,
+  Loader2,
   Pause,
   Play,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Trash2,
   UserCircle,
 } from 'lucide-react';
@@ -39,6 +45,7 @@ import type {
   ModelProvider,
   ModelRoute,
   NavSection,
+  OperatorProfileSyncConfig,
   TaskStatus,
   ToolPermission,
   WorkflowPipeline,
@@ -1706,6 +1713,7 @@ export function SettingsView({
   onToggleRoleTool,
   onNavigateSection,
   onSave,
+  onProfileSynced,
   onResetDefaults,
 }: {
   settings: AppSettings;
@@ -1715,7 +1723,8 @@ export function SettingsView({
   onTabChange?: (tab: SettingsTab) => void;
   onToggleRoleTool?: (toolId: string, role: AgentRole) => void;
   onNavigateSection?: (section: NavSection) => void;
-  onSave: (next: AppSettings) => void;
+  onSave: (next: AppSettings) => void | Promise<void>;
+  onProfileSynced?: (next: AppSettings) => void;
   onResetDefaults: () => void;
 }) {
   const [internalTab, setInternalTab] = useState<SettingsTab>('api-settings');
@@ -1728,13 +1737,169 @@ export function SettingsView({
   const [integrationsRefreshToken, setIntegrationsRefreshToken] = useState(0);
   const [showGovIds, setShowGovIds] = useState(false);
 
+  const [profileSyncConfig, setProfileSyncConfig] = useState<OperatorProfileSyncConfig>({
+    title: 'Environment OpenClaw - LLM',
+    tabName: 'ElFabriX Operator Profile & Government IDs',
+    spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/15NXKc87QVE-kXrPnx4UX-jlU-xU7n_YNOUGLgM6yUSg/edit',
+    supabaseTable: 'operator_profile',
+    sheetSynced: false,
+    autoSyncSheet: true,
+    supabaseSynced: false,
+  });
+  const [profileSupabaseConfigured, setProfileSupabaseConfigured] = useState(false);
+  const [profileSupabaseHost, setProfileSupabaseHost] = useState('Supabase');
+  const [fetchingProfileSheet, setFetchingProfileSheet] = useState(false);
+  const [syncingProfileSupabase, setSyncingProfileSupabase] = useState(false);
+  const [showProfileSheetConfig, setShowProfileSheetConfig] = useState(false);
+  const [profileSheetUrlDraft, setProfileSheetUrlDraft] = useState('');
+  const [profileTabNameDraft, setProfileTabNameDraft] = useState('');
+  const [profileSyncNotice, setProfileSyncNotice] = useState<{
+    tone: 'success' | 'error' | 'info';
+    message: string;
+  } | null>(null);
+  const [copiedProfileSql, setCopiedProfileSql] = useState(false);
+
   useEffect(() => {
     setDraft(settings);
   }, [settings]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const loadOperatorProfileSyncStatus = async () => {
+    try {
+      const res = await fetch('/api/settings/operator-profile/sync-status');
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        syncConfig?: OperatorProfileSyncConfig;
+        supabaseConfigured?: boolean;
+        supabaseHost?: string;
+      };
+      if (data.syncConfig) {
+        setProfileSyncConfig(data.syncConfig);
+        setProfileSheetUrlDraft((prev) => prev || data.syncConfig?.spreadsheetUrl || '');
+        setProfileTabNameDraft((prev) => prev || data.syncConfig?.tabName || '');
+      }
+      if (typeof data.supabaseConfigured === 'boolean') {
+        setProfileSupabaseConfigured(data.supabaseConfigured);
+      }
+      if (data.supabaseHost) {
+        setProfileSupabaseHost(data.supabaseHost);
+      }
+    } catch {
+      // Keep UI usable if status endpoint is temporarily unreachable
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'personal-account') {
+      void loadOperatorProfileSyncStatus();
+    }
+  }, [activeTab]);
+
+  const handleFetchOperatorProfileSheet = async () => {
+    setFetchingProfileSheet(true);
+    setProfileSyncNotice(null);
+    try {
+      const res = await fetch('/api/settings/operator-profile/fetch-sheet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          spreadsheetUrl: profileSheetUrlDraft.trim() || profileSyncConfig.spreadsheetUrl,
+          tabName: profileTabNameDraft.trim() || profileSyncConfig.tabName,
+          title: profileSyncConfig.title,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        settings?: AppSettings;
+        syncConfig?: OperatorProfileSyncConfig;
+        supabaseSync?: { synced: boolean; message: string };
+        message?: string;
+        error?: string;
+      };
+      if (data.syncConfig) {
+        setProfileSyncConfig(data.syncConfig);
+        setProfileSheetUrlDraft(data.syncConfig.spreadsheetUrl);
+        setProfileTabNameDraft(data.syncConfig.tabName);
+      }
+      if (!res.ok) {
+        setProfileSyncNotice({
+          tone: 'error',
+          message: data.error || 'Could not fetch Operator Profile from Google Sheet.',
+        });
+        return;
+      }
+      if (data.settings) {
+        setDraft(data.settings);
+        onProfileSynced?.(data.settings);
+      }
+      setProfileSyncNotice({
+        tone: data.supabaseSync?.synced ? 'success' : 'info',
+        message:
+          data.message ||
+          'Fetched operator profile from Google Sheet.',
+      });
+    } catch {
+      setProfileSyncNotice({
+        tone: 'error',
+        message: 'Network error while fetching Operator Profile from Google Sheet.',
+      });
+    } finally {
+      setFetchingProfileSheet(false);
+    }
+  };
+
+  const handleSyncOperatorProfileSupabase = async () => {
+    setSyncingProfileSupabase(true);
+    setProfileSyncNotice(null);
+    try {
+      const res = await fetch('/api/settings/operator-profile/sync-supabase', {
+        method: 'POST',
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        syncConfig?: OperatorProfileSyncConfig;
+        supabaseSync?: { synced: boolean; message: string };
+        message?: string;
+        error?: string;
+      };
+      if (data.syncConfig) {
+        setProfileSyncConfig(data.syncConfig);
+      }
+      setProfileSyncNotice({
+        tone: data.supabaseSync?.synced ? 'success' : 'info',
+        message:
+          data.supabaseSync?.message ||
+          data.message ||
+          data.error ||
+          'Supabase sync finished.',
+      });
+    } catch {
+      setProfileSyncNotice({
+        tone: 'error',
+        message: 'Network error while syncing Operator Profile to Supabase.',
+      });
+    } finally {
+      setSyncingProfileSupabase(false);
+    }
+  };
+
+  const handleCopyProfileSql = async () => {
+    if (!profileSyncConfig.missingTableSql) return;
+    try {
+      await navigator.clipboard.writeText(profileSyncConfig.missingTableSql);
+      setCopiedProfileSql(true);
+      window.setTimeout(() => setCopiedProfileSql(false), 2000);
+    } catch {
+      setProfileSyncNotice({
+        tone: 'info',
+        message: 'Select and copy the SQL snippet below to create public.operator_profile in Supabase.',
+      });
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onSave(draft);
+    await onSave(draft);
+    if (activeTab === 'personal-account') {
+      await loadOperatorProfileSyncStatus();
+    }
   };
 
   const settingsTabs: Array<{
@@ -1930,11 +2095,171 @@ export function SettingsView({
       {activeTab === 'personal-account' && (
         <div className="space-y-5">
           <form onSubmit={handleSubmit} className="panel-surface rounded-2xl p-6 space-y-6">
-            <div>
-              <h2 className="text-sm font-semibold text-white">Workspace Identity &amp; Operator Profile</h2>
-              <p className="text-[11.5px] text-slate-400 mt-0.5">
-                Update how your workspace and operator identity appear across ElFabriX.
-              </p>
+            <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-white">Workspace Identity &amp; Operator Profile</h2>
+                <p className="text-[11.5px] text-slate-400 mt-0.5">
+                  Synchronized from Google Sheet{' '}
+                  <span className="text-slate-200 font-medium">&ldquo;{profileSyncConfig.title}&rdquo;</span>{' '}
+                  and mirrored to Supabase table{' '}
+                  <span className="font-mono text-sky-300">public.{profileSyncConfig.supabaseTable}</span>.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={fetchingProfileSheet}
+                  onClick={() => void handleFetchOperatorProfileSheet()}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50 inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${fetchingProfileSheet ? 'animate-spin' : ''}`} />
+                  {fetchingProfileSheet ? 'Fetching…' : 'Fetch & Sync'}
+                </button>
+                <button
+                  type="button"
+                  disabled={syncingProfileSupabase}
+                  onClick={() => void handleSyncOperatorProfileSupabase()}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#0e1f44] border border-sky-400/35 text-sky-200 hover:bg-sky-500/15 disabled:opacity-50 inline-flex items-center gap-1.5 transition-colors"
+                >
+                  {syncingProfileSupabase ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <CloudUpload className="w-3.5 h-3.5" />
+                  )}
+                  Sync Supabase
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowProfileSheetConfig((prev) => !prev)}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#07122a] border border-white/15 text-slate-300 hover:text-white hover:border-white/25 inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  Source
+                </button>
+              </div>
+            </div>
+
+            {/* Google Sheet & Supabase Sync Status Bar */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl bg-[#061229]/90 border border-white/10 px-3.5 py-2.5 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-300 shrink-0" />
+                  <span className="font-semibold text-white truncate">
+                    {profileSyncConfig.title} · {profileSyncConfig.tabName}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap ${
+                      profileSyncConfig.sheetSynced
+                        ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                        : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                    }`}
+                  >
+                    {profileSyncConfig.sheetSynced
+                      ? `Sheet Synced${profileSyncConfig.lastSheetSyncedAt ? ` · ${profileSyncConfig.lastSheetSyncedAt}` : ''}`
+                      : 'Not Synced Yet'}
+                  </span>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap ${
+                    profileSyncConfig.supabaseSynced
+                      ? 'bg-sky-500/15 border-sky-400/35 text-sky-200'
+                      : profileSupabaseConfigured
+                      ? 'bg-sky-500/10 border-sky-400/25 text-sky-300'
+                      : 'bg-white/[0.06] border-white/15 text-slate-300'
+                  }`}
+                >
+                  <Database className="w-3 h-3 shrink-0" />
+                  {profileSyncConfig.supabaseSynced
+                    ? `Supabase Synced${profileSyncConfig.lastSupabaseSyncedAt ? ` · ${profileSyncConfig.lastSupabaseSyncedAt}` : ''}`
+                    : profileSupabaseConfigured
+                    ? `Supabase Ready (${profileSupabaseHost})`
+                    : `Supabase (${profileSupabaseHost})`}
+                </span>
+              </div>
+
+              {showProfileSheetConfig && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-[#07122a]/85 border border-white/10 p-3.5">
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                      Google Sheet URL
+                    </label>
+                    <input
+                      type="url"
+                      value={profileSheetUrlDraft}
+                      onChange={(e) => setProfileSheetUrlDraft(e.target.value)}
+                      placeholder="https://docs.google.com/spreadsheets/d/..."
+                      className="w-full px-3 py-1.5 rounded-lg bg-[#050e21] border border-white/15 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                      Worksheet Tab Name
+                    </label>
+                    <input
+                      type="text"
+                      value={profileTabNameDraft}
+                      onChange={(e) => setProfileTabNameDraft(e.target.value)}
+                      placeholder="ElFabriX Operator Profile & Government IDs"
+                      className="w-full px-3 py-1.5 rounded-lg bg-[#050e21] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {profileSyncNotice && (
+                <div
+                  role="status"
+                  className={`rounded-xl border px-3.5 py-2.5 text-[11.5px] leading-relaxed ${
+                    profileSyncNotice.tone === 'success'
+                      ? 'bg-emerald-500/10 border-emerald-400/35 text-emerald-200'
+                      : profileSyncNotice.tone === 'error'
+                      ? 'bg-rose-500/10 border-rose-400/35 text-rose-200'
+                      : 'bg-sky-500/10 border-sky-400/30 text-sky-200'
+                  }`}
+                >
+                  {profileSyncNotice.message}
+                </div>
+              )}
+
+              {!profileSyncNotice &&
+                !profileSyncConfig.supabaseSynced &&
+                profileSyncConfig.lastSupabaseMessage && (
+                  <p className="text-[11px] text-slate-400 px-1">
+                    {profileSyncConfig.lastSupabaseMessage}
+                  </p>
+                )}
+
+              {Array.isArray(profileSyncConfig.warnings) && profileSyncConfig.warnings.length > 0 && (
+                <div className="rounded-xl bg-amber-500/10 border border-amber-400/30 px-3.5 py-2.5 space-y-1">
+                  {profileSyncConfig.warnings.map((warning, idx) => (
+                    <div key={idx} className="flex items-start gap-2 text-[11px] text-amber-200">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-300" />
+                      <span>{warning}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {profileSyncConfig.missingTableSql && !profileSyncConfig.supabaseSynced && (
+                <div className="rounded-xl bg-[#050e21] border border-sky-400/25 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-sky-200">
+                      Supabase SQL Setup (<span className="font-mono">public.operator_profile</span>)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyProfileSql()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10.5px] font-medium bg-sky-500/15 border border-sky-400/30 text-sky-200 hover:bg-sky-500/25"
+                    >
+                      {copiedProfileSql ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      {copiedProfileSql ? 'Copied' : 'Copy SQL'}
+                    </button>
+                  </div>
+                  <pre className="text-[10.5px] leading-relaxed font-mono text-slate-300 overflow-x-auto whitespace-pre-wrap">
+                    {profileSyncConfig.missingTableSql}
+                  </pre>
+                </div>
+              )}
             </div>
 
             {/* 1. Workspace & Personal Information */}

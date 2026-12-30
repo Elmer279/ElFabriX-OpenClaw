@@ -25,6 +25,7 @@ import {
   INITIAL_WORKFLOWS,
 } from './src/data/seedData';
 import type {
+  AccountsSheetConfig,
   ActivityEvent,
   AgentRecord,
   AgentRole,
@@ -36,6 +37,7 @@ import type {
   AppSettings,
   FreeLlmDiscoveryRecord,
   ModelRoute,
+  OperatorProfileSyncConfig,
   PersonalAccountRecord,
   ProjectApplication,
   TaskStatus,
@@ -348,6 +350,7 @@ interface ServerState {
     valueMasked: string;
     updatedAt?: string;
     supabaseSynced?: boolean;
+    connected?: boolean;
     lastSyncMessage?: string;
     assignedAgentIds?: string[];
   }>;
@@ -363,6 +366,8 @@ interface ServerState {
     lastSupabaseMessage?: string;
     supabaseSynced?: boolean;
   };
+  operatorProfileSyncConfig: OperatorProfileSyncConfig;
+  accountsSheetConfig: AccountsSheetConfig;
 }
 
 function createInitialState(): ServerState {
@@ -401,6 +406,22 @@ function createInitialState(): ServerState {
       sheetSynced: false,
       autoSyncSheet: true,
       supabaseSynced: false,
+    },
+    operatorProfileSyncConfig: {
+      title: 'Environment OpenClaw - LLM',
+      tabName: 'ElFabriX Operator Profile & Government IDs',
+      spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/15NXKc87QVE-kXrPnx4UX-jlU-xU7n_YNOUGLgM6yUSg/edit',
+      supabaseTable: 'operator_profile',
+      sheetSynced: false,
+      autoSyncSheet: true,
+      supabaseSynced: false,
+    },
+    accountsSheetConfig: {
+      title: 'Environment OpenClaw - LLM',
+      tabName: 'Account',
+      spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/15NXKc87QVE-kXrPnx4UX-jlU-xU7n_YNOUGLgM6yUSg/edit',
+      sheetSynced: false,
+      autoSyncSheet: true,
     },
   };
 }
@@ -476,6 +497,20 @@ function loadState(): ServerState {
                 ...parsed.envSheetConfig,
               }
             : fallback.envSheetConfig,
+        operatorProfileSyncConfig:
+          parsed.operatorProfileSyncConfig && typeof parsed.operatorProfileSyncConfig === 'object'
+            ? {
+                ...fallback.operatorProfileSyncConfig,
+                ...parsed.operatorProfileSyncConfig,
+              }
+            : fallback.operatorProfileSyncConfig,
+        accountsSheetConfig:
+          parsed.accountsSheetConfig && typeof parsed.accountsSheetConfig === 'object'
+            ? {
+                ...fallback.accountsSheetConfig,
+                ...parsed.accountsSheetConfig,
+              }
+            : fallback.accountsSheetConfig,
       };
     }
   } catch (err) {
@@ -4366,15 +4401,15 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     res.json(state.settings);
   });
 
-  app.put('/api/settings', (req: Request, res: Response) => {
+  app.put('/api/settings', async (req: Request, res: Response) => {
     const body = req.body as Partial<AppSettings>;
     state.settings = {
       ...state.settings,
       ...(typeof body.workspaceName === 'string' && body.workspaceName.trim()
-        ? { workspaceName: body.workspaceName.trim() }
+        ? { workspaceName: body.workspaceName.trim().slice(0, 160) }
         : {}),
       ...(typeof body.operatorName === 'string' && body.operatorName.trim()
-        ? { operatorName: body.operatorName.trim() }
+        ? { operatorName: body.operatorName.trim().slice(0, 120) }
         : {}),
       ...(typeof body.operatorRole === 'string'
         ? { operatorRole: body.operatorRole.trim().slice(0, 120) }
@@ -4438,6 +4473,22 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         : {}),
     };
     logActivity('Settings updated', `${state.settings.workspaceName} · ${state.settings.operatorName}`, 'route');
+    try {
+      const supabaseSync = await syncOperatorProfileToSupabase(state.settings);
+      const syncedTime = new Date().toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      state.operatorProfileSyncConfig = {
+        ...state.operatorProfileSyncConfig,
+        supabaseSynced: supabaseSync.synced,
+        lastSupabaseMessage: supabaseSync.message,
+        missingTableSql: supabaseSync.missingTableSql,
+        ...(supabaseSync.synced ? { lastSupabaseSyncedAt: syncedTime } : {}),
+      };
+    } catch {
+      // Keep local settings save non-blocking if Supabase is unreachable
+    }
     persistState();
     res.json(state.settings);
   });
@@ -5466,6 +5517,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         valueMasked: effectiveMask,
         updatedAt: nowIso,
         supabaseSynced: prev?.supabaseSynced ?? false,
+        connected: row.value.length > 0 ? false : Boolean(prev?.connected),
         lastSyncMessage: prev?.lastSyncMessage,
         assignedAgentIds:
           Array.isArray(prev?.assignedAgentIds) && prev.assignedAgentIds.length > 0
@@ -5557,6 +5609,522 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     });
   });
 
+  // Workspace Identity & Operator Profile — Google Sheet fetch & Supabase sync
+  const OPERATOR_PROFILE_TABLE_SQL = `CREATE TABLE IF NOT EXISTS public.operator_profile (
+  id integer PRIMARY KEY,
+  workspace_name text NOT NULL DEFAULT '',
+  operator_name text NOT NULL DEFAULT '',
+  operator_role text NOT NULL DEFAULT '',
+  date_of_birth text NOT NULL DEFAULT '',
+  email text NOT NULL DEFAULT '',
+  cellphone_number text NOT NULL DEFAULT '',
+  address text NOT NULL DEFAULT '',
+  position text NOT NULL DEFAULT '',
+  deped_employee_number text NOT NULL DEFAULT '',
+  employer text NOT NULL DEFAULT '',
+  employer_address text NOT NULL DEFAULT '',
+  tin_no text NOT NULL DEFAULT '',
+  sss_no text NOT NULL DEFAULT '',
+  gsis_no text NOT NULL DEFAULT '',
+  umid_no text NOT NULL DEFAULT '',
+  philhealth_no text NOT NULL DEFAULT '',
+  pagibig_no text NOT NULL DEFAULT '',
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
+
+  const isSheetFormulaError = (value: string): boolean =>
+    /^#(REF|N\/A|VALUE|NAME|DIV\/0|NUM|ERROR|NULL|CALC|SPILL|GETTING_DATA)[!?]?$/i.test(
+      value.trim()
+    );
+
+  const normalizeSheetDateToIso = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    const monthNames: Record<string, string> = {
+      jan: '01', january: '01',
+      feb: '02', february: '02',
+      mar: '03', march: '03',
+      apr: '04', april: '04',
+      may: '05',
+      jun: '06', june: '06',
+      jul: '07', july: '07',
+      aug: '08', august: '08',
+      sep: '09', sept: '09', september: '09',
+      oct: '10', october: '10',
+      nov: '11', november: '11',
+      dec: '12', december: '12',
+    };
+    const textDateMatch = trimmed.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/);
+    if (textDateMatch) {
+      const mm = monthNames[textDateMatch[1].toLowerCase()];
+      const dd = textDateMatch[2].padStart(2, '0');
+      const yyyy = textDateMatch[3];
+      if (mm) return `${yyyy}-${mm}-${dd}`;
+    }
+    const dmyMatch = trimmed.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
+    if (dmyMatch) {
+      const dd = dmyMatch[1].padStart(2, '0');
+      const mm = monthNames[dmyMatch[2].toLowerCase()];
+      const yyyy = dmyMatch[3];
+      if (mm) return `${yyyy}-${mm}-${dd}`;
+    }
+    const slashMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (slashMatch) {
+      const mm = slashMatch[1].padStart(2, '0');
+      const dd = slashMatch[2].padStart(2, '0');
+      const yyyy = slashMatch[3];
+      return `${yyyy}-${mm}-${dd}`;
+    }
+    const parsed = new Date(`${trimmed} UTC`);
+    if (!Number.isNaN(parsed.getTime())) {
+      const yyyy = parsed.getUTCFullYear();
+      const mm = String(parsed.getUTCMonth() + 1).padStart(2, '0');
+      const dd = String(parsed.getUTCDate()).padStart(2, '0');
+      if (yyyy >= 1900 && yyyy <= 2100) return `${yyyy}-${mm}-${dd}`;
+    }
+    return '';
+  };
+
+  const normalizeHeaderKey = (raw: string): string =>
+    raw
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+
+  const parseOperatorProfileCsv = (
+    csvText: string
+  ): {
+    rowId: number;
+    fields: Partial<AppSettings>;
+    warnings: string[];
+    populatedCount: number;
+  } | null => {
+    const lines = csvText
+      .replace(/^\uFEFF/, '')
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .split('\n')
+      .filter((line) => line.trim().length > 0);
+    if (lines.length < 2) return null;
+
+    const headers = parseCsvLineServer(lines[0]).map(normalizeHeaderKey);
+    if (!headers.some((h) => h === 'workspace_name' || h === 'operator_name' || h === 'email')) {
+      return null;
+    }
+
+    let dataCols: string[] | null = null;
+    for (let i = 1; i < lines.length; i++) {
+      const cols = parseCsvLineServer(lines[i]);
+      if (cols.some((c) => c.trim().length > 0)) {
+        dataCols = cols;
+        break;
+      }
+    }
+    if (!dataCols) return null;
+
+    const record = new Map<string, string>();
+    headers.forEach((header, idx) => {
+      if (header) {
+        record.set(header, (dataCols?.[idx] || '').trim());
+      }
+    });
+
+    const warnings: string[] = [];
+    const readSafe = (keys: string[], maxLen: number): string => {
+      for (const k of keys) {
+        if (!record.has(k)) continue;
+        const val = (record.get(k) || '').trim();
+        if (isSheetFormulaError(val)) {
+          warnings.push(`Column "${k}" has a spreadsheet formula error (${val}) and was left blank.`);
+          return '';
+        }
+        return val.slice(0, maxLen);
+      }
+      return '';
+    };
+
+    const rawId = Number(readSafe(['id', 'no'], 12));
+    const rowId = Number.isInteger(rawId) && rawId >= 1 && rawId <= 10000 ? rawId : 1;
+
+    const workspaceName = readSafe(['workspace_name', 'workspace'], 160);
+    const operatorName = readSafe(['operator_name', 'full_name', 'name'], 120);
+    const operatorRole = readSafe(['operator_role', 'role'], 120);
+    const rawDob = readSafe(['date_of_birth', 'dob', 'birthday', 'birthdate'], 64);
+    const operatorDateOfBirth = rawDob ? normalizeSheetDateToIso(rawDob) : '';
+    if (rawDob && !operatorDateOfBirth) {
+      warnings.push(`Could not parse date_of_birth ("${rawDob}") into YYYY-MM-DD format.`);
+    }
+    const operatorEmail = readSafe(['email', 'email_address'], 160);
+    const operatorCellphone = readSafe(['cellphone_number', 'cellphone', 'mobile', 'phone', 'contact_number'], 40);
+    const operatorAddress = readSafe(['address', 'home_address'], 400);
+    const operatorPosition = readSafe(['position', 'job_title', 'title'], 120);
+    const operatorDepEdEmployeeNumber = readSafe(
+      ['deped_employee_number', 'deped_employee_no', 'employee_number', 'employee_no'],
+      64
+    );
+    const operatorEmployer = readSafe(['employer', 'organization', 'agency'], 200);
+    const operatorEmployerAddress = readSafe(['employer_address', 'office_address'], 400);
+    const operatorTinNo = readSafe(['tin_no', 'tin'], 64);
+    const operatorSssNo = readSafe(['sss_no', 'sss'], 64);
+    const operatorGsisNo = readSafe(['gsis_no', 'gsis'], 64);
+    const operatorUmidNo = readSafe(['umid_no', 'umid'], 64);
+    const operatorPhilHealthNo = readSafe(['philhealth_no', 'philhealth'], 64);
+    const operatorPagIbigNo = readSafe(['pagibig_no', 'pag_ibig_no', 'pagibig', 'pag_ibig'], 64);
+
+    const fields: Partial<AppSettings> = {
+      ...(workspaceName ? { workspaceName } : {}),
+      ...(operatorName ? { operatorName } : {}),
+      operatorRole,
+      operatorDateOfBirth,
+      operatorEmail,
+      operatorCellphone,
+      operatorAddress,
+      operatorPosition,
+      operatorDepEdEmployeeNumber,
+      operatorEmployer,
+      operatorEmployerAddress,
+      operatorTinNo,
+      operatorSssNo,
+      operatorGsisNo,
+      operatorUmidNo,
+      operatorPhilHealthNo,
+      operatorPagIbigNo,
+    };
+
+    const populatedCount = Object.values(fields).filter(
+      (v) => typeof v === 'string' && v.trim().length > 0
+    ).length;
+
+    return { rowId, fields, warnings, populatedCount };
+  };
+
+  async function syncOperatorProfileToSupabase(
+    profileSettings: AppSettings = state.settings,
+    rowId = 1
+  ): Promise<{
+    synced: boolean;
+    target: string;
+    message: string;
+    missingTableSql?: string;
+  }> {
+    const rawSupabaseUrl = getSupabaseUrl();
+    const supabaseHost = (() => {
+      try {
+        return rawSupabaseUrl ? new URL(rawSupabaseUrl).host : 'Supabase';
+      } catch {
+        return 'Supabase';
+      }
+    })();
+    const supabaseKey =
+      process.env.SUPABASE_SECRET_KEY?.trim() ||
+      process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+      '';
+    if (!rawSupabaseUrl || !supabaseKey) {
+      return {
+        synced: false,
+        target: supabaseHost,
+        message: `Add SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) in server environment secrets to sync operator_profile with ${supabaseHost}.`,
+      };
+    }
+
+    const safeBaseUrl = await validatePublicHttpsUrl(rawSupabaseUrl);
+    if (!safeBaseUrl) {
+      return {
+        synced: false,
+        target: supabaseHost,
+        message: 'Configured SUPABASE_URL must be a valid public HTTPS URL.',
+      };
+    }
+
+    const payload = {
+      id: rowId,
+      workspace_name: (profileSettings.workspaceName || '').slice(0, 160),
+      operator_name: (profileSettings.operatorName || '').slice(0, 120),
+      operator_role: (profileSettings.operatorRole || '').slice(0, 120),
+      date_of_birth: (profileSettings.operatorDateOfBirth || '').slice(0, 32),
+      email: (profileSettings.operatorEmail || '').slice(0, 160),
+      cellphone_number: (profileSettings.operatorCellphone || '').slice(0, 40),
+      address: (profileSettings.operatorAddress || '').slice(0, 400),
+      position: (profileSettings.operatorPosition || '').slice(0, 120),
+      deped_employee_number: (profileSettings.operatorDepEdEmployeeNumber || '').slice(0, 64),
+      employer: (profileSettings.operatorEmployer || '').slice(0, 200),
+      employer_address: (profileSettings.operatorEmployerAddress || '').slice(0, 400),
+      tin_no: (profileSettings.operatorTinNo || '').slice(0, 64),
+      sss_no: (profileSettings.operatorSssNo || '').slice(0, 64),
+      gsis_no: (profileSettings.operatorGsisNo || '').slice(0, 64),
+      umid_no: (profileSettings.operatorUmidNo || '').slice(0, 64),
+      philhealth_no: (profileSettings.operatorPhilHealthNo || '').slice(0, 64),
+      pagibig_no: (profileSettings.operatorPagIbigNo || '').slice(0, 64),
+      updated_at: new Date().toISOString(),
+    };
+
+    const tableName = 'operator_profile';
+    const endpoint = `${safeBaseUrl.origin}/rest/v1/${tableName}?on_conflict=id`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
+          Prefer: 'resolution=merge-duplicates,return=minimal',
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+        redirect: 'manual',
+      });
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        const missingTable =
+          response.status === 404 ||
+          errText.includes('PGRST205') ||
+          /relation .*operator_profile.* does not exist/i.test(errText);
+        return {
+          synced: false,
+          target: safeBaseUrl.host,
+          message: missingTable
+            ? 'Create the public.operator_profile table in Supabase using the SQL snippet below, then click Sync Supabase.'
+            : `Supabase rejected operator profile sync (HTTP ${response.status}).`,
+          ...(missingTable ? { missingTableSql: OPERATOR_PROFILE_TABLE_SQL } : {}),
+        };
+      }
+
+      return {
+        synced: true,
+        target: safeBaseUrl.host,
+        message: `Synchronized operator profile to Supabase (${safeBaseUrl.host} · public.${tableName}).`,
+      };
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      return {
+        synced: false,
+        target: safeBaseUrl.host,
+        message: isTimeout
+          ? `Supabase sync timed out (${safeBaseUrl.host}).`
+          : `Could not reach Supabase (${safeBaseUrl.host}).`,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const syncOperatorProfileFromGoogleSheet = async (options?: {
+    spreadsheetUrl?: string;
+    tabName?: string;
+    title?: string;
+    autoSyncSheet?: boolean;
+  }): Promise<
+    | {
+        ok: true;
+        populatedCount: number;
+        warnings: string[];
+        message: string;
+        supabaseSync: {
+          synced: boolean;
+          target: string;
+          message: string;
+          missingTableSql?: string;
+        };
+      }
+    | { ok: false; status: number; error: string }
+  > => {
+    const rawUrl = options?.spreadsheetUrl?.trim()
+      ? options.spreadsheetUrl.trim().slice(0, 400)
+      : state.operatorProfileSyncConfig.spreadsheetUrl || state.envSheetConfig.spreadsheetUrl;
+    const tabName = options?.tabName?.trim()
+      ? options.tabName.trim().slice(0, 120)
+      : state.operatorProfileSyncConfig.tabName || 'ElFabriX Operator Profile & Government IDs';
+    const title = options?.title?.trim()
+      ? options.title.trim().slice(0, 120)
+      : state.operatorProfileSyncConfig.title || 'Environment OpenClaw - LLM';
+
+    const spreadsheetId = extractGoogleSpreadsheetId(rawUrl);
+    if (!spreadsheetId) {
+      return {
+        ok: false,
+        status: 400,
+        error:
+          'Provide a valid full Google Sheet URL (https://docs.google.com/spreadsheets/d/...) or spreadsheet ID.',
+      };
+    }
+
+    const normalizedUrl = rawUrl.startsWith('https://')
+      ? rawUrl
+      : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
+
+    const isPublishedUrl = /\/spreadsheets\/d\/e\//.test(normalizedUrl);
+    let fetchResult: { ok: true; text: string } | { ok: false; status: number; message: string };
+    if (isPublishedUrl) {
+      const pubUrl = new URL(normalizedUrl);
+      pubUrl.searchParams.set('output', 'csv');
+      fetchResult = await fetchGoogleSheetCsvSafe(pubUrl.toString());
+    } else {
+      const gvizUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
+      fetchResult = await fetchGoogleSheetCsvSafe(gvizUrl);
+    }
+
+    if (!fetchResult.ok) {
+      state.operatorProfileSyncConfig = {
+        ...state.operatorProfileSyncConfig,
+        title,
+        tabName,
+        spreadsheetUrl: normalizedUrl,
+        sheetSynced: false,
+        lastSheetSyncMessage: fetchResult.message,
+        ...(typeof options?.autoSyncSheet === 'boolean'
+          ? { autoSyncSheet: options.autoSyncSheet }
+          : {}),
+      };
+      persistState();
+      return {
+        ok: false,
+        status: fetchResult.status >= 400 && fetchResult.status < 600 ? fetchResult.status : 502,
+        error: fetchResult.message,
+      };
+    }
+
+    const parsed = parseOperatorProfileCsv(fetchResult.text);
+    if (!parsed) {
+      const emptyMsg = `Connected to "${title}", but could not find expected operator profile headers in tab "${tabName}".`;
+      state.operatorProfileSyncConfig = {
+        ...state.operatorProfileSyncConfig,
+        title,
+        tabName,
+        spreadsheetUrl: normalizedUrl,
+        sheetSynced: false,
+        lastSheetSyncMessage: emptyMsg,
+      };
+      persistState();
+      return { ok: false, status: 422, error: emptyMsg };
+    }
+
+    state.settings = {
+      ...state.settings,
+      ...parsed.fields,
+    };
+
+    const supabaseSync = await syncOperatorProfileToSupabase(state.settings, parsed.rowId);
+    const syncedTime = new Date().toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const sheetMsg = `Fetched ${parsed.populatedCount} profile field(s) from Google Sheet "${title}" (${tabName}).`;
+    state.operatorProfileSyncConfig = {
+      ...state.operatorProfileSyncConfig,
+      title,
+      tabName,
+      spreadsheetUrl: normalizedUrl,
+      supabaseTable: 'operator_profile',
+      sheetSynced: true,
+      lastSheetSyncedAt: syncedTime,
+      lastSheetSyncMessage: sheetMsg,
+      ...(typeof options?.autoSyncSheet === 'boolean'
+        ? { autoSyncSheet: options.autoSyncSheet }
+        : {}),
+      supabaseSynced: supabaseSync.synced,
+      lastSupabaseMessage: supabaseSync.message,
+      missingTableSql: supabaseSync.missingTableSql,
+      ...(supabaseSync.synced ? { lastSupabaseSyncedAt: syncedTime } : {}),
+      warnings: parsed.warnings,
+    };
+
+    logActivity(
+      'Operator profile synced',
+      `${state.settings.workspaceName} · ${state.settings.operatorName} (${parsed.populatedCount} fields)`,
+      'route'
+    );
+    persistState();
+
+    return {
+      ok: true,
+      populatedCount: parsed.populatedCount,
+      warnings: parsed.warnings,
+      supabaseSync,
+      message: `${sheetMsg} ${supabaseSync.message}`,
+    };
+  };
+
+  app.get('/api/settings/operator-profile/sync-status', (_req: Request, res: Response) => {
+    const rawSupabaseUrl = getSupabaseUrl();
+    const supabaseConfigured = Boolean(
+      rawSupabaseUrl &&
+        (process.env.SUPABASE_SECRET_KEY?.trim() || process.env.SUPABASE_SERVICE_ROLE_KEY?.trim())
+    );
+    const supabaseHost = (() => {
+      try {
+        return rawSupabaseUrl ? new URL(rawSupabaseUrl).host : 'Supabase';
+      } catch {
+        return 'Supabase';
+      }
+    })();
+    res.json({
+      syncConfig: state.operatorProfileSyncConfig,
+      supabaseConfigured,
+      supabaseHost,
+    });
+  });
+
+  app.post('/api/settings/operator-profile/fetch-sheet', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      spreadsheetUrl?: unknown;
+      tabName?: unknown;
+      title?: unknown;
+      autoSyncSheet?: unknown;
+    };
+
+    const result = await syncOperatorProfileFromGoogleSheet({
+      spreadsheetUrl: typeof body.spreadsheetUrl === 'string' ? body.spreadsheetUrl : undefined,
+      tabName: typeof body.tabName === 'string' ? body.tabName : undefined,
+      title: typeof body.title === 'string' ? body.title : undefined,
+      autoSyncSheet: typeof body.autoSyncSheet === 'boolean' ? body.autoSyncSheet : undefined,
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({
+        error: result.error,
+        syncConfig: state.operatorProfileSyncConfig,
+      });
+      return;
+    }
+
+    res.json({
+      settings: state.settings,
+      syncConfig: state.operatorProfileSyncConfig,
+      supabaseSync: result.supabaseSync,
+      populatedCount: result.populatedCount,
+      warnings: result.warnings,
+      message: result.message,
+    });
+  });
+
+  app.post('/api/settings/operator-profile/sync-supabase', async (_req: Request, res: Response) => {
+    const supabaseSync = await syncOperatorProfileToSupabase(state.settings);
+    const syncedTime = new Date().toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    state.operatorProfileSyncConfig = {
+      ...state.operatorProfileSyncConfig,
+      supabaseSynced: supabaseSync.synced,
+      lastSupabaseMessage: supabaseSync.message,
+      missingTableSql: supabaseSync.missingTableSql,
+      ...(supabaseSync.synced ? { lastSupabaseSyncedAt: syncedTime } : {}),
+    };
+    persistState();
+    res.json({
+      syncConfig: state.operatorProfileSyncConfig,
+      supabaseSync,
+      message: supabaseSync.message,
+    });
+  });
+
   app.post('/api/api-integrations/env-rows', async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as {
       rows?: unknown;
@@ -5626,6 +6194,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         valueMasked: effectiveMask,
         updatedAt: nowIso,
         supabaseSynced: prev?.supabaseSynced ?? false,
+        connected: rawVal.length > 0 ? false : Boolean(prev?.connected),
         lastSyncMessage: prev?.lastSyncMessage,
         assignedAgentIds:
           Array.isArray(prev?.assignedAgentIds) && prev.assignedAgentIds.length > 0
@@ -5769,6 +6338,146 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     };
     persistState();
     res.json({ row: state.envRows[idx], rows: state.envRows });
+  });
+
+  app.post('/api/api-integrations/env-rows/:no/connect', async (req: Request, res: Response) => {
+    const no = Number(req.params.no);
+    if (!Number.isInteger(no) || no < 1 || no > 1000) {
+      res.status(400).json({ error: 'Invalid row number.' });
+      return;
+    }
+    const idx = state.envRows.findIndex((r) => r.no === no);
+    if (idx === -1) {
+      res.status(404).json({ error: 'API integration row not found.' });
+      return;
+    }
+    const row = state.envRows[idx];
+    const upperKey = row.key.trim().toUpperCase();
+    const baseKey = upperKey.replace(/\d+$/, '');
+    const secretVal = (
+      runtimeEnvRowValues.get(no) ||
+      process.env[upperKey] ||
+      (baseKey && baseKey !== upperKey ? process.env[baseKey] : '') ||
+      ''
+    ).trim();
+
+    if (!secretVal) {
+      state.envRows[idx] = { ...row, connected: false, updatedAt: new Date().toISOString() };
+      persistState();
+      res.json({
+        connected: false,
+        row: state.envRows[idx],
+        rows: state.envRows,
+        error: row.hasValue
+          ? `Re-sync or re-enter ${row.key} so it can be verified.`
+          : `${row.key} has no value configured yet.`,
+      });
+      return;
+    }
+
+    let connected = false;
+    let errorMsg = '';
+
+    const probe = async (url: string, headers: Record<string, string>) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const probeRes = await fetch(url, { method: 'GET', headers, signal: controller.signal });
+        if (probeRes.ok) return true;
+        errorMsg = `${row.key} could not connect (HTTP ${probeRes.status}).`;
+        return false;
+      } catch {
+        errorMsg = `Could not reach provider endpoint for ${row.key}.`;
+        return false;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    if (upperKey.startsWith('GEMINI_')) {
+      connected = await probe('https://generativelanguage.googleapis.com/v1beta/models', {
+        'x-goog-api-key': secretVal,
+      });
+    } else if (upperKey.startsWith('OPENAI_')) {
+      connected = await probe('https://api.openai.com/v1/models', {
+        Authorization: `Bearer ${secretVal}`,
+      });
+    } else if (upperKey.startsWith('ANTHROPIC_')) {
+      connected = await probe('https://api.anthropic.com/v1/models', {
+        'x-api-key': secretVal,
+        'anthropic-version': '2023-06-01',
+      });
+    } else if (upperKey.startsWith('GROQ_')) {
+      connected = await probe('https://api.groq.com/openai/v1/models', {
+        Authorization: `Bearer ${secretVal}`,
+      });
+    } else if (upperKey.startsWith('MISTRAL_')) {
+      connected = await probe('https://api.mistral.ai/v1/models', {
+        Authorization: `Bearer ${secretVal}`,
+      });
+    } else if (upperKey.startsWith('OPENROUTER_')) {
+      connected = await probe('https://openrouter.ai/api/v1/models', {
+        Authorization: `Bearer ${secretVal}`,
+      });
+    } else if (upperKey.startsWith('COHERE_')) {
+      connected = await probe('https://api.cohere.com/v1/models', {
+        Authorization: `Bearer ${secretVal}`,
+      });
+    } else if (upperKey.startsWith('DEEPSEEK_')) {
+      connected = await probe('https://api.deepseek.com/v1/models', {
+        Authorization: `Bearer ${secretVal}`,
+      });
+    } else if (upperKey.startsWith('TOGETHER_')) {
+      connected = await probe('https://api.together.xyz/v1/models', {
+        Authorization: `Bearer ${secretVal}`,
+      });
+    } else if (upperKey.startsWith('NVIDIA_')) {
+      connected = await probe('https://integrate.api.nvidia.com/v1/models', {
+        Authorization: `Bearer ${secretVal}`,
+      });
+    } else if (upperKey.startsWith('HUGGINGFACE_') || upperKey === 'HF_TOKEN') {
+      connected = await probe('https://huggingface.co/api/whoami-v2', {
+        Authorization: `Bearer ${secretVal}`,
+      });
+    } else if (upperKey.startsWith('GITHUB_')) {
+      connected = await probe('https://api.github.com/user', {
+        Authorization: `Bearer ${secretVal}`,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'ElFabriX-OpenClaw/1.0',
+      });
+    } else if (upperKey.startsWith('HOSTINGER_')) {
+      connected = await probe('https://developers.hostinger.com/api/hosting/v1/websites', {
+        Authorization: `Bearer ${secretVal}`,
+      });
+    } else if (upperKey.startsWith('RESEND_')) {
+      connected = await probe('https://api.resend.com/domains', {
+        Authorization: `Bearer ${secretVal}`,
+      });
+    } else if (upperKey.startsWith('TELEGRAM_BOT_TOKEN')) {
+      connected = await probe(`https://api.telegram.org/bot${encodeURIComponent(secretVal)}/getMe`, {});
+    } else if (upperKey.startsWith('SUPABASE_')) {
+      const sbUrl = getSupabaseUrl();
+      if (sbUrl) {
+        connected = await probe(`${sbUrl}/rest/v1/`, { apikey: secretVal });
+      } else {
+        errorMsg = 'SUPABASE_URL is not configured.';
+      }
+    } else {
+      connected = secretVal.length > 0;
+    }
+
+    state.envRows[idx] = {
+      ...row,
+      connected,
+      updatedAt: new Date().toISOString(),
+    };
+    persistState();
+    res.json({
+      connected,
+      row: state.envRows[idx],
+      rows: state.envRows,
+      ...(errorMsg ? { error: errorMsg } : {}),
+    });
   });
 
   app.delete('/api/api-integrations/env-rows/:no', async (req: Request, res: Response) => {
@@ -7280,39 +7989,246 @@ Response rules:
     return 'Not Connected';
   };
 
+  const formatEnvKeyLabel = (rawKey: string): string => {
+    const acronyms: Record<string, string> = {
+      API: 'API',
+      URL: 'URL',
+      ID: 'ID',
+      LLM: 'LLM',
+      NIM: 'NIM',
+      JWKS: 'JWKS',
+      HF: 'HF',
+      FREELLMAPI: 'FreeLLMAPI',
+      BLAZEAPI: 'BlazeAPI',
+      NVDIA: 'NVIDIA',
+      NVIDIA: 'NVIDIA',
+    };
+    return rawKey
+      .split('_')
+      .filter(Boolean)
+      .map((part) => {
+        const trailingDigits = part.match(/^([A-Z]+)(\d+)$/);
+        if (trailingDigits) {
+          const [, word, num] = trailingDigits;
+          const mapped = acronyms[word] || word.charAt(0) + word.slice(1).toLowerCase();
+          return `${mapped} ${num}`;
+        }
+        return acronyms[part] || part.charAt(0) + part.slice(1).toLowerCase();
+      })
+      .join(' ');
+  };
+
   app.get('/api/secrets/status', (_req: Request, res: Response) => {
-    const entries = [
-      { key: 'GEMINI_API_KEY', label: 'Gemini API Key', configured: Boolean(process.env.GEMINI_API_KEY?.trim()) },
-      { key: 'GROQ_API_KEY', label: 'Groq API Key', configured: Boolean(process.env.GROQ_API_KEY?.trim()) },
-      { key: 'MISTRAL_API_KEY', label: 'Mistral API Key', configured: Boolean(process.env.MISTRAL_API_KEY?.trim()) },
-      { key: 'OPENROUTER_API_KEY', label: 'OpenRouter API Key', configured: Boolean(process.env.OPENROUTER_API_KEY?.trim()) },
-      { key: 'NVIDIA_NIM_API_KEY', label: 'NVIDIA NIM API Key', configured: Boolean(process.env.NVIDIA_NIM_API_KEY?.trim()) },
-      { key: 'OLLAMA_API_KEY', label: 'Ollama Cloud API Key', configured: Boolean(process.env.OLLAMA_API_KEY?.trim()) },
-      { key: 'FREELLMAPI_KEY', label: 'FreeLLMAPI Key', configured: Boolean((process.env.FREELLMAPI_KEY || process.env.FREELLMAPI_API_KEY || process.env.FREE_LLM_API_KEY)?.trim()) },
-      { key: 'HUGGINGFACE_API_KEY', label: 'Hugging Face API Key', configured: Boolean((process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN)?.trim()) },
-      { key: 'OPENAI_API_KEY', label: 'OpenAI API Key', configured: Boolean(process.env.OPENAI_API_KEY?.trim()) },
-      { key: 'ANTHROPIC_API_KEY', label: 'Anthropic Claude API Key', configured: Boolean(process.env.ANTHROPIC_API_KEY?.trim()) },
-      { key: 'DEEPSEEK_API_KEY', label: 'DeepSeek API Key', configured: Boolean(process.env.DEEPSEEK_API_KEY?.trim()) },
-      { key: 'TOGETHER_API_KEY', label: 'Together AI API Key', configured: Boolean(process.env.TOGETHER_API_KEY?.trim()) },
-      { key: 'COHERE_API_KEY', label: 'Cohere API Key', configured: Boolean(process.env.COHERE_API_KEY?.trim()) },
-      { key: 'GITHUB_TOKEN', label: 'GitHub Token', configured: Boolean(process.env.GITHUB_TOKEN?.trim()) },
-      { key: 'HOSTINGER_API_TOKEN', label: 'Hostinger API Token', configured: Boolean(process.env.HOSTINGER_API_TOKEN?.trim()) },
-      { key: 'TELEGRAM_BOT_TOKEN', label: 'Telegram Bot Token', configured: Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim()) },
-      { key: 'TELEGRAM_CHAT_ID', label: 'Telegram Chat ID', configured: Boolean(process.env.TELEGRAM_CHAT_ID?.trim()) },
-      { key: 'RESEND_API_KEY', label: 'Resend Email API Key', configured: Boolean(process.env.RESEND_API_KEY?.trim()) },
-      { key: 'STRIPE_SECRET_KEY', label: 'Stripe Secret Key', configured: Boolean(process.env.STRIPE_SECRET_KEY?.trim()) },
-      { key: 'FIRECRAWL_API_KEY', label: 'Firecrawl API Key', configured: Boolean(process.env.FIRECRAWL_API_KEY?.trim()) },
-      { key: 'GOOGLE_DRIVE_SHEETS_CLIENT_ID', label: 'Google Sheets & Drive Client ID', configured: Boolean(process.env.GOOGLE_DRIVE_SHEETS_CLIENT_ID?.trim()) },
-      { key: 'GOOGLE_DRIVE_SHEETS_CLIENT_SECRET', label: 'Google Sheets & Drive Client Secret', configured: Boolean(process.env.GOOGLE_DRIVE_SHEETS_CLIENT_SECRET?.trim()) },
-      { key: 'MY_SECRET_KEY', label: 'DataSphere Secret Key', configured: Boolean(process.env.MY_SECRET_KEY?.trim()) },
-      { key: 'OPENCLAW_GATEWAY_TOKEN', label: 'OpenClaw Gateway Token', configured: Boolean(process.env.OPENCLAW_GATEWAY_TOKEN?.trim()) },
-      { key: 'SUPABASE_URL', label: 'Supabase Project URL', configured: Boolean(getSupabaseUrl()) },
-      { key: 'SUPABASE_PUBLISHABLE_KEY', label: 'Supabase Publishable Key', configured: Boolean(process.env.SUPABASE_PUBLISHABLE_KEY?.trim()) },
-      { key: 'SUPABASE_SECRET_KEY', label: 'Supabase Secret Key', configured: Boolean(process.env.SUPABASE_SECRET_KEY?.trim()) },
-      { key: 'SUPABASE_SERVICE_ROLE_KEY', label: 'Supabase Service Role Key', configured: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()) },
-      { key: 'SUPABASE_JWKS_URL', label: 'Supabase JWKS URL', configured: Boolean(process.env.SUPABASE_JWKS_URL?.trim()) },
+    const entries = state.envRows
+      .filter((row) => row.key.trim().length > 0)
+      .sort((a, b) => a.no - b.no)
+      .map((row) => {
+        const upperKey = row.key.trim().toUpperCase();
+        const configured = Boolean(row.hasValue || process.env[upperKey]?.trim());
+        return {
+          no: row.no,
+          key: upperKey,
+          label: formatEnvKeyLabel(upperKey),
+          configured,
+          connected: Boolean(row.connected),
+        };
+      });
+    res.json({
+      secrets: entries,
+      syncedFrom: 'API Integrations',
+      total: entries.length,
+      configuredCount: entries.filter((e) => e.configured).length,
+    });
+  });
+
+  let refConfigRepoCache: {
+    fetchedAt: number;
+    fullName: string;
+    htmlUrl: string;
+    defaultBranch: string;
+    visibility: string;
+    description: string;
+    updatedAt: string;
+    latestCommit: string;
+    repoSynced: boolean;
+  } | null = null;
+
+  app.get('/api/reference-config', async (req: Request, res: Response) => {
+    const forceRefresh = req.query.refresh === '1';
+    const REPO_SLUG = 'Elmer279/ElFabriX-OpenClaw';
+    const REPO_URL = `https://github.com/${REPO_SLUG}`;
+
+    let repoMeta = refConfigRepoCache;
+    if (forceRefresh || !repoMeta || Date.now() - repoMeta.fetchedAt > 5 * 60 * 1000) {
+      const token = process.env.GITHUB_TOKEN?.trim() || '';
+      const headers: Record<string, string> = {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'ElFabriX-OpenClaw/1.0',
+      };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      let fullName = REPO_SLUG;
+      let htmlUrl = REPO_URL;
+      let defaultBranch = 'main';
+      let visibility = 'public';
+      let description = 'Agent Automation';
+      let updatedAt = '';
+      let latestCommit = '';
+      let repoSynced = false;
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const ghRes = await fetch(`https://api.github.com/repos/${REPO_SLUG}`, {
+          headers,
+          signal: controller.signal,
+        });
+        if (ghRes.ok) {
+          const data = (await ghRes.json()) as {
+            full_name?: string;
+            html_url?: string;
+            default_branch?: string;
+            visibility?: string;
+            description?: string | null;
+            updated_at?: string;
+          };
+          fullName = typeof data.full_name === 'string' && data.full_name ? data.full_name : REPO_SLUG;
+          htmlUrl = typeof data.html_url === 'string' && data.html_url ? data.html_url : REPO_URL;
+          defaultBranch = typeof data.default_branch === 'string' && data.default_branch ? data.default_branch : 'main';
+          visibility = typeof data.visibility === 'string' && data.visibility ? data.visibility : 'public';
+          description = typeof data.description === 'string' ? data.description : '';
+          updatedAt = typeof data.updated_at === 'string' ? data.updated_at : '';
+          repoSynced = true;
+        }
+        const commitRes = await fetch(
+          `https://api.github.com/repos/${REPO_SLUG}/commits/${encodeURIComponent(defaultBranch)}`,
+          { headers, signal: controller.signal }
+        );
+        if (commitRes.ok) {
+          const cData = (await commitRes.json()) as {
+            sha?: string;
+            commit?: { message?: string; committer?: { date?: string } };
+          };
+          if (typeof cData.sha === 'string' && cData.sha.length >= 7) {
+            const firstLine = (cData.commit?.message || '').split('\n')[0].trim().slice(0, 80);
+            latestCommit = firstLine ? `${cData.sha.slice(0, 7)} — ${firstLine}` : cData.sha.slice(0, 7);
+          }
+        }
+      } catch {
+        // Gracefully fall back to local defaults when offline or rate-limited
+      } finally {
+        clearTimeout(timer);
+      }
+
+      repoMeta = {
+        fetchedAt: Date.now(),
+        fullName,
+        htmlUrl,
+        defaultBranch,
+        visibility,
+        description,
+        updatedAt,
+        latestCommit,
+        repoSynced,
+      };
+      refConfigRepoCache = repoMeta;
+    }
+
+    let fbConfig: {
+      projectId?: string;
+      authDomain?: string;
+      storageBucket?: string;
+      messagingSenderId?: string;
+      appId?: string;
+      oAuthClientId?: string;
+    } = {};
+    try {
+      const fbPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+      if (fs.existsSync(fbPath)) {
+        fbConfig = JSON.parse(fs.readFileSync(fbPath, 'utf-8')) as typeof fbConfig;
+      }
+    } catch {
+      // ignore read errors
+    }
+
+    let appVersion = '0.0.0';
+    let appName = 'OpenClaw Multi-Agent Dashboard';
+    try {
+      const pkgPath = path.resolve(process.cwd(), 'package.json');
+      if (fs.existsSync(pkgPath)) {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as { version?: string };
+        if (typeof pkg.version === 'string' && pkg.version) appVersion = pkg.version;
+      }
+      const metaPath = path.resolve(process.cwd(), 'metadata.json');
+      if (fs.existsSync(metaPath)) {
+        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as { name?: string };
+        if (typeof meta.name === 'string' && meta.name) appName = meta.name;
+      }
+    } catch {
+      // ignore read errors
+    }
+
+    const supabaseUrl = getSupabaseUrl();
+    const sheetId = extractGoogleSpreadsheetId(
+      state.envSheetConfig.spreadsheetUrl ||
+        state.accountsSheetConfig.spreadsheetUrl ||
+        state.operatorProfileSyncConfig.spreadsheetUrl ||
+        ''
+    );
+    const sheetTitle = state.envSheetConfig.title || 'Environment OpenClaw - LLM';
+    const sheetTabs = Array.from(
+      new Set(
+        [
+          state.envSheetConfig.tabName,
+          state.operatorProfileSyncConfig.tabName,
+          state.accountsSheetConfig.tabName,
+        ].filter(Boolean)
+      )
+    );
+
+    const rows: Array<{ label: string; value: string }> = [
+      { label: 'GitHub Repository', value: `${repoMeta.fullName} (${repoMeta.defaultBranch} · ${repoMeta.visibility})` },
+      { label: 'Repository Description', value: repoMeta.description || appName },
+      ...(repoMeta.latestCommit
+        ? [{ label: 'Latest Commit', value: repoMeta.latestCommit }]
+        : []),
+      { label: 'Google Cloud / Firebase Project', value: fbConfig.projectId || 'Not configured' },
+      { label: 'Auth Domain', value: fbConfig.authDomain || 'Not configured' },
+      { label: 'Storage Bucket', value: fbConfig.storageBucket || 'Not configured' },
+      { label: 'Messaging Sender ID', value: fbConfig.messagingSenderId || 'Not configured' },
+      { label: 'Firebase App ID', value: fbConfig.appId || 'Not configured' },
+      { label: 'Google OAuth Client ID', value: fbConfig.oAuthClientId || 'Not configured' },
+      { label: 'Supabase Project URL', value: `${supabaseUrl} (tables: environment_openclaw_llm, operator_profile)` },
+      {
+        label: 'Google Sheet Source',
+        value: sheetId
+          ? `${sheetTitle} · ${sheetId} (tabs: ${sheetTabs.join(', ')})`
+          : sheetTitle,
+      },
+      { label: 'Remote Sync Endpoint', value: process.env.OPENCLAW_STORAGE_SYNC_URL?.trim() || DEFAULT_REMOTE_STORAGE_URL },
+      { label: 'Local State Store', value: `data/elfabrix-openclaw-state.json (app v${appVersion})` },
+      {
+        label: 'Private Secrets (env only)',
+        value: 'GEMINI_API_KEY, SUPABASE_SECRET_KEY, GITHUB_TOKEN, HOSTINGER_API_TOKEN, OPENCLAW_GATEWAY_TOKEN (never stored in code)',
+      },
     ];
-    res.json({ secrets: entries });
+
+    res.json({
+      repoSlug: repoMeta.fullName,
+      repoUrl: repoMeta.htmlUrl,
+      defaultBranch: repoMeta.defaultBranch,
+      visibility: repoMeta.visibility,
+      updatedAt: repoMeta.updatedAt,
+      repoSynced: repoMeta.repoSynced,
+      projectId: fbConfig.projectId || '',
+      supabaseUrl,
+      sheetUrl:
+        state.envSheetConfig.spreadsheetUrl ||
+        state.accountsSheetConfig.spreadsheetUrl ||
+        'https://docs.google.com/spreadsheets/d/15NXKc87QVE-kXrPnx4UX-jlU-xU7n_YNOUGLgM6yUSg/edit',
+      rows,
+      syncedAt: new Date(repoMeta.fetchedAt).toISOString(),
+    });
   });
 
   app.post('/api/personal-accounts/check-url', async (req: Request, res: Response) => {
@@ -7328,8 +8244,331 @@ Response rules:
     res.json({ status });
   });
 
+  const parseAccountsCsv = (
+    csvText: string
+  ): {
+    rows: Array<{ no: number; platform: string; username: string; link: string; status: string }>;
+    blankRowCount: number;
+  } | null => {
+    const lines = csvText
+      .replace(/^\uFEFF/, '')
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .split('\n')
+      .filter((line) => line.trim().length > 0);
+    if (lines.length === 0) return null;
+
+    const headers = parseCsvLineServer(lines[0]).map(normalizeHeaderKey);
+    const hasAccountHeaders = headers.some(
+      (h) => h === 'platform' || h === 'username' || h === 'link' || h === 'url'
+    );
+    if (!hasAccountHeaders) return null;
+
+    const idxOf = (names: string[]): number => headers.findIndex((h) => names.includes(h));
+    const noIdx = idxOf(['no', 'id']);
+    const platformIdx = idxOf(['platform', 'account', 'name', 'service']);
+    const usernameIdx = idxOf(['username', 'user', 'email', 'login']);
+    const linkIdx = idxOf(['link', 'url', 'website']);
+    const statusIdx = idxOf(['status', 'state']);
+
+    const cleanCell = (cols: string[], idx: number, maxLen: number): string => {
+      if (idx < 0) return '';
+      const val = (cols[idx] || '').trim();
+      if (!val || isSheetFormulaError(val)) return '';
+      return val.slice(0, maxLen);
+    };
+
+    const rows: Array<{ no: number; platform: string; username: string; link: string; status: string }> = [];
+    let blankRowCount = 0;
+
+    for (let i = 1; i < lines.length; i++) {
+      const cols = parseCsvLineServer(lines[i]);
+      const rawNo = cleanCell(cols, noIdx, 12);
+      const parsedNo = Number(rawNo.replace(/[^0-9]/g, ''));
+      const no = Number.isInteger(parsedNo) && parsedNo >= 1 && parsedNo <= 10000 ? parsedNo : i;
+
+      const platform = cleanCell(cols, platformIdx, 60);
+      const username = cleanCell(cols, usernameIdx, 120);
+      const link = cleanCell(cols, linkIdx, 300);
+      const status = cleanCell(cols, statusIdx, 40);
+
+      if (!platform && !username && !link && !status) {
+        if (rawNo) blankRowCount++;
+        continue;
+      }
+
+      rows.push({
+        no,
+        platform: platform || 'Account',
+        username,
+        link,
+        status,
+      });
+    }
+
+    return { rows, blankRowCount };
+  };
+
+  const inferServerPlatform = (hint: string, username: string, link: string): string => {
+    const emailDomain = username.includes('@') ? username.split('@')[1] || '' : '';
+    const combined = `${hint} ${link} ${emailDomain}`.toLowerCase().trim();
+    const patterns: Array<[RegExp, string]> = [
+      [/\bgithub\b/, 'GitHub'],
+      [/\bgitlab\b/, 'GitLab'],
+      [/\bbitbucket\b/, 'Bitbucket'],
+      [/\bconsole\.firebase\.google|\bfirebase\b/, 'Firebase'],
+      [/\bconsole\.cloud\.google|\bgcp\b|\bgoogle cloud\b/, 'Google Cloud'],
+      [/\bdrive\.google\b|\bgoogle drive\b/, 'Google Drive'],
+      [/\bsheets\.google\b|\bgoogle sheets?\b/, 'Google Sheets'],
+      [/\bdocs\.google\b|\bgoogle docs?\b/, 'Google Docs'],
+      [/\bgmail\b|\bmail\.google\b/, 'Gmail'],
+      [/\bnotebooklm\b/, 'Notebook LM'],
+      [/\bgoogle\.com\b|\bgoogle\b/, 'Google'],
+      [/\bsupabase\b/, 'Supabase'],
+      [/\bmongodb\b/, 'MongoDB'],
+      [/\bvercel\b/, 'Vercel'],
+      [/\bnetlify\b/, 'Netlify'],
+      [/\bhostinger\b/, 'Hostinger'],
+      [/\bcloudflare\b/, 'Cloudflare'],
+      [/\bopenai\b|\bchatgpt\b/, 'OpenAI'],
+      [/\banthropic\b|\bclaude\b/, 'Anthropic'],
+      [/\bgemini\b/, 'Gemini'],
+      [/\bgroq\b/, 'Groq'],
+      [/\bmistral\b/, 'Mistral'],
+      [/\bopenrouter\b/, 'OpenRouter'],
+      [/\bhuggingface\b|\bhugging face\b/, 'Hugging Face'],
+      [/\bdeepseek\b/, 'DeepSeek'],
+      [/\bollama\b/, 'Ollama'],
+      [/\bcohere\b/, 'Cohere'],
+      [/\bnvidia\b/, 'NVIDIA'],
+      [/\blinkedin\b/, 'LinkedIn'],
+      [/\btwitter\b|\bx\.com\b/, 'X (Twitter)'],
+      [/\bfacebook\b/, 'Facebook'],
+      [/\binstagram\b/, 'Instagram'],
+      [/\btiktok\b/, 'TikTok'],
+      [/\byoutube\b/, 'YouTube'],
+      [/\btelegram\b|\bt\.me\b/, 'Telegram'],
+      [/\bdiscord\b/, 'Discord'],
+      [/\bslack\b/, 'Slack'],
+      [/\bstripe\b/, 'Stripe'],
+      [/\bpaypal\b/, 'PayPal'],
+      [/\bnotion\b/, 'Notion'],
+      [/\bfigma\b/, 'Figma'],
+      [/\bcanva\b/, 'Canva'],
+      [/\boutlook\b|\blive\.com\b|\bhotmail\b/, 'Outlook'],
+      [/\byahoo\b/, 'Yahoo'],
+      [/\bproton\b/, 'Proton'],
+    ];
+    for (const [re, label] of patterns) {
+      if (re.test(combined)) return label;
+    }
+    const hostSource = link.trim() || (emailDomain ? `https://${emailDomain}` : '');
+    if (hostSource) {
+      try {
+        const parsed = new URL(/^https?:\/\//i.test(hostSource) ? hostSource : `https://${hostSource}`);
+        const host = parsed.hostname
+          .toLowerCase()
+          .replace(/^(www|app|console|api|auth|accounts|mail|portal|dashboard)\./, '');
+        const core = host.split('.')[0] || '';
+        if (core) {
+          return core
+            .replace(/[-_]+/g, ' ')
+            .replace(/\b\w/g, (c) => c.toUpperCase())
+            .slice(0, 60);
+        }
+      } catch {
+        // ignore malformed URL
+      }
+    }
+    return hint.trim().slice(0, 60) || 'Web Platform';
+  };
+
+  const syncAccountsFromGoogleSheet = async (options?: {
+    spreadsheetUrl?: string;
+    tabName?: string;
+    title?: string;
+    autoSyncSheet?: boolean;
+  }): Promise<
+    | { ok: true; fetchedCount: number; blankRowCount: number; message: string }
+    | { ok: false; status: number; error: string }
+  > => {
+    const rawUrl = options?.spreadsheetUrl?.trim()
+      ? options.spreadsheetUrl.trim().slice(0, 400)
+      : state.accountsSheetConfig.spreadsheetUrl || state.envSheetConfig.spreadsheetUrl;
+    const tabName = options?.tabName?.trim()
+      ? options.tabName.trim().slice(0, 120)
+      : state.accountsSheetConfig.tabName || 'Account';
+    const title = options?.title?.trim()
+      ? options.title.trim().slice(0, 120)
+      : state.accountsSheetConfig.title || 'Environment OpenClaw - LLM';
+
+    const spreadsheetId = extractGoogleSpreadsheetId(rawUrl);
+    if (!spreadsheetId) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Provide a valid full Google Sheet URL (https://docs.google.com/spreadsheets/d/...) or spreadsheet ID.',
+      };
+    }
+
+    const normalizedUrl = rawUrl.startsWith('https://')
+      ? rawUrl
+      : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
+
+    const isPublishedUrl = /\/spreadsheets\/d\/e\//.test(normalizedUrl);
+    let fetchResult: { ok: true; text: string } | { ok: false; status: number; message: string };
+    if (isPublishedUrl) {
+      const pubUrl = new URL(normalizedUrl);
+      pubUrl.searchParams.set('output', 'csv');
+      fetchResult = await fetchGoogleSheetCsvSafe(pubUrl.toString());
+    } else {
+      const gvizUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
+      fetchResult = await fetchGoogleSheetCsvSafe(gvizUrl);
+    }
+
+    if (!fetchResult.ok) {
+      state.accountsSheetConfig = {
+        ...state.accountsSheetConfig,
+        title,
+        tabName,
+        spreadsheetUrl: normalizedUrl,
+        sheetSynced: false,
+        lastSheetSyncMessage: fetchResult.message,
+        ...(typeof options?.autoSyncSheet === 'boolean'
+          ? { autoSyncSheet: options.autoSyncSheet }
+          : {}),
+      };
+      persistState();
+      return {
+        ok: false,
+        status: fetchResult.status >= 400 && fetchResult.status < 600 ? fetchResult.status : 502,
+        error: fetchResult.message,
+      };
+    }
+
+    const parsed = parseAccountsCsv(fetchResult.text);
+    if (!parsed) {
+      const emptyMsg = `Connected to "${title}", but could not find expected id | platform | username | link | status headers in tab "${tabName}".`;
+      state.accountsSheetConfig = {
+        ...state.accountsSheetConfig,
+        title,
+        tabName,
+        spreadsheetUrl: normalizedUrl,
+        sheetSynced: false,
+        lastSheetSyncMessage: emptyMsg,
+      };
+      persistState();
+      return { ok: false, status: 422, error: emptyMsg };
+    }
+
+    const nowIso = new Date().toISOString();
+    const existingById = new Map(state.personalAccounts.map((a) => [a.id, a]));
+    const manualAccounts = state.personalAccounts.filter((a) => !a.id.startsWith('sheet-acc-'));
+
+    const syncedSheetRecords: PersonalAccountRecord[] = [];
+    for (const row of parsed.rows) {
+      const safeLink = row.link ? normalizeAccountUrl(row.link) ?? '' : '';
+      const id = `sheet-acc-${row.no}`;
+      const prev = existingById.get(id);
+      const autoPlatform = inferServerPlatform(
+        row.platform === 'Account' ? '' : row.platform,
+        row.username,
+        safeLink
+      );
+      // Always auto-verify live connection status
+      const status: 'Connected' | 'Not Connected' = safeLink
+        ? await verifyAccountConnected(autoPlatform, safeLink)
+        : 'Not Connected';
+
+      syncedSheetRecords.push({
+        id,
+        rowNo: row.no,
+        name: autoPlatform,
+        platform: autoPlatform,
+        ...(row.username ? { username: row.username } : {}),
+        url: safeLink,
+        accountType: inferServerAccountType(autoPlatform, safeLink),
+        status,
+        hasPassword: prev?.hasPassword ?? false,
+        createdAt: prev?.createdAt ?? nowIso,
+      });
+    }
+
+    syncedSheetRecords.sort((a, b) => (a.rowNo ?? 9999) - (b.rowNo ?? 9999));
+    state.personalAccounts = [...syncedSheetRecords, ...manualAccounts];
+
+    const syncedTime = new Date().toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const message =
+      parsed.rows.length > 0
+        ? `Fetched ${parsed.rows.length} account row(s) from Google Sheet "${title}" (${tabName}).`
+        : parsed.blankRowCount > 0
+        ? `Connected to "${title}" (${tabName}) — ${parsed.blankRowCount} numbered row(s) are currently blank in the sheet. Add Platform, Username, or Link values in Google Sheets and click Fetch & Sync.`
+        : `Connected to "${title}" (${tabName}), but no populated account rows were found yet.`;
+
+    state.accountsSheetConfig = {
+      ...state.accountsSheetConfig,
+      title,
+      tabName,
+      spreadsheetUrl: normalizedUrl,
+      sheetSynced: true,
+      lastSheetSyncedAt: syncedTime,
+      lastSheetSyncMessage: message,
+      ...(typeof options?.autoSyncSheet === 'boolean'
+        ? { autoSyncSheet: options.autoSyncSheet }
+        : {}),
+    };
+
+    logActivity('Accounts sheet synced', `${parsed.rows.length} row(s) from "${tabName}"`, 'route');
+    persistState();
+
+    return {
+      ok: true,
+      fetchedCount: parsed.rows.length,
+      blankRowCount: parsed.blankRowCount,
+      message,
+    };
+  };
+
   app.get('/api/personal-accounts', (_req: Request, res: Response) => {
-    res.json({ accounts: state.personalAccounts });
+    res.json({
+      accounts: state.personalAccounts,
+      sheetConfig: state.accountsSheetConfig,
+    });
+  });
+
+  app.post('/api/personal-accounts/fetch-sheet', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      spreadsheetUrl?: unknown;
+      tabName?: unknown;
+      title?: unknown;
+      autoSyncSheet?: unknown;
+    };
+
+    const result = await syncAccountsFromGoogleSheet({
+      spreadsheetUrl: typeof body.spreadsheetUrl === 'string' ? body.spreadsheetUrl : undefined,
+      tabName: typeof body.tabName === 'string' ? body.tabName : undefined,
+      title: typeof body.title === 'string' ? body.title : undefined,
+      autoSyncSheet: typeof body.autoSyncSheet === 'boolean' ? body.autoSyncSheet : undefined,
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({
+        error: result.error,
+        sheetConfig: state.accountsSheetConfig,
+      });
+      return;
+    }
+
+    res.json({
+      accounts: state.personalAccounts,
+      sheetConfig: state.accountsSheetConfig,
+      fetchedCount: result.fetchedCount,
+      blankRowCount: result.blankRowCount,
+      message: result.message,
+    });
   });
 
   app.post('/api/personal-accounts', async (req: Request, res: Response) => {
@@ -7341,13 +8580,13 @@ Response rules:
       platform?: unknown;
       accountType?: unknown;
     };
-    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 100) : '';
+    const rawName = typeof body.name === 'string' ? body.name.trim().slice(0, 100) : '';
     const rawUrl = typeof body.url === 'string' ? body.url.trim().slice(0, 300) : '';
     const username = typeof body.username === 'string' ? body.username.trim().slice(0, 120) : '';
     const rawPassword = typeof body.password === 'string' ? body.password : '';
-    const platform = typeof body.platform === 'string' ? body.platform.trim().slice(0, 60) : '';
-    if (!name) {
-      res.status(400).json({ error: 'Name of Account is required.' });
+    const rawPlatform = typeof body.platform === 'string' ? body.platform.trim().slice(0, 60) : '';
+    if (!rawName && !rawPlatform && !username && !rawUrl) {
+      res.status(400).json({ error: 'Provide a Username or Link.' });
       return;
     }
     const normalizedUrl = normalizeAccountUrl(rawUrl);
@@ -7355,11 +8594,15 @@ Response rules:
       res.status(400).json({ error: 'Provide a valid http(s) URL/Link.' });
       return;
     }
-    const status = await verifyAccountConnected(name, normalizedUrl);
+    const platform =
+      rawPlatform ||
+      inferServerPlatform(rawName, username, normalizedUrl);
+    const name = rawName || platform;
+    const status = await verifyAccountConnected(platform, normalizedUrl);
     const accountType =
       typeof body.accountType === 'string' && body.accountType.trim()
         ? body.accountType.trim().slice(0, 60)
-        : inferServerAccountType(name, normalizedUrl);
+        : inferServerAccountType(platform, normalizedUrl);
 
     // Derive salted PBKDF2-SHA256 hash when a password is supplied (never store plaintext)
     const hasPassword = rawPassword.length > 0;
@@ -7499,6 +8742,22 @@ Response rules:
     if (state.envSheetConfig.spreadsheetUrl && state.envSheetConfig.autoSyncSheet !== false) {
       void syncEnvRowsFromGoogleSheet().catch((err) => {
         console.warn('Initial Google Sheet env sync failed:', err);
+      });
+    }
+    if (
+      state.operatorProfileSyncConfig.spreadsheetUrl &&
+      state.operatorProfileSyncConfig.autoSyncSheet !== false
+    ) {
+      void syncOperatorProfileFromGoogleSheet().catch((err) => {
+        console.warn('Initial Google Sheet operator profile sync failed:', err);
+      });
+    }
+    if (
+      state.accountsSheetConfig.spreadsheetUrl &&
+      state.accountsSheetConfig.autoSyncSheet !== false
+    ) {
+      void syncAccountsFromGoogleSheet().catch((err) => {
+        console.warn('Initial Google Sheet accounts sync failed:', err);
       });
     }
   });

@@ -212,6 +212,22 @@ export interface AppSettings {
   providerDiscoveryApprovalRequired: boolean;
 }
 
+export interface OperatorProfileSyncConfig {
+  title: string;
+  tabName: string;
+  spreadsheetUrl: string;
+  supabaseTable: string;
+  sheetSynced?: boolean;
+  lastSheetSyncedAt?: string;
+  lastSheetSyncMessage?: string;
+  autoSyncSheet?: boolean;
+  supabaseSynced?: boolean;
+  lastSupabaseSyncedAt?: string;
+  lastSupabaseMessage?: string;
+  warnings?: string[];
+  missingTableSql?: string;
+}
+
 export interface AppNotification {
   id: string;
   title: string;
@@ -360,6 +376,7 @@ export type PersonalAccountStatus = 'Connected' | 'Not Connected';
 
 export interface PersonalAccountRecord {
   id: string;
+  rowNo?: number;
   name: string;
   url: string;
   username?: string;
@@ -370,6 +387,16 @@ export interface PersonalAccountRecord {
   createdAt: string;
 }
 
+export interface AccountsSheetConfig {
+  title: string;
+  tabName: string;
+  spreadsheetUrl: string;
+  sheetSynced?: boolean;
+  lastSheetSyncedAt?: string;
+  lastSheetSyncMessage?: string;
+  autoSyncSheet?: boolean;
+}
+
 export interface EnvKeyValueRow {
   no: number;
   key: string;
@@ -377,6 +404,7 @@ export interface EnvKeyValueRow {
   valueMasked: string;
   updatedAt?: string;
   supabaseSynced?: boolean;
+  connected?: boolean;
   lastSyncMessage?: string;
   assignedAgentIds?: string[];
 }

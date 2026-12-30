@@ -1304,6 +1304,10 @@ export default function App() {
                 onToggleRoleTool={handleToggleRoleTool}
                 onNavigateSection={handleNavigateSection}
                 onSave={handleSaveSettings}
+                onProfileSynced={(next) => {
+                  setSettings(next);
+                  showToast('Operator profile synced from Google Sheet');
+                }}
                 onResetDefaults={handleResetDefaults}
               />
             )}

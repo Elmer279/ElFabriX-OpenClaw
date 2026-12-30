@@ -85,6 +85,7 @@ export function ApiIntegrationsPanel({
   const [fetchingSheet, setFetchingSheet] = useState(false);
   const [syncingSupabase, setSyncingSupabase] = useState(false);
   const [deletingNo, setDeletingNo] = useState<number | null>(null);
+  const [connectingNo, setConnectingNo] = useState<number | null>(null);
   const [savingAgentsNo, setSavingAgentsNo] = useState<number | null>(null);
   const [editingAgentsNo, setEditingAgentsNo] = useState<number | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -331,6 +332,35 @@ export function ApiIntegrationsPanel({
     window.setTimeout(() => setCopiedKey(null), 1600);
   };
 
+  const handleConnectRow = async (row: EnvKeyValueRow) => {
+    setConnectingNo(row.no);
+    setError(null);
+    setSavedNotice(null);
+    try {
+      const res = await fetch(
+        `/api/api-integrations/env-rows/${encodeURIComponent(String(row.no))}/connect`,
+        { method: 'POST' }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        connected?: boolean;
+        rows?: EnvKeyValueRow[];
+        error?: string;
+      };
+      if (Array.isArray(data.rows)) {
+        setEnvRows(data.rows);
+      }
+      if (!res.ok || data.connected === false) {
+        if (data.error) setError(data.error);
+        return;
+      }
+      setSavedNotice(`${row.key} Connected.`);
+    } catch {
+      setError(`Could not connect ${row.key}.`);
+    } finally {
+      setConnectingNo(null);
+    }
+  };
+
   return (
     <section className="panel-surface rounded-2xl p-6 space-y-5">
       {/* Header */}
@@ -569,15 +599,35 @@ export function ApiIntegrationsPanel({
                     </button>
                   </div>
 
-                  <span
-                    className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold shrink-0 ${
-                      row.hasValue
-                        ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
-                        : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
-                    }`}
-                  >
-                    {row.hasValue ? 'Configured' : 'Unset'}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold shrink-0 ${
+                        row.hasValue
+                          ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                          : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                      }`}
+                    >
+                      {row.hasValue ? 'Configured' : 'Unset'}
+                    </span>
+                    {row.connected ? (
+                      <span
+                        aria-label="Status: Connected"
+                        className="px-2 py-0.5 rounded-md border text-[10px] font-semibold bg-sky-500/15 border-sky-400/35 text-sky-200 shrink-0"
+                      >
+                        Connected
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label="Status: Connect"
+                        disabled={connectingNo === row.no}
+                        onClick={() => void handleConnectRow(row)}
+                        className="px-2 py-0.5 rounded-md border text-[10px] font-semibold bg-blue-500/20 border-sky-400/40 text-sky-200 hover:bg-blue-500/35 disabled:opacity-50 shrink-0 transition-colors"
+                      >
+                        Connect
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Masked Value */}

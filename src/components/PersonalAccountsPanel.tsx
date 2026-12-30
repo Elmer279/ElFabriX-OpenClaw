@@ -3,20 +3,24 @@ import {
   AlertCircle,
   CheckCircle2,
   ExternalLink,
-  Eye,
-  EyeOff,
+  FileSpreadsheet,
   Link2,
   Loader2,
-  Lock,
+  Plus,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
-  User as UserIcon,
   X,
   XCircle,
 } from 'lucide-react';
-import type { PersonalAccountRecord, PersonalAccountStatus } from '../types';
+import type {
+  AccountsSheetConfig,
+  PersonalAccountRecord,
+  PersonalAccountStatus,
+} from '../types';
+import firebaseConfig from '../../firebase-applet-config.json';
 
 function inferAccountType(name: string, url: string): string {
   const raw = `${name} ${url}`.toLowerCase().trim();
@@ -163,14 +167,15 @@ const KNOWN_PLATFORMS: Array<[RegExp, string]> = [
 ];
 
 function inferPlatform(name: string, url: string): string {
-  const combined = `${name} ${url}`.toLowerCase().trim();
+  const emailDomain = name.includes('@') ? name.split('@')[1] || '' : '';
+  const combined = `${name} ${url} ${emailDomain}`.toLowerCase().trim();
   if (!combined) return '';
 
   for (const [pattern, label] of KNOWN_PLATFORMS) {
     if (pattern.test(combined)) return label;
   }
 
-  const trimmedUrl = url.trim();
+  const trimmedUrl = url.trim() || (emailDomain ? `https://${emailDomain}` : '');
   if (trimmedUrl) {
     try {
       const candidate = /^https?:\/\//i.test(trimmedUrl) ? trimmedUrl : `https://${trimmedUrl}`;
@@ -193,9 +198,15 @@ function inferPlatform(name: string, url: string): string {
   return cleanedName ? cleanedName.slice(0, 60) : 'Web Platform';
 }
 
-const DATASPHERE_PROJECT_ID = 'gen-lang-client-0675008110';
+const ELFABRIX_REPO_SLUG = 'Elmer279/ElFabriX-OpenClaw';
+const ELFABRIX_REPO_URL = `https://github.com/${ELFABRIX_REPO_SLUG}`;
+const ELFABRIX_PROJECT_ID = firebaseConfig.projectId;
+const ELFABRIX_SUPABASE_REF = 'dfvepzojahgpgcrrxvlj';
+const ELFABRIX_SUPABASE_URL = `https://${ELFABRIX_SUPABASE_REF}.supabase.co`;
+const ELFABRIX_SHEET_ID = '15NXKc87QVE-kXrPnx4UX-jlU-xU7n_YNOUGLgM6yUSg';
+const ELFABRIX_SHEET_URL = `https://docs.google.com/spreadsheets/d/${ELFABRIX_SHEET_ID}/edit`;
 
-const DATASPHERE_PRESET_ACCOUNTS: Array<{
+const ELFABRIX_PRESET_ACCOUNTS: Array<{
   name: string;
   url: string;
   username: string;
@@ -203,59 +214,68 @@ const DATASPHERE_PRESET_ACCOUNTS: Array<{
   platform: string;
 }> = [
   {
-    name: 'Statistics for Dashboard',
-    url: `https://console.cloud.google.com/home/dashboard?project=${DATASPHERE_PROJECT_ID}`,
-    username: 'datasphere-core-engine@gen-lang-client-0675008110.iam.gserviceaccount.com',
-    accountType: 'Cloud Infrastructure',
-    platform: 'Google Cloud',
+    name: 'ElFabriX-OpenClaw GitHub Repository',
+    url: ELFABRIX_REPO_URL,
+    username: ELFABRIX_REPO_SLUG,
+    accountType: 'Code & DevOps',
+    platform: 'GitHub',
   },
   {
-    name: 'Google Docs Report Generator',
-    url: `https://console.cloud.google.com/iam-admin/serviceaccounts?project=${DATASPHERE_PROJECT_ID}`,
-    username: 'report-generator@gen-lang-client-0675008110.iam.gserviceaccount.com',
-    accountType: 'Cloud Infrastructure',
-    platform: 'Google Cloud',
-  },
-  {
-    name: 'Google Sheets & Drive OAuth',
-    url: `https://console.cloud.google.com/apis/credentials?project=${DATASPHERE_PROJECT_ID}`,
-    username: '695917606941-6ujh60ml9ptml30k5sr2g27sa4djii8j.apps.googleusercontent.com',
-    accountType: 'Productivity & Cloud',
-    platform: 'Google Cloud',
-  },
-  {
-    name: 'DataSphere Firebase Firestore & Auth',
-    url: `https://console.firebase.google.com/project/${DATASPHERE_PROJECT_ID}`,
-    username: 'gen-lang-client-0675008110 / ai-studio-tcsdalsdataspher-57a40909-6033-4625-bb6d-ed1c3de468bd (us-west1)',
+    name: 'ElFabriX Firebase Firestore & Auth',
+    url: `https://console.firebase.google.com/project/${ELFABRIX_PROJECT_ID}`,
+    username: ELFABRIX_PROJECT_ID,
     accountType: 'Database & Backend',
     platform: 'Firebase',
   },
+  {
+    name: 'ElFabriX Google Cloud OAuth & APIs',
+    url: `https://console.cloud.google.com/apis/credentials?project=${ELFABRIX_PROJECT_ID}`,
+    username: firebaseConfig.oAuthClientId,
+    accountType: 'Cloud Infrastructure',
+    platform: 'Google Cloud',
+  },
+  {
+    name: 'ElFabriX Supabase Project',
+    url: `https://supabase.com/dashboard/project/${ELFABRIX_SUPABASE_REF}`,
+    username: `${ELFABRIX_SUPABASE_REF}.supabase.co`,
+    accountType: 'Database & Backend',
+    platform: 'Supabase',
+  },
+  {
+    name: 'Environment OpenClaw - LLM (Google Sheet)',
+    url: ELFABRIX_SHEET_URL,
+    username: 'Environment OpenClaw - LLM',
+    accountType: 'Productivity & Cloud',
+    platform: 'Google Sheets',
+  },
 ];
 
-const DATASPHERE_REFERENCE_ROWS: Array<{ label: string; value: string }> = [
-  { label: 'Google Cloud Project', value: DATASPHERE_PROJECT_ID },
-  { label: 'Region', value: 'Oregon (us-west1)' },
-  { label: 'Database ID', value: 'ai-studio-tcsdalsdataspher-57a40909-6033-4625-bb6d-ed1c3de468bd' },
-  { label: 'App Support Email', value: 'maharlikangguro@gmail.com' },
-  { label: 'Auth Domain', value: 'gen-lang-client-0675008110.firebaseapp.com' },
-  { label: 'Storage Bucket', value: 'gen-lang-client-0675008110.firebasestorage.app' },
-  { label: 'Messaging Sender ID', value: '695917606941' },
-  { label: 'Firebase App ID', value: '1:695917606941:web:61a7d3ee845f4c544d6ef4' },
+const ELFABRIX_DEFAULT_REFERENCE_ROWS: Array<{ label: string; value: string }> = [
+  { label: 'GitHub Repository', value: `${ELFABRIX_REPO_SLUG} (main · public)` },
+  { label: 'Repository Description', value: 'Agent Automation' },
+  { label: 'Google Cloud / Firebase Project', value: ELFABRIX_PROJECT_ID },
+  { label: 'Auth Domain', value: firebaseConfig.authDomain },
+  { label: 'Storage Bucket', value: firebaseConfig.storageBucket },
+  { label: 'Messaging Sender ID', value: firebaseConfig.messagingSenderId },
+  { label: 'Firebase App ID', value: firebaseConfig.appId },
+  { label: 'Google OAuth Client ID', value: firebaseConfig.oAuthClientId },
   {
-    label: 'Dashboard Engine Service Account',
-    value: 'datasphere-core-engine@gen-lang-client-0675008110.iam.gserviceaccount.com',
+    label: 'Supabase Project URL',
+    value: `${ELFABRIX_SUPABASE_URL} (tables: environment_openclaw_llm, operator_profile)`,
   },
   {
-    label: 'Google Docs Service Account',
-    value: 'report-generator@gen-lang-client-0675008110.iam.gserviceaccount.com',
+    label: 'Google Sheet Source',
+    value: `Environment OpenClaw - LLM · ${ELFABRIX_SHEET_ID} (tabs: LLM, ElFabriX Operator Profile & Government IDs, Account)`,
   },
   {
-    label: 'Sheets & Drive OAuth Client ID',
-    value: '695917606941-6ujh60ml9ptml30k5sr2g27sa4djii8j.apps.googleusercontent.com',
+    label: 'Remote Sync Endpoint',
+    value: 'https://elfabrixopenclaw.site/api/api-integrations',
   },
+  { label: 'Local State Store', value: 'data/elfabrix-openclaw-state.json' },
   {
     label: 'Private Secrets (env only)',
-    value: 'GOOGLE_DRIVE_SHEETS_CLIENT_SECRET & MY_SECRET_KEY (never stored in code)',
+    value:
+      'GEMINI_API_KEY, SUPABASE_SECRET_KEY, GITHUB_TOKEN, HOSTINGER_API_TOKEN, OPENCLAW_GATEWAY_TOKEN (never stored in code)',
   },
 ];
 
@@ -321,33 +341,89 @@ export function PersonalAccountsPanel() {
   const [error, setError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
-  const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const [sheetConfig, setSheetConfig] = useState<AccountsSheetConfig>({
+    title: 'Environment OpenClaw - LLM',
+    tabName: 'Account',
+    spreadsheetUrl:
+      'https://docs.google.com/spreadsheets/d/15NXKc87QVE-kXrPnx4UX-jlU-xU7n_YNOUGLgM6yUSg/edit',
+    sheetSynced: false,
+    autoSyncSheet: true,
+  });
+  const [fetchingSheet, setFetchingSheet] = useState(false);
+  const [showSheetSource, setShowSheetSource] = useState(false);
+  const [sheetUrlDraft, setSheetUrlDraft] = useState('');
+  const [sheetTabDraft, setSheetTabDraft] = useState('');
   const [secretStatuses, setSecretStatuses] = useState<
-    Array<{ key: string; label: string; configured: boolean }>
+    Array<{ no?: number; key: string; label: string; configured: boolean; connected?: boolean }>
   >([]);
+  const [syncingSecrets, setSyncingSecrets] = useState(false);
+  const [referenceRows, setReferenceRows] = useState<Array<{ label: string; value: string }>>(
+    ELFABRIX_DEFAULT_REFERENCE_ROWS
+  );
+  const [repoSynced, setRepoSynced] = useState(false);
+  const [syncingRefConfig, setSyncingRefConfig] = useState(false);
 
-  useEffect(() => {
-    fetch('/api/secrets/status')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (Array.isArray(data?.secrets)) {
-          setSecretStatuses(data.secrets);
-        }
-      })
-      .catch(() => {});
+  const loadSecretStatuses = useCallback(async () => {
+    setSyncingSecrets(true);
+    try {
+      const res = await fetch('/api/secrets/status');
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        secrets?: Array<{
+          no?: number;
+          key: string;
+          label: string;
+          configured: boolean;
+          connected?: boolean;
+        }>;
+      };
+      if (Array.isArray(data.secrets)) {
+        setSecretStatuses(data.secrets);
+      }
+    } catch {
+      // Keep existing statuses on transient error
+    } finally {
+      setSyncingSecrets(false);
+    }
   }, []);
 
-  const autoAccountType = useMemo(() => inferAccountType(name, url), [name, url]);
-  const autoPlatform = useMemo(() => inferPlatform(name, url), [name, url]);
+  const loadReferenceConfig = useCallback(async (forceRefresh = false) => {
+    setSyncingRefConfig(true);
+    try {
+      const res = await fetch(`/api/reference-config${forceRefresh ? '?refresh=1' : ''}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        rows?: Array<{ label: string; value: string }>;
+        repoSynced?: boolean;
+      };
+      if (Array.isArray(data.rows) && data.rows.length > 0) {
+        setReferenceRows(data.rows);
+      }
+      setRepoSynced(Boolean(data.repoSynced));
+    } catch {
+      // Keep local defaults on transient failure
+    } finally {
+      setSyncingRefConfig(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSecretStatuses();
+    void loadReferenceConfig(false);
+  }, [loadSecretStatuses, loadReferenceConfig]);
+
+  const autoPlatform = useMemo(() => inferPlatform(username, url), [username, url]);
+  const autoAccountType = useMemo(() => inferAccountType(autoPlatform, url), [autoPlatform, url]);
 
   const missingPresetCount = useMemo(() => {
     const existingNames = new Set(accounts.map((a) => a.name.trim().toLowerCase()));
-    return DATASPHERE_PRESET_ACCOUNTS.filter(
-      (p) => !existingNames.has(p.name.trim().toLowerCase())
+    const existingUrls = new Set(accounts.map((a) => a.url.trim().toLowerCase()).filter(Boolean));
+    return ELFABRIX_PRESET_ACCOUNTS.filter(
+      (p) =>
+        !existingNames.has(p.name.trim().toLowerCase()) &&
+        !existingUrls.has(p.url.trim().toLowerCase())
     ).length;
   }, [accounts]);
 
@@ -357,8 +433,42 @@ export function PersonalAccountsPanel() {
     try {
       const res = await fetch('/api/personal-accounts');
       if (!res.ok) throw new Error('Could not load saved accounts.');
-      const data = (await res.json()) as { accounts?: PersonalAccountRecord[] };
+      const data = (await res.json()) as {
+        accounts?: PersonalAccountRecord[];
+        sheetConfig?: AccountsSheetConfig;
+      };
       setAccounts(Array.isArray(data.accounts) ? data.accounts : []);
+      if (data.sheetConfig) {
+        setSheetConfig(data.sheetConfig);
+        setSheetUrlDraft((prev) => prev || data.sheetConfig?.spreadsheetUrl || '');
+        setSheetTabDraft((prev) => prev || data.sheetConfig?.tabName || '');
+      }
+      if (data.sheetConfig?.autoSyncSheet !== false) {
+        setFetchingSheet(true);
+        fetch('/api/personal-accounts/fetch-sheet', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            spreadsheetUrl: data.sheetConfig?.spreadsheetUrl,
+            tabName: data.sheetConfig?.tabName,
+            title: data.sheetConfig?.title,
+          }),
+        })
+          .then((syncRes) => (syncRes.ok ? syncRes.json() : null))
+          .then((syncData) => {
+            if (!syncData) return;
+            if (Array.isArray(syncData.accounts)) {
+              setAccounts(syncData.accounts);
+            }
+            if (syncData.sheetConfig) {
+              setSheetConfig(syncData.sheetConfig);
+              setSheetUrlDraft(syncData.sheetConfig.spreadsheetUrl);
+              setSheetTabDraft(syncData.sheetConfig.tabName);
+            }
+          })
+          .catch(() => {})
+          .finally(() => setFetchingSheet(false));
+      }
     } catch (err) {
       setError(formatReadableError(err, 'Could not load saved accounts.'));
     } finally {
@@ -366,18 +476,61 @@ export function PersonalAccountsPanel() {
     }
   }, []);
 
+  const handleFetchSheet = async () => {
+    setFetchingSheet(true);
+    setError(null);
+    setSavedNotice(null);
+    try {
+      const res = await fetch('/api/personal-accounts/fetch-sheet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          spreadsheetUrl: sheetUrlDraft.trim() || sheetConfig.spreadsheetUrl,
+          tabName: sheetTabDraft.trim() || sheetConfig.tabName,
+          title: sheetConfig.title,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        accounts?: PersonalAccountRecord[];
+        sheetConfig?: AccountsSheetConfig;
+        message?: string;
+        error?: string;
+      };
+      if (data.sheetConfig) {
+        setSheetConfig(data.sheetConfig);
+        setSheetUrlDraft(data.sheetConfig.spreadsheetUrl);
+        setSheetTabDraft(data.sheetConfig.tabName);
+      }
+      if (!res.ok) {
+        setError(data.error || 'Could not fetch Account tab from Google Sheet.');
+        return;
+      }
+      if (Array.isArray(data.accounts)) {
+        setAccounts(data.accounts);
+      }
+      setSavedNotice(data.message || 'Synchronized Account tab from Google Sheet.');
+    } catch (err) {
+      setError(formatReadableError(err, 'Network error while fetching Google Sheet.'));
+    } finally {
+      setFetchingSheet(false);
+    }
+  };
+
   useEffect(() => {
     void loadAccounts();
   }, [loadAccounts]);
 
-  const handleSaveDataSpherePresets = async () => {
+  const handleSaveElFabriXPresets = async () => {
     if (savingPresets) return;
     const existingNames = new Set(accounts.map((a) => a.name.trim().toLowerCase()));
-    const toCreate = DATASPHERE_PRESET_ACCOUNTS.filter(
-      (p) => !existingNames.has(p.name.trim().toLowerCase())
+    const existingUrls = new Set(accounts.map((a) => a.url.trim().toLowerCase()).filter(Boolean));
+    const toCreate = ELFABRIX_PRESET_ACCOUNTS.filter(
+      (p) =>
+        !existingNames.has(p.name.trim().toLowerCase()) &&
+        !existingUrls.has(p.url.trim().toLowerCase())
     );
     if (toCreate.length === 0) {
-      setSavedNotice('All DataSphere reference entries are already saved.');
+      setSavedNotice('All ElFabriX-OpenClaw reference entries are already saved.');
       return;
     }
     setSavingPresets(true);
@@ -403,10 +556,10 @@ export function PersonalAccountsPanel() {
       }
       setAccounts((prev) => [...created.reverse(), ...prev]);
       setSavedNotice(
-        `Added ${created.length} DataSphere reference entr${created.length === 1 ? 'y' : 'ies'} (secrets excluded).`
+        `Added ${created.length} ElFabriX-OpenClaw reference entr${created.length === 1 ? 'y' : 'ies'} (secrets excluded).`
       );
     } catch (err) {
-      setError(formatReadableError(err, 'Could not save DataSphere reference entries.'));
+      setError(formatReadableError(err, 'Could not save ElFabriX-OpenClaw reference entries.'));
     } finally {
       setSavingPresets(false);
     }
@@ -414,13 +567,16 @@ export function PersonalAccountsPanel() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || saving) return;
-
+    const trimmedUsername = username.trim();
     const trimmedUrl = url.trim();
+    if ((!trimmedUsername && !trimmedUrl) || saving) return;
+
     if (trimmedUrl && !safeHttpHref(trimmedUrl)) {
-      setError('Please enter a valid http(s) URL/Link.');
+      setError('Please enter a valid http(s) Link.');
       return;
     }
+
+    const generatedPlatform = inferPlatform(trimmedUsername, trimmedUrl) || 'Web Platform';
 
     setSaving(true);
     setError(null);
@@ -431,12 +587,11 @@ export function PersonalAccountsPanel() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: name.trim(),
+          name: generatedPlatform,
+          platform: generatedPlatform,
           url: trimmedUrl,
-          username: username.trim(),
-          password,
+          username: trimmedUsername,
           accountType: autoAccountType,
-          platform: autoPlatform,
         }),
       });
       if (!res.ok) {
@@ -445,14 +600,9 @@ export function PersonalAccountsPanel() {
       }
       const record = (await res.json()) as PersonalAccountRecord;
       setAccounts((prev) => [record, ...prev]);
-      setSavedNotice(
-        `Saved "${record.name}" (${record.platform ? `${record.platform} · ` : ''}${record.accountType})${record.hasPassword ? ' with hashed password' : ''} — Status: ${record.status}.`
-      );
-      setName('');
-      setUrl('');
+      setSavedNotice(`Saved "${record.platform || record.name}" — Status: ${record.status}.`);
       setUsername('');
-      setPassword('');
-      setShowPassword(false);
+      setUrl('');
     } catch (err) {
       setError(formatReadableError(err, 'Could not save account.'));
     } finally {
@@ -500,16 +650,93 @@ export function PersonalAccountsPanel() {
   return (
     <div className="space-y-5">
     <section className="panel-surface rounded-2xl p-6 space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-white">Account</h2>
           <p className="text-[11.5px] text-slate-400 mt-0.5">
-            Track linked accounts, optional usernames, and optional passwords (stored as salted PBKDF2-SHA256 hashes, never in plain text).
+            Synchronized from Google Sheet{' '}
+            <span className="text-slate-200 font-medium">&ldquo;{sheetConfig.title}&rdquo;</span>{' '}
+            (<span className="font-mono text-sky-300">{sheetConfig.tabName}</span>) — id | platform | username | link | status.
           </p>
         </div>
-        <span className="text-xs font-mono text-slate-400 tabular-nums shrink-0">
-          {accounts.length} saved
-        </span>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <span className="text-xs font-mono text-slate-400 tabular-nums mr-1">
+            {accounts.length} saved
+          </span>
+          <button
+            type="button"
+            disabled={fetchingSheet}
+            onClick={() => void handleFetchSheet()}
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50 inline-flex items-center gap-1.5 transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${fetchingSheet ? 'animate-spin' : ''}`} />
+            {fetchingSheet ? 'Fetching…' : 'Fetch & Sync'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowSheetSource((prev) => !prev)}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#07122a] border border-white/15 text-slate-300 hover:text-white hover:border-white/25 inline-flex items-center gap-1.5 transition-colors"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Source
+          </button>
+        </div>
+      </div>
+
+      {/* Google Sheet Sync Status Strip */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl bg-[#061229]/90 border border-white/10 px-3.5 py-2.5 text-[11px]">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <FileSpreadsheet className="w-4 h-4 text-emerald-300 shrink-0" />
+            <span className="font-semibold text-white truncate">
+              {sheetConfig.title} · {sheetConfig.tabName}
+            </span>
+          </div>
+          <span
+            className={`px-2 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap ${
+              sheetConfig.sheetSynced
+                ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+            }`}
+          >
+            {sheetConfig.sheetSynced
+              ? `Sheet Synced${sheetConfig.lastSheetSyncedAt ? ` · ${sheetConfig.lastSheetSyncedAt}` : ''}`
+              : 'Not Synced Yet'}
+          </span>
+        </div>
+
+        {showSheetSource && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-[#07122a]/85 border border-white/10 p-3.5">
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                Google Sheet URL
+              </label>
+              <input
+                type="url"
+                value={sheetUrlDraft}
+                onChange={(e) => setSheetUrlDraft(e.target.value)}
+                placeholder="https://docs.google.com/spreadsheets/d/..."
+                className="w-full px-3 py-1.5 rounded-lg bg-[#050e21] border border-white/15 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                Worksheet Tab Name
+              </label>
+              <input
+                type="text"
+                value={sheetTabDraft}
+                onChange={(e) => setSheetTabDraft(e.target.value)}
+                placeholder="Account"
+                className="w-full px-3 py-1.5 rounded-lg bg-[#050e21] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+              />
+            </div>
+          </div>
+        )}
+
+        {!savedNotice && !error && sheetConfig.lastSheetSyncMessage && (
+          <p className="text-[11px] text-slate-400 px-1">{sheetConfig.lastSheetSyncMessage}</p>
+        )}
       </div>
 
       {error && (
@@ -542,222 +769,131 @@ export function PersonalAccountsPanel() {
         </div>
       )}
 
-      {(
-        <>
-          <form onSubmit={handleSave} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Name of Account
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={100}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. GitHub, Stripe, ElFabriX Database"
-                  className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
-                />
-              </div>
+      <form onSubmit={handleSave} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+        <div className="md:col-span-3">
+          <div className="flex items-center justify-between gap-1.5 mb-1">
+            <label className="block text-xs font-medium text-slate-300">Platform</label>
+            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-sky-300">
+              <Sparkles className="w-2.5 h-2.5" />
+              Auto-generated
+            </span>
+          </div>
+          <input
+            type="text"
+            readOnly
+            value={autoPlatform}
+            placeholder="Generated from Link or Username"
+            className="w-full px-3 py-2 rounded-lg bg-[#050c1d] border border-sky-400/25 text-xs text-sky-200 placeholder:text-slate-500 focus:outline-none cursor-default"
+          />
+        </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  URL/Link (Optional)
-                </label>
-                <input
-                  type="text"
-                  maxLength={300}
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                  placeholder="https://github.com/username"
-                  className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
-                />
-              </div>
+        <div className="md:col-span-3">
+          <label className="block text-xs font-medium text-slate-300 mb-1">Username</label>
+          <input
+            type="text"
+            maxLength={120}
+            autoComplete="off"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            placeholder="Account username or email"
+            className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+          />
+        </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Username (Optional)
-                </label>
-                <input
-                  type="text"
-                  maxLength={120}
-                  autoComplete="off"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Account username or identifier"
-                  className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
-                />
-              </div>
+        <div className="md:col-span-4">
+          <label className="block text-xs font-medium text-slate-300 mb-1">Link</label>
+          <input
+            type="text"
+            maxLength={300}
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://github.com/username"
+            className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+          />
+        </div>
 
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="block text-xs font-medium text-slate-300">
-                    Password (Optional)
-                  </label>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300">
-                    <Lock className="w-3 h-3" />
-                    Hashed on save
-                  </span>
-                </div>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    maxLength={200}
-                    autoComplete="new-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Optional password (stored as hash only)"
-                    className="w-full pl-3 pr-9 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="block text-xs font-medium text-slate-300">
-                    Platform
-                  </label>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-sky-300">
-                    <Sparkles className="w-3 h-3" />
-                    Auto-generated
-                  </span>
-                </div>
-                <input
-                  type="text"
-                  readOnly
-                  value={autoPlatform}
-                  placeholder="Automatically generated from name or URL"
-                  className="w-full px-3 py-2 rounded-lg bg-[#050c1d] border border-sky-400/25 text-sm text-sky-200 placeholder:text-slate-500 focus:outline-none cursor-default"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="block text-xs font-medium text-slate-300">
-                    Type of Account
-                  </label>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-sky-300">
-                    <Sparkles className="w-3 h-3" />
-                    Auto-generated
-                  </span>
-                </div>
-                <input
-                  type="text"
-                  readOnly
-                  value={name.trim() || url.trim() ? autoAccountType : ''}
-                  placeholder="Automatically generated from name or URL"
-                  className="w-full px-3 py-2 rounded-lg bg-[#050c1d] border border-sky-400/25 text-sm text-sky-200 placeholder:text-slate-500 focus:outline-none cursor-default"
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="block text-xs font-medium text-slate-300">
-                    Status
-                  </label>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300">
-                    <ShieldCheck className="w-3 h-3" />
-                    Auto-verified
-                  </span>
-                </div>
-                <div className="w-full px-3 py-2 rounded-lg bg-[#050c1d] border border-white/10 text-sm text-slate-300 flex items-center gap-2">
-                  {saving ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-300 shrink-0" />
-                      <span className="text-sky-200">Verifying &amp; saving…</span>
-                    </>
-                  ) : (
-                    <span className="text-slate-400">
-                      {url.trim() ? 'Will verify URL on Save' : 'Auto-checked on Save'}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex justify-end pt-3 border-t border-white/[0.08]">
-              <button
-                type="submit"
-                disabled={saving || !name.trim()}
-                className="px-5 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-50 inline-flex items-center gap-1.5"
-              >
-                {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{saving ? 'Verifying & Saving…' : 'Save'}</span>
-              </button>
-            </div>
-          </form>
-
-          {/* Saved Accounts List */}
-          <div className="pt-4 border-t border-white/[0.08] space-y-2.5">
-            {loading ? (
-              <div className="py-5 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
-                <Loader2 className="w-4 h-4 animate-spin text-sky-300" />
-                Loading saved accounts…
-              </div>
-            ) : accounts.length === 0 ? (
-              <p className="py-4 text-center text-xs text-slate-400">
-                No accounts saved yet. Add an account above and click <span className="text-sky-300 font-semibold">Save</span>.
-              </p>
+        <div className="md:col-span-2 flex flex-col gap-1 justify-end">
+          <span className="inline-flex items-center justify-end gap-1 text-[10px] font-medium text-emerald-300">
+            <ShieldCheck className="w-2.5 h-2.5" />
+            Auto-verified
+          </span>
+          <button
+            type="submit"
+            disabled={saving || (!username.trim() && !url.trim())}
+            className="w-full px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+          >
+            {saving ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {accounts.map((acc) => {
-                  const href = safeHttpHref(acc.url);
-                  const isConnected = acc.status === 'Connected';
-                  return (
-                    <div
-                      key={acc.id}
-                      className="rounded-xl bg-[#07122a]/80 border border-white/[0.08] p-3.5 flex items-start justify-between gap-3"
-                    >
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-semibold text-white truncate">{acc.name}</p>
-                          {(acc.platform || inferPlatform(acc.name, acc.url)) && (
-                            <span className="px-2 py-0.5 rounded bg-indigo-500/15 border border-indigo-400/30 text-[10px] font-medium text-indigo-200">
-                              {acc.platform || inferPlatform(acc.name, acc.url)}
-                            </span>
-                          )}
-                          <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/25 text-[10px] font-medium text-sky-300">
-                            {acc.accountType}
-                          </span>
-                        </div>
-                        {acc.username && (
-                          <p className="flex items-center gap-1 text-[11px] text-slate-300 truncate max-w-full">
-                            <UserIcon className="w-3 h-3 shrink-0 text-slate-400" />
-                            <span className="truncate">{acc.username}</span>
-                          </p>
-                        )}
-                        {acc.hasPassword && (
-                          <p className="flex items-center gap-1 text-[10.5px] text-emerald-300/90">
-                            <Lock className="w-3 h-3 shrink-0" />
-                            <span>Password saved (hashed)</span>
-                          </p>
-                        )}
-                        {href ? (
-                          <a
-                            href={href}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-400 hover:text-sky-300 truncate max-w-full"
-                          >
-                            <Link2 className="w-3 h-3 shrink-0" />
-                            <span className="truncate">{acc.url}</span>
-                            <ExternalLink className="w-3 h-3 shrink-0 opacity-70" />
-                          </a>
-                        ) : (
-                          <p className="text-[11px] text-slate-500">No URL provided</p>
-                        )}
-                      </div>
+              <Plus className="w-3.5 h-3.5" />
+            )}
+            <span>{saving ? 'Verifying…' : 'Add'}</span>
+          </button>
+        </div>
+      </form>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="overflow-x-auto rounded-xl border border-white/[0.08] bg-[#061229]/70">
+        <table className="w-full text-left border-collapse min-w-[640px]">
+          <thead>
+            <tr className="border-b border-white/[0.08] bg-[#071633] text-[11px] font-semibold tracking-wider text-slate-300">
+              <th className="py-2.5 px-3.5 w-14">id</th>
+              <th className="py-2.5 px-3.5">platform</th>
+              <th className="py-2.5 px-3.5">username</th>
+              <th className="py-2.5 px-3.5">link</th>
+              <th className="py-2.5 px-3.5 text-right w-52">status</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/[0.06] text-xs">
+            {loading ? (
+              <tr>
+                <td colSpan={5} className="py-6 px-4 text-center text-slate-400">
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin text-sky-300" />
+                    Loading saved accounts…
+                  </span>
+                </td>
+              </tr>
+            ) : accounts.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="py-6 px-4 text-center text-slate-400">
+                  No accounts added yet. Enter a <span className="text-slate-200 font-medium">username</span> or <span className="text-slate-200 font-medium">link</span> above and click <span className="text-sky-300 font-semibold">Add</span>.
+                </td>
+              </tr>
+            ) : (
+              accounts.map((acc, index) => {
+                const href = safeHttpHref(acc.url);
+                const isConnected = acc.status === 'Connected';
+                const platformLabel = acc.platform || inferPlatform(acc.name, acc.url) || acc.name;
+                return (
+                  <tr key={acc.id} className="hover:bg-white/[0.025] transition-colors">
+                    <td className="py-3 px-3.5 font-mono text-slate-400 tabular-nums">
+                      {acc.rowNo ?? index + 1}
+                    </td>
+                    <td className="py-3 px-3.5 font-semibold text-white whitespace-nowrap">
+                      {platformLabel}
+                    </td>
+                    <td className="py-3 px-3.5 text-slate-200 max-w-[220px] truncate" title={acc.username || ''}>
+                      {acc.username || <span className="text-slate-500">—</span>}
+                    </td>
+                    <td className="py-3 px-3.5 max-w-[260px]">
+                      {href ? (
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 font-mono text-[11px] text-sky-300 hover:text-sky-200 max-w-full"
+                          title={acc.url}
+                        >
+                          <Link2 className="w-3 h-3 shrink-0 opacity-80" />
+                          <span className="truncate">{acc.url}</span>
+                          <ExternalLink className="w-3 h-3 shrink-0 opacity-70" />
+                        </a>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-3.5">
+                      <div className="flex items-center justify-end gap-1.5">
                         <span
                           className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[10.5px] font-semibold whitespace-nowrap ${
                             isConnected
@@ -779,7 +915,7 @@ export function PersonalAccountsPanel() {
                           disabled={verifyingId === acc.id}
                           onClick={() => void handleVerifyAccount(acc)}
                           title="Re-verify connection"
-                          aria-label={`Re-verify ${acc.name}`}
+                          aria-label={`Re-verify ${platformLabel}`}
                           className="p-1.5 rounded-md text-slate-400 hover:text-sky-300 hover:bg-sky-500/15 disabled:opacity-50"
                         >
                           <RefreshCw className={`w-3.5 h-3.5 ${verifyingId === acc.id ? 'animate-spin' : ''}`} />
@@ -787,49 +923,69 @@ export function PersonalAccountsPanel() {
                         <button
                           type="button"
                           onClick={() => void handleDelete(acc.id)}
-                          aria-label={`Remove ${acc.name}`}
+                          aria-label={`Remove ${platformLabel}`}
                           className="p-1.5 rounded-md text-slate-400 hover:text-rose-300 hover:bg-rose-500/15"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    </td>
+                  </tr>
+                );
+              })
             )}
-          </div>
-        </>
-      )}
+          </tbody>
+        </table>
+      </div>
     </section>
 
     <section className="panel-surface rounded-2xl p-6 space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold text-white">DataSphere Reference Configuration</h2>
+          <h2 className="text-sm font-semibold text-white">ElFabriX-OpenClaw Reference Configuration</h2>
           <p className="text-[11.5px] text-slate-400 mt-0.5">
-            Non-secret project identifiers for <span className="font-mono text-sky-300">{DATASPHERE_PROJECT_ID}</span>. Private secrets stay in server environment variables only.
+            Synchronized with{' '}
+            <a
+              href={ELFABRIX_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono text-sky-300 hover:text-sky-200 underline decoration-sky-400/30 underline-offset-2"
+            >
+              {ELFABRIX_REPO_SLUG}
+            </a>{' '}
+            ({ELFABRIX_PROJECT_ID}). Private secrets stay in server environment variables only.
           </p>
         </div>
-        <button
-          type="button"
-          disabled={savingPresets || missingPresetCount === 0}
-          onClick={() => void handleSaveDataSpherePresets()}
-          className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0e1f44] border border-sky-400/35 text-sky-200 hover:bg-sky-500/15 disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-        >
-          {savingPresets && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-          <span>
-            {missingPresetCount === 0
-              ? 'All 4 Entries Saved'
-              : savingPresets
-                ? 'Saving…'
-                : `Save ${missingPresetCount} DataSphere Entr${missingPresetCount === 1 ? 'y' : 'ies'}`}
-          </span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={syncingRefConfig}
+            onClick={() => void loadReferenceConfig(true)}
+            className="px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingRefConfig ? 'animate-spin' : ''}`} />
+            <span>{syncingRefConfig ? 'Syncing…' : repoSynced ? 'Re-sync Repo' : 'Sync Repo'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={savingPresets || missingPresetCount === 0}
+            onClick={() => void handleSaveElFabriXPresets()}
+            className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0e1f44] border border-sky-400/35 text-sky-200 hover:bg-sky-500/15 disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            {savingPresets && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            <span>
+              {missingPresetCount === 0
+                ? `All ${ELFABRIX_PRESET_ACCOUNTS.length} Entries Saved`
+                : savingPresets
+                  ? 'Saving…'
+                  : `Save ${missingPresetCount} ElFabriX Entr${missingPresetCount === 1 ? 'y' : 'ies'}`}
+            </span>
+          </button>
+        </div>
       </div>
 
       <dl className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {DATASPHERE_REFERENCE_ROWS.map((row) => (
+        {referenceRows.map((row) => (
           <div
             key={row.label}
             className="rounded-xl bg-[#07122a]/80 border border-white/[0.08] px-3.5 py-2.5 min-w-0"
@@ -842,34 +998,65 @@ export function PersonalAccountsPanel() {
     </section>
 
     <section className="panel-surface rounded-2xl p-6 space-y-4">
-      <div>
-        <h2 className="text-sm font-semibold text-white">Server Environment Secrets Status</h2>
-        <p className="text-[11.5px] text-slate-400 mt-0.5">
-          Private secrets must be set in your server environment / Secrets panel (never stored in Firebase documents or client code).
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold text-white">Server Environment Secrets Status</h2>
+          <p className="text-[11.5px] text-slate-400 mt-0.5">
+            Synchronized live with <span className="text-slate-200 font-medium">API Integrations</span> ({secretStatuses.filter((s) => s.configured).length}/{secretStatuses.length} configured). Private values stay on the server only.
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={syncingSecrets}
+          onClick={() => void loadSecretStatuses()}
+          className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${syncingSecrets ? 'animate-spin' : ''}`} />
+          <span>{syncingSecrets ? 'Syncing…' : 'Refresh'}</span>
+        </button>
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-        {secretStatuses.map((item) => (
-          <div
-            key={item.key}
-            className="rounded-xl bg-[#07122a]/80 border border-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-3"
-          >
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-slate-200 truncate">{item.label}</p>
-              <p className="text-[10.5px] font-mono text-slate-400 truncate">{item.key}</p>
-            </div>
-            <span
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-semibold shrink-0 ${
-                item.configured
-                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
-                  : 'bg-white/[0.05] border-white/15 text-slate-400'
-              }`}
+      {secretStatuses.length === 0 ? (
+        <div className="rounded-xl bg-[#07122a]/60 border border-dashed border-white/10 px-4 py-6 text-center text-xs text-slate-400">
+          No keys in <span className="text-slate-200 font-medium">API Integrations</span> yet. Add keys or sync your Google Sheet there to populate this list.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+          {secretStatuses.map((item) => (
+            <div
+              key={`${item.no ?? ''}-${item.key}`}
+              className="rounded-xl bg-[#07122a]/80 border border-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-3"
             >
-              {item.configured ? 'Configured' : 'Not Set'}
-            </span>
-          </div>
-        ))}
-      </div>
+              <div className="min-w-0 flex items-center gap-2">
+                {typeof item.no === 'number' && (
+                  <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-slate-400 tabular-nums shrink-0">
+                    #{item.no}
+                  </span>
+                )}
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-200 truncate">{item.label}</p>
+                  <p className="text-[10.5px] font-mono text-amber-200/90 truncate">{item.key}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-semibold shrink-0 ${
+                    item.configured
+                      ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                      : 'bg-white/[0.05] border-white/15 text-slate-400'
+                  }`}
+                >
+                  {item.configured ? 'Configured' : 'Not Set'}
+                </span>
+                {item.connected && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md border text-[10.5px] font-semibold bg-sky-500/15 border-sky-400/35 text-sky-200 shrink-0">
+                    Connected
+                  </span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </section>
     </div>
   );
