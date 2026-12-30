@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, ChevronDown, Cloud, Menu, Search, Settings, ShieldCheck } from 'lucide-react';
+import { Bell, ChevronDown, Menu, Search, Settings, ShieldCheck } from 'lucide-react';
 import type { AgentRecord, AgentTask, AppNotification, NavSection, WorkflowPipeline } from '../types';
 import { OpenClawEmblem, OperatorAvatar, TopBannerBackdrop } from './OpenClawArt';
 
@@ -352,17 +352,6 @@ export function HeaderBar({
           >
             <Settings className="w-3.5 h-3.5 text-slate-400" />
             Workspace Settings
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onNavigate('workspace');
-              setProfileOpen(false);
-            }}
-            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-slate-200 hover:bg-white/[0.06] hover:text-white"
-          >
-            <Cloud className="w-3.5 h-3.5 text-sky-300" />
-            Google Workspace
           </button>
           <button
             type="button"

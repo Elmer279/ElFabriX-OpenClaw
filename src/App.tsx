@@ -12,7 +12,6 @@ import {
   TriggerWorkflowModal,
 } from './components/AgentModals';
 import { ApiExplorerView } from './components/ApiExplorerView';
-import { GoogleWorkspaceView } from './components/GoogleWorkspaceView';
 import { HeaderBar } from './components/HeaderBar';
 import {
   AgentRegistryView,
@@ -1222,10 +1221,6 @@ export default function App() {
 
             {activeSection === 'provider-discovery' && (
               <ProviderDiscoveryView settings={settings} onRefresh={hydrateFromApi} />
-            )}
-
-            {activeSection === 'workspace' && (
-              <GoogleWorkspaceView onToast={showToast} />
             )}
 
             {activeSection === 'routing' && (

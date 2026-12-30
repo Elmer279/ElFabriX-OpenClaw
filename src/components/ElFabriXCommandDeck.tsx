@@ -10,7 +10,6 @@ import {
   Cpu,
   Hourglass,
   LayoutGrid,
-  Mail,
   MessageSquare,
   MessageSquareText,
   Mic,
@@ -656,13 +655,6 @@ export function ElFabriXCommandDeck({
                   icon: MessageSquare,
                   iconBg: 'bg-emerald-500 text-slate-950 shadow-[0_0_12px_rgba(16,185,129,0.5)]',
                   target: 'elfabrix' as NavSection,
-                },
-                {
-                  name: 'Email',
-                  detail: 'Managed via Google Workspace Gmail',
-                  icon: Mail,
-                  iconBg: 'bg-indigo-500 text-white shadow-[0_0_12px_rgba(99,102,241,0.45)]',
-                  target: 'workspace' as NavSection,
                 },
                 {
                   name: 'Workflows',

@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Database,
   Download,
-  ExternalLink,
   GitBranch,
   KeyRound,
   LogOut,
@@ -1781,7 +1780,7 @@ export function SettingsView({
   }> = [
     { id: 'api-settings', label: 'API Settings', icon: KeyRound },
     { id: 'memory-tools', label: 'Memory & Tools', icon: Database },
-    { id: 'personal-account', label: 'Personal Account', icon: UserCircle },
+    { id: 'personal-account', label: 'Connected Account', icon: UserCircle },
   ];
 
   return (
@@ -1984,7 +1983,7 @@ export function SettingsView({
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <p className="text-sm font-bold text-white truncate">
-                      {googleUser?.displayName || draft.operatorName || 'Personal Account'}
+                      {googleUser?.displayName || draft.operatorName || 'Connected Account'}
                     </p>
                     {googleUser && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-emerald-500/15 border border-emerald-400/35 text-emerald-300">
@@ -2000,16 +1999,6 @@ export function SettingsView({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {onNavigateSection && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigateSection('workspace')}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10"
-                  >
-                    <span>Google Workspace</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </button>
-                )}
                 {googleUser ? (
                   <button
                     type="button"

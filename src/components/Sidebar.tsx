@@ -3,7 +3,6 @@ import {
   Activity,
   Bot,
   ChevronRight,
-  Cloud,
   Crown,
   Folder,
   FolderKanban,
@@ -120,7 +119,6 @@ export function Sidebar({
   const architectureNavItems = PLATFORM_ARCHITECTURE_LAYERS;
 
   const systemNavItems: NavItemDef[] = [
-    { id: 'workspace', label: 'Google Workspace', icon: Cloud },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 

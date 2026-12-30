@@ -192,7 +192,7 @@ export const PLATFORM_ARCHITECTURE_LAYERS: ArchitectureLayer[] = [
     title: 'Integrations & Connectivity',
     subtitle: 'MCP · APIs · CLI · Connectors · A2A · ACP',
     summary:
-      'External connectivity fabric bridging internal agents to REST APIs, MCP tool servers, Google Workspace OAuth, and agent-to-agent protocols.',
+      'External connectivity fabric bridging internal agents to REST APIs, MCP tool servers, and agent-to-agent protocols.',
     tabs: [
       { id: 'overview', label: 'Overview' },
       { id: 'apis', label: 'API Explorer' },
@@ -203,7 +203,6 @@ export const PLATFORM_ARCHITECTURE_LAYERS: ArchitectureLayer[] = [
     quickLinks: [
       { label: 'API Explorer', section: 'api' },
       { label: 'Provider Discovery', section: 'provider-discovery' },
-      { label: 'Google Workspace', section: 'workspace' },
     ],
     capabilities: [
       {
@@ -229,10 +228,10 @@ export const PLATFORM_ARCHITECTURE_LAYERS: ArchitectureLayer[] = [
       },
       {
         name: 'Connectors',
-        description: 'Client-scoped Google Workspace OAuth and live LLM provider discovery connectors.',
+        description: 'Live LLM provider discovery and external REST/MCP service connectors.',
         stage: 'Connected',
-        targetSection: 'workspace',
-        targetLabel: 'Open Google Workspace',
+        targetSection: 'provider-discovery',
+        targetLabel: 'Open Provider Discovery',
       },
       {
         name: 'A2A',
@@ -376,10 +375,10 @@ export const PLATFORM_ARCHITECTURE_LAYERS: ArchitectureLayer[] = [
     capabilities: [
       {
         name: 'Authentication',
-        description: 'Scoped client-side Google Workspace OAuth tokens passed securely without exposing secrets.',
+        description: 'Firebase Authentication sign-in for operator accounts without exposing secrets.',
         stage: 'Connected',
-        targetSection: 'workspace',
-        targetLabel: 'Open Google Workspace',
+        targetSection: 'settings',
+        targetLabel: 'Open Settings',
       },
       {
         name: 'Access Control',
@@ -483,11 +482,9 @@ export const PLATFORM_ARCHITECTURE_LAYERS: ArchitectureLayer[] = [
       { id: 'overview', label: 'Overview' },
       { id: 'backups', label: 'Database & Backups' },
       { id: 'vector', label: 'Vector & Knowledge' },
-      { id: 'workspace', label: 'Workspace Files' },
     ],
     quickLinks: [
       { label: 'Memory & Tools', section: 'tools' },
-      { label: 'Google Workspace', section: 'workspace' },
       { label: 'Reports & Logs', section: 'logs' },
     ],
     capabilities: [
@@ -500,10 +497,10 @@ export const PLATFORM_ARCHITECTURE_LAYERS: ArchitectureLayer[] = [
       },
       {
         name: 'Files',
-        description: 'Generated mobile ZIP bundles, exported CSV/JSON reports, and Google Drive files.',
+        description: 'Generated mobile ZIP bundles and exported CSV/JSON reports.',
         stage: 'Connected',
-        targetSection: 'workspace',
-        targetLabel: 'Open Google Workspace',
+        targetSection: 'logs',
+        targetLabel: 'Open Reports & Logs',
       },
       {
         name: 'Knowledge Base',

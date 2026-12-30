@@ -38,7 +38,6 @@ const AVAILABLE_TOOLS = [
   'Web Search & URL Scraper',
   'EAS / Fastlane Store Submit',
   'Play & App Store Compliance',
-  'Google Workspace API',
 ];
 
 export function DeployAgentModal({

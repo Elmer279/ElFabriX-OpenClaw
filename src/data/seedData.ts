@@ -268,7 +268,7 @@ export const INITIAL_AGENTS: AgentRecord[] = [
     owner: 'Platform Core',
     systemPrompt:
       'Perform high-throughput log deduplication, ticket tagging, and SLA escalation routing with strict JSON formatting.',
-    tools: ['Metrics API', 'Task Queue', 'Slack Notify', 'Google Workspace API'],
+    tools: ['Metrics API', 'Task Queue', 'Slack Notify'],
     memoryScope: 'Session',
   },
   {
@@ -666,7 +666,7 @@ export const INITIAL_WORKFLOWS: WorkflowPipeline[] = [
     id: 'wf-workspace-sync',
     name: 'Workspace & Provider Sync',
     category: 'Operations',
-    description: 'Refreshes free and local LLM provider discovery endpoints, validates Google Workspace OAuth integrations, and reconciles MCP tool permissions.',
+    description: 'Refreshes free and local LLM provider discovery endpoints and reconciles MCP tool permissions.',
     schedule: 'Hourly',
     lastRun: '24 min ago',
     avgDurationMin: 1.5,
@@ -674,7 +674,7 @@ export const INITIAL_WORKFLOWS: WorkflowPipeline[] = [
     runsCount: 214,
     steps: [
       { id: 'ws1', label: 'Provider Scan', agentId: 'ag-lumen', agentName: 'Lumen', role: 'Operations', action: 'Refresh LLM registry', status: 'Completed' },
-      { id: 'ws2', label: 'Scope Check', agentId: 'ag-cinder', agentName: 'Cinder', role: 'Security', action: 'Verify OAuth & tool matrix', status: 'Completed' },
+      { id: 'ws2', label: 'Scope Check', agentId: 'ag-cinder', agentName: 'Cinder', role: 'Security', action: 'Verify tool matrix', status: 'Completed' },
     ],
   },
 ];
@@ -904,15 +904,6 @@ export const INITIAL_TOOLS: ToolPermission[] = [
     endpoint: 'mcp://store-review.elfabrix/audit',
     dailyCalls: 412,
     enabledRoles: { Orchestrator: true, Engineering: true, Research: false, Operations: false, Security: true, Content: true },
-  },
-  {
-    id: 'tl-workspace',
-    name: 'Google Workspace API',
-    category: 'Productivity',
-    description: 'Client-scoped Drive, Docs, Sheets, and Calendar connector with memory-only OAuth tokens.',
-    endpoint: 'mcp://workspace.google/api',
-    dailyCalls: 865,
-    enabledRoles: { Orchestrator: true, Engineering: false, Research: true, Operations: true, Security: false, Content: true },
   },
 ];
 

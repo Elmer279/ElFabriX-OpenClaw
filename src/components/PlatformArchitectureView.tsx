@@ -20,7 +20,6 @@ import {
 } from '../data/architectureData';
 import { MOBILE_APP_INTEGRATIONS } from '../data/mobileAppSpecData';
 import { ApiExplorerView } from './ApiExplorerView';
-import { GoogleWorkspaceView } from './GoogleWorkspaceView';
 import { LiveActivityView } from './commandCenter/LiveActivityView';
 import {
   AgentRegistryView,
@@ -225,7 +224,6 @@ export function PlatformArchitectureView({
     }
     if (layer.id === 'arch-storage') {
       if (capTarget === 'tools') return setActiveTab('vector');
-      if (capTarget === 'workspace') return setActiveTab('workspace');
     }
     if (layer.id === 'arch-development') {
       if (capTarget === 'evaluations') return setActiveTab('testing');
@@ -495,9 +493,6 @@ export function PlatformArchitectureView({
               onNavigateSection={onNavigate}
             />
           );
-        }
-        if (activeTab === 'workspace') {
-          return <GoogleWorkspaceView onToast={onToast} />;
         }
         return (
           <StorageBackupsPanel

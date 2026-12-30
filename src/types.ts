@@ -17,7 +17,6 @@ export type NavSection =
   | 'logs'
   | 'settings'
   | 'provider-discovery'
-  | 'workspace'
   | 'arch-agent-core'
   | 'arch-agent-management'
   | 'arch-skills-tools'

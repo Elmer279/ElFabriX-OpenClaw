@@ -721,11 +721,6 @@ export function SecurityGuardrailsPanel({
       status: 'Enforced',
     },
     {
-      title: 'Google Workspace OAuth Scope',
-      detail: 'Client-side memory-only OAuth tokens passed to API routes via Bearer headers with zero server-side client secrets.',
-      status: 'Enforced',
-    },
-    {
       title: 'Gate #6 Mobile Release Sign-Off',
       detail: 'Android & iOS production submissions remain locked behind Store Review Agent compliance audit and explicit Gate #6 confirmation.',
       status: 'Active',
@@ -924,22 +919,6 @@ export function StorageBackupsPanel({
             </tbody>
           </table>
         </div>
-      </div>
-
-      <div className="panel-surface rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold text-white">External Drive & Document Sync</h3>
-          <p className="text-xs text-slate-400">
-            Access Drive files, Docs, Sheets, and Calendar securely via Google Workspace OAuth.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => onNavigate('workspace')}
-          className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5 whitespace-nowrap"
-        >
-          Open Google Workspace <ArrowRight className="w-3.5 h-3.5" />
-        </button>
       </div>
     </div>
   );
