@@ -14,6 +14,7 @@ interface HeaderBarProps {
   workspaceName: string;
   operatorName: string;
   operatorRole: string;
+  operatorPhoto?: string;
   agents: AgentRecord[];
   applications?: ProjectApplication[];
   tasks: AgentTask[];
@@ -30,6 +31,7 @@ export function HeaderBar({
   workspaceName,
   operatorName,
   operatorRole,
+  operatorPhoto,
   agents,
   applications = [],
   tasks,
@@ -223,7 +225,7 @@ export function HeaderBar({
               }}
               className="flex items-center gap-2.5 pl-1 pr-2 py-1 rounded-full bg-[#09152e]/65 border border-white/10 hover:border-sky-300/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
             >
-              <OperatorAvatar name={operatorName} />
+              <OperatorAvatar name={operatorName} photoUrl={operatorPhoto} />
               <div className="hidden sm:block text-left leading-tight">
                 <div className="text-xs font-semibold text-white whitespace-nowrap">
                   {operatorName}

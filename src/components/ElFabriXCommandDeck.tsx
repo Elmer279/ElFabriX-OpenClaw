@@ -46,6 +46,7 @@ interface ElFabriXCommandDeckProps {
   dateLabel: string;
   timeLabel: string;
   operatorName: string;
+  operatorPhoto?: string;
   orbState: OrbState;
   activeOperation: string;
   micActive: boolean;
@@ -194,6 +195,7 @@ export function ElFabriXCommandDeck({
   dateLabel,
   timeLabel,
   operatorName,
+  operatorPhoto,
   orbState,
   activeOperation,
   micActive,
@@ -407,7 +409,7 @@ export function ElFabriXCommandDeck({
             </div>
 
             <div className="shrink-0">
-              <OperatorAvatar name={operatorName} />
+              <OperatorAvatar name={operatorName} photoUrl={operatorPhoto} />
             </div>
           </div>
         </header>

@@ -220,7 +220,23 @@ export function KpiSparkline({
   );
 }
 
-export function OperatorAvatar({ name }: { name: string }) {
+export function OperatorAvatar({
+  name,
+  photoUrl,
+  sizeClassName = 'w-9 h-9 text-xs',
+  ringClassName = 'ring-2 ring-white/25',
+}: {
+  name: string;
+  photoUrl?: string;
+  sizeClassName?: string;
+  ringClassName?: string;
+}) {
+  const [imgFailed, setImgFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setImgFailed(false);
+  }, [photoUrl]);
+
   const initials = name
     .split(' ')
     .filter(Boolean)
@@ -228,12 +244,33 @@ export function OperatorAvatar({ name }: { name: string }) {
     .map((part) => part[0]?.toUpperCase())
     .join('');
 
+  const trimmedPhoto = photoUrl?.trim() || '';
+  const showImage = Boolean(trimmedPhoto) && !imgFailed;
+
+  if (showImage) {
+    return (
+      <div
+        className={`${sizeClassName} rounded-full overflow-hidden ${ringClassName} shrink-0 bg-[#0b1735] select-none`}
+        aria-hidden="true"
+      >
+        <img
+          src={trimmedPhoto}
+          alt={name || 'Operator'}
+          onError={() => setImgFailed(true)}
+          className="w-full h-full object-cover"
+          referrerPolicy="no-referrer"
+        />
+      </div>
+    );
+  }
+
   return (
     <div
-      className="w-9 h-9 rounded-full bg-gradient-to-br from-sky-400 via-blue-600 to-indigo-700 flex items-center justify-center text-xs font-bold text-white ring-2 ring-white/25 shrink-0 select-none"
+      className={`${sizeClassName} rounded-full bg-gradient-to-br from-sky-400 via-blue-600 to-indigo-700 flex items-center justify-center font-bold text-white ${ringClassName} shrink-0 select-none`}
       aria-hidden="true"
     >
       {initials || 'OC'}
     </div>
   );
 }
+

@@ -55,6 +55,7 @@ import { evaluateAgentOpenClawReadiness } from '../data/openClawAgentProfiles';
 import { downloadCsv, downloadJson } from '../utils/export';
 import { ApiIntegrationsPanel } from './ApiIntegrationsPanel';
 import { FreeLlmAgentPanel } from './FreeLlmAgentPanel';
+import { OperatorPhotoCard } from './OperatorPhotoCard';
 import { PersonalAccountsPanel } from './PersonalAccountsPanel';
 
 const ALL_ROLES: AgentRole[] = [
@@ -2477,6 +2478,13 @@ export function SettingsView({
               <h3 className="text-[11px] font-semibold uppercase tracking-wider text-sky-300/90 border-b border-white/[0.08] pb-1.5">
                 1. Personal &amp; Contact Information
               </h3>
+              <OperatorPhotoCard
+                operatorName={draft.operatorName}
+                operatorRole={draft.operatorRole}
+                photoUrl={draft.operatorPhoto}
+                savedPhotoUrl={settings.operatorPhoto}
+                onChange={(nextPhoto) => setDraft({ ...draft, operatorPhoto: nextPhoto })}
+              />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-medium text-slate-300 mb-1">Workspace Name</label>

@@ -67,6 +67,7 @@ interface ElFabriXCommandCenterViewProps {
   tasks?: AgentTask[];
   activity?: ActivityEvent[];
   operatorName?: string;
+  operatorPhoto?: string;
 }
 
 const SENSITIVE_PATTERN = /\b(email|send|mail|post|publish|schedule post|delete|remove|cleanup|install|purchase|buy|pay|password|credential|vault|api key|config)\b/i;
@@ -110,6 +111,7 @@ export function ElFabriXCommandCenterView({
   tasks = [],
   activity = [],
   operatorName = 'Sir Elmer',
+  operatorPhoto,
 }: ElFabriXCommandCenterViewProps) {
   const [theme, setTheme] = useState<ThemeMode>('dark');
   const isDark = theme === 'dark';
@@ -1078,6 +1080,7 @@ export function ElFabriXCommandCenterView({
         dateLabel={clock.dateLabel}
         timeLabel={clock.timeLabel}
         operatorName={operatorName}
+        operatorPhoto={operatorPhoto}
         orbState={orbState}
         activeOperation={activeOperation}
         micActive={micActive}

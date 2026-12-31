@@ -239,6 +239,7 @@ export interface AppSettings {
   workspaceName: string;
   operatorName: string;
   operatorRole: string;
+  operatorPhoto?: string;
   operatorAddress?: string;
   operatorCellphone?: string;
   operatorEmail?: string;

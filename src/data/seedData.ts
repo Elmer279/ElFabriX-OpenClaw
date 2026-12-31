@@ -18,6 +18,7 @@ export const INITIAL_SETTINGS: AppSettings = {
   workspaceName: 'ElFabriX AI Automation & Development',
   operatorName: 'ElFabriX',
   operatorRole: '',
+  operatorPhoto: '',
   operatorAddress: '',
   operatorCellphone: '',
   operatorEmail: '',

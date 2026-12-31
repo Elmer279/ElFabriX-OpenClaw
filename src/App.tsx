@@ -1145,6 +1145,7 @@ export default function App() {
         workspaceName={settings.workspaceName}
         operatorName={settings.operatorName}
         operatorRole={settings.operatorRole}
+        operatorPhoto={settings.operatorPhoto}
         agents={agents}
         applications={applications}
         tasks={tasks}
@@ -1228,6 +1229,7 @@ export default function App() {
                 tasks={tasks}
                 activity={activity}
                 operatorName={settings.operatorName}
+                operatorPhoto={settings.operatorPhoto}
               />
             )}
 

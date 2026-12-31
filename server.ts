@@ -4116,11 +4116,107 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
 
     res.json({
       githubConfigured: Boolean(githubToken),
+      defaultGithubOwner: 'Elmer279',
       ...(githubLogin ? { githubLogin } : {}),
       hostingerConfigured: Boolean(hostingerToken),
       defaultHostingerUsername: process.env.HOSTINGER_USERNAME?.trim() || '',
       defaultHostingerDomain: process.env.HOSTINGER_DOMAIN?.trim() || '',
     });
+  });
+
+  app.get('/api/webapps/github/repos', async (req: Request, res: Response) => {
+    const rawOwner =
+      typeof req.query.owner === 'string' && req.query.owner.trim()
+        ? req.query.owner.trim().replace(/\/+$/, '')
+        : 'Elmer279';
+    if (!/^[a-zA-Z0-9-]{1,39}$/.test(rawOwner)) {
+      res.status(400).json({ error: 'Invalid GitHub owner username.' });
+      return;
+    }
+
+    const githubToken = process.env.GITHUB_TOKEN?.trim() || '';
+    const ghHeaders: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'ElFabriX-WebApp-Studio',
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...(githubToken ? { Authorization: `Bearer ${githubToken}` } : {}),
+    };
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const endpoint = githubToken
+        ? 'https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner'
+        : `https://api.github.com/users/${encodeURIComponent(rawOwner)}/repos?per_page=100&sort=updated&type=owner`;
+      const ghRes = await fetch(endpoint, { headers: ghHeaders, signal: controller.signal });
+      clearTimeout(timer);
+
+      if (!ghRes.ok) {
+        const errPayload = (await ghRes.json().catch(() => ({}))) as { message?: string };
+        res.status(ghRes.status).json({
+          owner: rawOwner,
+          authenticated: Boolean(githubToken),
+          repos: [],
+          error:
+            errPayload.message ||
+            `GitHub API returned ${ghRes.status} while loading ${rawOwner}/ repositories.`,
+        });
+        return;
+      }
+
+      const rawRepos = (await ghRes.json()) as Array<{
+        id: number;
+        name: string;
+        full_name: string;
+        description: string | null;
+        private: boolean;
+        html_url: string;
+        clone_url: string;
+        ssh_url: string;
+        default_branch: string;
+        language: string | null;
+        stargazers_count: number;
+        forks_count: number;
+        open_issues_count: number;
+        updated_at: string;
+        owner?: { login?: string };
+      }>;
+
+      const lowerOwner = rawOwner.toLowerCase();
+      const repos = (Array.isArray(rawRepos) ? rawRepos : [])
+        .filter((repo) =>
+          githubToken ? (repo.owner?.login || '').toLowerCase() === lowerOwner : true
+        )
+        .map((repo) => ({
+          id: repo.id,
+          name: repo.name,
+          fullName: repo.full_name,
+          description: repo.description || '',
+          isPrivate: Boolean(repo.private),
+          htmlUrl: repo.html_url,
+          cloneUrl: repo.clone_url,
+          sshUrl: repo.ssh_url,
+          defaultBranch: repo.default_branch || 'main',
+          language: repo.language || '',
+          stars: repo.stargazers_count || 0,
+          forks: repo.forks_count || 0,
+          openIssues: repo.open_issues_count || 0,
+          updatedAt: repo.updated_at || '',
+        }));
+
+      res.json({
+        owner: rawOwner,
+        authenticated: Boolean(githubToken),
+        repos,
+      });
+    } catch (err: any) {
+      res.status(502).json({
+        owner: rawOwner,
+        authenticated: Boolean(githubToken),
+        repos: [],
+        error: err?.message || `Could not reach GitHub for ${rawOwner}/ repositories.`,
+      });
+    }
   });
 
   app.get('/api/webapps/hostinger/websites', async (_req: Request, res: Response) => {
@@ -4930,6 +5026,29 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         : {}),
       ...(typeof body.operatorRole === 'string'
         ? { operatorRole: body.operatorRole.trim().slice(0, 120) }
+        : {}),
+      ...(typeof body.operatorPhoto === 'string'
+        ? (() => {
+            const rawPhoto = body.operatorPhoto.trim();
+            if (!rawPhoto) return { operatorPhoto: '' };
+            if (
+              rawPhoto.length <= 500_000 &&
+              /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(rawPhoto)
+            ) {
+              return { operatorPhoto: rawPhoto };
+            }
+            if (rawPhoto.length <= 1000) {
+              try {
+                const parsed = new URL(rawPhoto);
+                if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+                  return { operatorPhoto: parsed.toString() };
+                }
+              } catch {
+                // Ignore invalid URL
+              }
+            }
+            return {};
+          })()
         : {}),
       ...(typeof body.operatorAddress === 'string'
         ? { operatorAddress: body.operatorAddress.trim().slice(0, 400) }
@@ -6289,6 +6408,18 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
     const workspaceName = readSafe(['workspace_name', 'workspace'], 160);
     const operatorName = readSafe(['operator_name', 'full_name', 'name'], 120);
     const operatorRole = readSafe(['operator_role', 'role'], 120);
+    const rawPhotoUrl = readSafe(['photo_url', 'avatar_url', 'photo', 'avatar'], 1000);
+    let operatorPhoto: string | undefined;
+    if (rawPhotoUrl) {
+      try {
+        const parsedPhoto = new URL(rawPhotoUrl);
+        if (parsedPhoto.protocol === 'https:' || parsedPhoto.protocol === 'http:') {
+          operatorPhoto = parsedPhoto.toString();
+        }
+      } catch {
+        warnings.push(`Column "photo_url" ("${rawPhotoUrl}") is not a valid http(s) URL and was ignored.`);
+      }
+    }
     const rawDob = readSafe(['date_of_birth', 'dob', 'birthday', 'birthdate'], 64);
     const operatorDateOfBirth = rawDob ? normalizeSheetDateToIso(rawDob) : '';
     if (rawDob && !operatorDateOfBirth) {
@@ -6315,6 +6446,7 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
       ...(workspaceName ? { workspaceName } : {}),
       ...(operatorName ? { operatorName } : {}),
       operatorRole,
+      ...(operatorPhoto ? { operatorPhoto } : {}),
       operatorDateOfBirth,
       operatorEmail,
       operatorCellphone,
