@@ -1,4 +1,5 @@
 import type { Express, Request, Response } from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GoogleGenAI } from '@google/genai';
@@ -35,9 +36,14 @@ const DEFAULT_TELEGRAM_PAIRING: TelegramPairingState = {
   botUsername: '@Master_ElFabriX_bot',
   botId: '9132285805',
   userId: '8345352256',
-  pairingCode: 'ALHKDS4V',
+  pairingCode: 'W3BLJ25G',
   pairingApproved: false,
   updatedAt: '',
+};
+
+const generatePairingCode = (): string => {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  return Array.from(crypto.randomBytes(8), (b) => alphabet[b % alphabet.length]).join('');
 };
 
 const VALID_MODULES = new Set<LaptopNavId>([
@@ -81,6 +87,8 @@ export function registerLaptopManagerRoutes(
   app: Express,
   opts: {
     getGeminiClient: (apiKey: string) => GoogleGenAI;
+    getEnvSecret?: (name: string) => string;
+    ensureEnvSecretsHydrated?: () => Promise<void>;
     rootDir: string;
   }
 ) {
@@ -161,9 +169,15 @@ export function registerLaptopManagerRoutes(
     return record;
   };
 
+  const readSecret = (name: string): string => {
+    const resolved = opts.getEnvSecret?.(name)?.trim();
+    if (resolved) return resolved;
+    return process.env[name]?.trim() || '';
+  };
+
   const getTelegramConfig = () => {
-    const botConfigured = Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim());
-    const envChatId = process.env.TELEGRAM_CHAT_ID?.trim() || '';
+    const botConfigured = Boolean(readSecret('TELEGRAM_BOT_TOKEN'));
+    const envChatId = readSecret('TELEGRAM_CHAT_ID');
     const pairedUserId = state.telegramPairing.userId.trim();
     return {
       botConfigured,
@@ -179,7 +193,7 @@ export function registerLaptopManagerRoutes(
       telegramBotConfigured: tg.botConfigured,
       telegramChatConfigured: tg.chatConfigured,
       telegramChatIdSource: tg.chatIdSource,
-      geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      geminiConfigured: Boolean(readSecret('GEMINI_API_KEY')),
       telegramSettings: state.telegram,
       telegramPairing: state.telegramPairing,
       approvedDirs: state.approvedDirs,
@@ -446,6 +460,12 @@ export function registerLaptopManagerRoutes(
       res.status(400).json({ error: 'Telegram user ID must be numeric.' });
       return;
     }
+    if (userId && botId && userId === botId) {
+      res.status(400).json({
+        error: 'Telegram User ID (Chat ID) cannot be the same as the Bot ID—bots cannot message themselves.',
+      });
+      return;
+    }
 
     const pairingCode =
       typeof body.pairingCode === 'string'
@@ -476,10 +496,36 @@ export function registerLaptopManagerRoutes(
     res.json({ telegramPairing: state.telegramPairing });
   });
 
+  app.post('/api/laptop-manager/telegram/pairing/regenerate', (_req: Request, res: Response) => {
+    const newCode = generatePairingCode();
+    state.telegramPairing = {
+      ...state.telegramPairing,
+      pairingCode: newCode,
+      pairingApproved: false,
+      updatedAt: new Date().toISOString(),
+    };
+    appendLog({
+      kind: 'telegram',
+      severity: 'info',
+      actor: 'Telegram Bridge',
+      action: `Regenerated Telegram pairing code (${state.telegramPairing.botUsername || 'Telegram'})`,
+      detail: 'Issued a new pairing code; host approval reset to pending.',
+      status: 'Completed',
+    });
+    persistState();
+    res.json({ telegramPairing: state.telegramPairing });
+  });
+
   app.post('/api/laptop-manager/telegram/send', async (req: Request, res: Response) => {
-    const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim() || '';
-    const chatId =
-      process.env.TELEGRAM_CHAT_ID?.trim() || state.telegramPairing.userId.trim() || '';
+    let botToken = readSecret('TELEGRAM_BOT_TOKEN');
+    if (!botToken && opts.ensureEnvSecretsHydrated) {
+      await opts.ensureEnvSecretsHydrated();
+      botToken = readSecret('TELEGRAM_BOT_TOKEN');
+    }
+    const rawEnvChatId = readSecret('TELEGRAM_CHAT_ID');
+    const safeEnvChatId =
+      rawEnvChatId && rawEnvChatId !== state.telegramPairing.botId.trim() ? rawEnvChatId : '';
+    const chatId = safeEnvChatId || state.telegramPairing.userId.trim() || '';
     const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 3500) : '';
     const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 120) : 'ElFabriX Alert';
 
@@ -494,18 +540,18 @@ export function registerLaptopManagerRoutes(
         severity: 'warning',
         actor: 'Telegram Bridge',
         action: `Notification skipped: ${title}`,
-        detail: 'Set TELEGRAM_BOT_TOKEN (and TELEGRAM_CHAT_ID or paired user ID) in Settings > Secrets to enable live delivery.',
+        detail: 'Add TELEGRAM_BOT_TOKEN in AI Studio Settings (gear icon) → Secrets (or Settings → API Integrations), then click Refresh.',
         status: 'Failed',
       });
       res.status(503).json({
-        error: 'Telegram bot is not configured. Add TELEGRAM_BOT_TOKEN in server environment secrets (and verify TELEGRAM_CHAT_ID).',
+        error: 'Telegram bot token is missing. Add TELEGRAM_BOT_TOKEN in AI Studio Settings (gear icon) → Secrets or Settings → API Integrations.',
       });
       return;
     }
 
     try {
       const text = `[ElFabriX AI Laptop Manager]\n${title}\n\n${message}`;
-      const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      const tgRes = await fetch(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -550,8 +596,118 @@ export function registerLaptopManagerRoutes(
     }
   });
 
+  app.get('/api/laptop-manager/telegram/messages', async (_req: Request, res: Response) => {
+    let botToken = readSecret('TELEGRAM_BOT_TOKEN');
+    if (!botToken && opts.ensureEnvSecretsHydrated) {
+      await opts.ensureEnvSecretsHydrated();
+      botToken = readSecret('TELEGRAM_BOT_TOKEN');
+    }
+    const rawEnvChatId = readSecret('TELEGRAM_CHAT_ID');
+    const envChatId =
+      rawEnvChatId && rawEnvChatId !== state.telegramPairing.botId.trim() ? rawEnvChatId : '';
+    const targetChatId = envChatId || state.telegramPairing.userId.trim() || '';
+
+    type ChatItem = {
+      id: string;
+      direction: 'inbound' | 'outbound' | 'system';
+      sender: string;
+      text: string;
+      timestamp: string;
+      status?: string;
+    };
+
+    const loggedMessages: ChatItem[] = state.logs
+      .filter((l) => l.kind === 'telegram')
+      .slice(0, 40)
+      .map((l) => ({
+        id: l.id,
+        direction: l.action.startsWith('Sent Telegram') ? 'outbound' : 'system',
+        sender: l.actor || 'Telegram Bridge',
+        text: l.detail ? `${l.action} — ${l.detail}` : l.action,
+        timestamp: l.timestamp,
+        status: l.status,
+      }));
+
+    let inboundMessages: ChatItem[] = [];
+    let botReachable = false;
+    let notice: string | undefined;
+
+    if (botToken) {
+      try {
+        const tgRes = await fetch(
+          `https://api.telegram.org/bot${encodeURIComponent(botToken)}/getUpdates?limit=25&timeout=0`
+        );
+        const data = (await tgRes.json().catch(() => ({}))) as {
+          ok?: boolean;
+          description?: string;
+          result?: Array<{
+            update_id: number;
+            message?: {
+              message_id: number;
+              date: number;
+              text?: string;
+              chat?: { id?: number | string };
+              from?: { first_name?: string; username?: string };
+            };
+          }>;
+        };
+        if (tgRes.ok && data.ok && Array.isArray(data.result)) {
+          botReachable = true;
+          inboundMessages = data.result
+            .filter((u) => {
+              if (!u.message?.text) return false;
+              if (!targetChatId) return true;
+              return String(u.message.chat?.id ?? '') === targetChatId;
+            })
+            .map((u) => {
+              const m = u.message!;
+              const senderName =
+                m.from?.first_name || (m.from?.username ? `@${m.from.username}` : 'Telegram User');
+              return {
+                id: `tg-in-${u.update_id}`,
+                direction: 'inbound' as const,
+                sender: senderName,
+                text: m.text || '',
+                timestamp: new Date(m.date * 1000).toISOString(),
+                status: 'Received',
+              };
+            });
+        } else {
+          notice = data.description || 'Could not read Telegram updates.';
+        }
+      } catch (err: any) {
+        notice = err?.message || 'Unable to reach Telegram Bot API.';
+      }
+    } else {
+      notice = 'Open AI Studio Settings (gear icon) → Secrets and add TELEGRAM_BOT_TOKEN (or add it under Settings → API Integrations), then click Refresh.';
+    }
+
+    const combined = [...inboundMessages, ...loggedMessages]
+      .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
+      .slice(-60);
+
+    res.json({
+      configured: Boolean(botToken && targetChatId),
+      botConfigured: Boolean(botToken),
+      chatConfigured: Boolean(targetChatId),
+      botReachable,
+      botUsername: state.telegramPairing.botUsername || '@Master_ElFabriX_bot',
+      chatIdSource: envChatId
+        ? 'env'
+        : state.telegramPairing.userId.trim()
+          ? 'pairing'
+          : 'none',
+      notice,
+      messages: combined,
+    });
+  });
+
   app.post('/api/laptop-manager/command', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
+    let apiKey = readSecret('GEMINI_API_KEY');
+    if (!apiKey && opts.ensureEnvSecretsHydrated) {
+      await opts.ensureEnvSecretsHydrated();
+      apiKey = readSecret('GEMINI_API_KEY');
+    }
     const userCommand = typeof req.body?.command === 'string' ? req.body.command.trim().slice(0, 1000) : '';
     const telemetry = req.body?.telemetry && typeof req.body.telemetry === 'object' ? req.body.telemetry : null;
     const agentConnected = Boolean(req.body?.agentConnected);
@@ -563,7 +719,7 @@ export function registerLaptopManagerRoutes(
 
     if (!apiKey) {
       res.status(503).json({
-        error: 'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets.',
+        error: 'No Gemini API key available. Add GEMINI_API_KEY1 (or GEMINI_API_KEY) in Settings → API Integrations or AI Studio Secrets.',
       });
       return;
     }

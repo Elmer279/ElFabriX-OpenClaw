@@ -47,8 +47,9 @@ import {
   type WorkspaceNoteRecord,
 } from '../services/firebaseDb';
 import { auth, googleSignIn } from '../services/googleAuth';
+import { TelegramChatPanel } from './TelegramChatPanel';
 
-export type InternalChatTab = 'chat' | 'calendar' | 'notes';
+export type InternalChatTab = 'chat' | 'calendar' | 'notes' | 'telegram';
 
 interface ChatMessage {
   id: string;
@@ -65,6 +66,7 @@ interface InternalChatWorkspaceViewProps {
   operatorName?: string;
   onBack: () => void;
   onToast?: (message: string) => void;
+  onOpenTelegramSetup?: () => void;
 }
 
 const LOCAL_CALENDAR_KEY = 'elfabrix-internal-calendar-v1';
@@ -121,6 +123,7 @@ export function InternalChatWorkspaceView({
   operatorName = 'Sir Elmer',
   onBack,
   onToast,
+  onOpenTelegramSetup,
 }: InternalChatWorkspaceViewProps) {
   const [activeTab, setActiveTab] = useState<InternalChatTab>(initialTab);
 
@@ -166,6 +169,7 @@ export function InternalChatWorkspaceView({
   const [targetAgent, setTargetAgent] = useState<'auto' | 'all' | HeadAgentId>('auto');
   const [language, setLanguage] = useState<'Taglish' | 'English' | 'Filipino'>('Taglish');
   const [sending, setSending] = useState(false);
+  const [sendingTelegram, setSendingTelegram] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [showSidePanels, setShowSidePanels] = useState(true);
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
@@ -722,6 +726,58 @@ export function InternalChatWorkspaceView({
     return trimmed ? trimmed.split(/\s+/).length : 0;
   }, [draftContent]);
 
+  const handleSendToTelegram = async () => {
+    const trimmed = chatInput.trim();
+    if (!trimmed) {
+      setActiveTab('telegram');
+      return;
+    }
+    if (sendingTelegram) return;
+    setSendingTelegram(true);
+    setChatError(null);
+    try {
+      const res = await fetch('/api/laptop-manager/telegram/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: `Internal Chat (${operatorName})`,
+          message: trimmed,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `tg-user-${Date.now()}`,
+          role: 'user',
+          text: trimmed,
+          time: nowTimeLabel(),
+          agentLabel: 'Sent via Telegram',
+        },
+        {
+          id: `tg-ack-${Date.now() + 1}`,
+          role: 'assistant',
+          text: data.message || 'Delivered to your paired Telegram chat.',
+          time: nowTimeLabel(),
+          agentLabel: 'Telegram Bridge',
+        },
+      ]);
+      setChatInput('');
+      onToast?.('Message sent to Telegram.');
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : 'Failed to send via Telegram.');
+    } finally {
+      setSendingTelegram(false);
+    }
+  };
+
   const tabs: Array<{
     id: InternalChatTab;
     label: string;
@@ -730,6 +786,7 @@ export function InternalChatWorkspaceView({
     { id: 'chat', label: 'Internal Chat', icon: MessageSquare },
     { id: 'calendar', label: 'Calendar', icon: CalendarIcon },
     { id: 'notes', label: 'Notes', icon: NotebookPen },
+    { id: 'telegram', label: 'Telegram Chat', icon: Send },
   ];
 
   return (
@@ -1143,6 +1200,17 @@ export function InternalChatWorkspaceView({
                     placeholder="Type a message to ElFabriX (Enter to send, Shift+Enter for new line)…"
                     className="flex-1 resize-none rounded-xl bg-[#050c1d] border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
                   />
+                  <button
+                    type="button"
+                    disabled={sendingTelegram || sending}
+                    onClick={() => void handleSendToTelegram()}
+                    title={chatInput.trim() ? 'Send this message to Telegram' : 'Open Telegram Chat'}
+                    aria-label={chatInput.trim() ? 'Send message to Telegram' : 'Open Telegram Chat'}
+                    className="px-3 py-2.5 rounded-xl text-xs font-semibold bg-sky-500/15 border border-sky-400/40 text-sky-200 hover:bg-sky-500/25 disabled:opacity-50 inline-flex items-center gap-1.5 shrink-0 h-[44px]"
+                  >
+                    {sendingTelegram ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                    <span className="hidden sm:inline">Telegram</span>
+                  </button>
                   <button
                     type="submit"
                     disabled={sending || attaching || (!chatInput.trim() && pendingAttachments.length === 0)}
@@ -1935,6 +2003,15 @@ export function InternalChatWorkspaceView({
             </div>
           </section>
         </div>
+      )}
+
+      {/* FULL-PAGE TELEGRAM CHAT TAB */}
+      {activeTab === 'telegram' && (
+        <TelegramChatPanel
+          operatorName={operatorName}
+          onToast={onToast}
+          onOpenTelegramSetup={onOpenTelegramSetup}
+        />
       )}
     </div>
   );

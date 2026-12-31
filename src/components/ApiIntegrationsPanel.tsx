@@ -628,13 +628,21 @@ export function ApiIntegrationsPanel({
                     >
                       {row.hasValue ? 'Configured' : 'Unset'}
                     </span>
-                    {row.connected ? (
-                      <span
+                    {row.hasValue || row.connected ? (
+                      <button
+                        type="button"
                         aria-label="Status: Connected"
-                        className="px-2 py-0.5 rounded-md border text-[10px] font-semibold bg-sky-500/15 border-sky-400/35 text-sky-200 shrink-0"
+                        title={
+                          row.connected
+                            ? 'Live check passed — click to re-verify'
+                            : 'Configured — click to run live verification'
+                        }
+                        disabled={connectingNo === row.no}
+                        onClick={() => void handleConnectRow(row)}
+                        className="px-2 py-0.5 rounded-md border text-[10px] font-semibold bg-sky-500/15 border-sky-400/35 text-sky-200 hover:bg-sky-500/25 disabled:opacity-50 shrink-0 transition-colors"
                       >
-                        Connected
-                      </span>
+                        {connectingNo === row.no ? 'Checking…' : 'Connected'}
+                      </button>
                     ) : (
                       <button
                         type="button"

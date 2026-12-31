@@ -31,6 +31,7 @@ import {
 interface PersistentOrbLauncherProps {
   activeSection: NavSection;
   onOpenOrbWorkspace: () => void;
+  onOpenTelegramChat?: () => void;
 }
 
 type VoicePhase = 'idle' | 'listening' | 'transcribing' | 'thinking' | 'speaking';
@@ -38,6 +39,7 @@ type VoicePhase = 'idle' | 'listening' | 'transcribing' | 'thinking' | 'speaking
 export function PersistentOrbLauncher({
   activeSection,
   onOpenOrbWorkspace,
+  onOpenTelegramChat,
 }: PersistentOrbLauncherProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [prompt, setPrompt] = useState('');
@@ -437,6 +439,44 @@ export function PersistentOrbLauncher({
     void sendMessage(prompt, false);
   };
 
+  const handleQuickTelegram = async () => {
+    const text = prompt.trim();
+    if (!text) {
+      stopMicCapture(true);
+      stopAudioPlayback();
+      setDrawerOpen(false);
+      onOpenTelegramChat?.();
+      return;
+    }
+    setError(null);
+    setPhase('thinking');
+    try {
+      const res = await fetch('/api/laptop-manager/telegram/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'ElFabriX Chatbox', message: text }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      setMessages((prev) => [
+        ...prev,
+        { role: 'user', text: `[Telegram] ${text}` },
+        { role: 'orb', text: data.message || 'Delivered to your paired Telegram chat.' },
+      ]);
+      setPrompt('');
+    } catch (err: any) {
+      setError(err?.message || 'Telegram send failed.');
+    } finally {
+      setPhase('idle');
+    }
+  };
+
   if (activeSection === 'elfabrix') return null;
 
   const isListening = phase === 'listening';
@@ -645,6 +685,17 @@ export function PersistentOrbLauncher({
               disabled={isBusy}
               className="flex-1 h-9 px-3 rounded-lg bg-[#050d20] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/70"
             />
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => void handleQuickTelegram()}
+              title={prompt.trim() ? 'Send message via Telegram' : 'Open Telegram Chat'}
+              aria-label={prompt.trim() ? 'Send message via Telegram' : 'Open Telegram Chat'}
+              className="h-9 px-2.5 rounded-lg bg-sky-500/15 border border-sky-400/40 text-sky-200 flex items-center gap-1 text-[10.5px] font-semibold hover:bg-sky-500/25 disabled:opacity-40 shrink-0"
+            >
+              <Send className="w-3 h-3" />
+              <span>TG</span>
+            </button>
             <button
               type="submit"
               disabled={isBusy || !prompt.trim()}

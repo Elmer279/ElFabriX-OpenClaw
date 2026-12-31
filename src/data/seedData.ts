@@ -12,6 +12,7 @@ import type {
   ToolPermission,
   WorkflowPipeline,
 } from '../types';
+import { ensureOpenClawAgentProfile } from './openClawAgentProfiles';
 
 export const INITIAL_SETTINGS: AppSettings = {
   workspaceName: 'ElFabriX AI Automation & Development',
@@ -64,7 +65,7 @@ export const INITIAL_DISPATCHES: DispatchNotice[] = [
   },
 ];
 
-export const INITIAL_AGENTS: AgentRecord[] = [
+const RAW_INITIAL_AGENTS: AgentRecord[] = [
   {
     id: 'ag-atlas',
     name: 'Atlas',
@@ -224,7 +225,7 @@ export const INITIAL_AGENTS: AgentRecord[] = [
     name: 'Delta',
     codename: 'claw-orch-05',
     role: 'Orchestrator',
-    status: 'Paused',
+    status: 'Active',
     provider: 'Meta',
     model: 'Llama 3.3 70B',
     temperature: 0.25,
@@ -238,7 +239,7 @@ export const INITIAL_AGENTS: AgentRecord[] = [
     owner: 'Routing Lab',
     systemPrompt:
       'Lightweight intake router classifying incoming webhooks, batching similar prompts, and dispatching low-latency tasks to worker pools.',
-    tools: ['Workflow Bus', 'Task Queue'],
+    tools: ['Workflow Bus', 'Task Queue', 'Vector KB'],
     memoryScope: 'Session',
   },
   {
@@ -441,7 +442,22 @@ export const INITIAL_AGENTS: AgentRecord[] = [
   },
 ];
 
+export const INITIAL_AGENTS: AgentRecord[] = RAW_INITIAL_AGENTS.map(ensureOpenClawAgentProfile);
+
 export const INITIAL_TASKS: AgentTask[] = [
+  {
+    id: 'tsk-4830',
+    title: 'Classify incoming webhooks & batch low-latency queue tasks',
+    agentId: 'ag-delta',
+    agentName: 'Delta',
+    workflowName: 'Webhook Intake & Batch Routing',
+    status: 'Queued',
+    priority: 'Normal',
+    tokensUsed: 0,
+    durationSec: 0,
+    createdAt: '10:50 AM',
+    summary: 'Deduplicates incoming webhook payloads, batches similar prompts, and dispatches routed tasks to specialist queues via FreeLLMAPI/Groq fallback.',
+  },
   {
     id: 'tsk-4829',
     title: 'Run 8-step diagnostics & allowlisted recovery queue check',
@@ -845,6 +861,21 @@ export const INITIAL_WORKFLOWS: WorkflowPipeline[] = [
       { id: 'yd3', label: 'Verify & Report', agentId: 'ag-yoda', agentName: 'Yoda', role: 'Operations', action: 'Confirm recovery & audit log', status: 'Pending' },
     ],
   },
+  {
+    id: 'wf-delta-intake',
+    name: 'Webhook Intake & Batch Routing',
+    category: 'Operations',
+    description: 'Classifies incoming webhooks, batches similar requests, and routes low-latency workloads to the optimal specialist agent queue.',
+    schedule: 'On webhook event',
+    lastRun: 'Just now',
+    avgDurationMin: 0.6,
+    passRate: 92.4,
+    runsCount: 47,
+    steps: [
+      { id: 'di1', label: 'Classify Payload', agentId: 'ag-delta', agentName: 'Delta', role: 'Orchestrator', action: 'Score intent & deduplicate batch', status: 'Completed' },
+      { id: 'di2', label: 'Queue Dispatch', agentId: 'ag-atlas', agentName: 'Atlas', role: 'Orchestrator', action: 'Verify target specialist slot', status: 'Pending' },
+    ],
+  },
 ];
 
 export const INITIAL_SCHEDULED_RUNS: ScheduledRun[] = [
@@ -1072,6 +1103,78 @@ export const INITIAL_TOOLS: ToolPermission[] = [
     endpoint: 'mcp://store-review.elfabrix/audit',
     dailyCalls: 412,
     enabledRoles: { Orchestrator: true, Engineering: true, Research: false, Operations: false, Security: true, Content: true },
+  },
+  {
+    id: 'tl-workflow-bus',
+    name: 'Workflow Bus',
+    category: 'Orchestration',
+    description: 'Publishes and coordinates multi-agent stage transitions and handoff contracts.',
+    endpoint: 'mcp://bus.openclaw/workflows',
+    dailyCalls: 1840,
+    enabledRoles: { Orchestrator: true, Engineering: false, Research: true, Operations: true, Security: false, Content: false },
+  },
+  {
+    id: 'tl-task-queue',
+    name: 'Task Queue',
+    category: 'Orchestration',
+    description: 'Schedules, retries, and tracks delegated agentic task executions across the fleet.',
+    endpoint: 'mcp://queue.openclaw/tasks',
+    dailyCalls: 2640,
+    enabledRoles: { Orchestrator: true, Engineering: true, Research: true, Operations: true, Security: false, Content: false },
+  },
+  {
+    id: 'tl-test-runner',
+    name: 'Test Runner',
+    category: 'Compute',
+    description: 'Runs unit, integration, lint, and regression test suites inside isolated sandboxes.',
+    endpoint: 'mcp://runner.openclaw/test',
+    dailyCalls: 1120,
+    enabledRoles: { Orchestrator: false, Engineering: true, Research: false, Operations: true, Security: true, Content: false },
+  },
+  {
+    id: 'tl-code-search',
+    name: 'Code Search',
+    category: 'Code',
+    description: 'Semantic and exact symbol search across connected repositories and diffs.',
+    endpoint: 'mcp://search.openclaw/code',
+    dailyCalls: 1580,
+    enabledRoles: { Orchestrator: true, Engineering: true, Research: true, Operations: false, Security: true, Content: false },
+  },
+  {
+    id: 'tl-doc-store',
+    name: 'Doc Store',
+    category: 'Memory',
+    description: 'Stores versioned research briefs, changelogs, handover notes, and SQL exports.',
+    endpoint: 'mcp://docs.openclaw/store',
+    dailyCalls: 940,
+    enabledRoles: { Orchestrator: true, Engineering: false, Research: true, Operations: false, Security: false, Content: true },
+  },
+  {
+    id: 'tl-metrics-api',
+    name: 'Metrics API',
+    category: 'Observability',
+    description: 'Reads live latency, error rates, alert streams, and SLA metrics for triage.',
+    endpoint: 'mcp://metrics.openclaw/query',
+    dailyCalls: 1930,
+    enabledRoles: { Orchestrator: true, Engineering: false, Research: false, Operations: true, Security: true, Content: false },
+  },
+  {
+    id: 'tl-runbook-index',
+    name: 'Runbook Index',
+    category: 'Operations',
+    description: 'Indexed operational runbooks, escalation procedures, and rollback guides.',
+    endpoint: 'mcp://runbooks.openclaw/search',
+    dailyCalls: 420,
+    enabledRoles: { Orchestrator: true, Engineering: false, Research: false, Operations: true, Security: false, Content: true },
+  },
+  {
+    id: 'tl-secret-scanner',
+    name: 'Secret Scanner',
+    category: 'Security',
+    description: 'Scans diffs, configs, and dependencies for leaked credentials and unsafe patterns.',
+    endpoint: 'mcp://security.openclaw/scan',
+    dailyCalls: 615,
+    enabledRoles: { Orchestrator: false, Engineering: true, Research: false, Operations: false, Security: true, Content: false },
   },
 ];
 

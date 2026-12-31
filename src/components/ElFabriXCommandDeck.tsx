@@ -591,6 +591,16 @@ export function ElFabriXCommandDeck({
               >
                 <Send className="w-3.5 h-3.5" />
               </button>
+              <button
+                type="button"
+                onClick={() => onNavigate?.('telegram')}
+                title="Open Telegram"
+                aria-label="Open Telegram"
+                className="h-8 px-2 rounded-lg bg-sky-500/15 border border-sky-400/40 text-sky-200 hover:bg-sky-500/25 inline-flex items-center gap-1 text-[10.5px] font-semibold shrink-0"
+              >
+                <Send className="w-3 h-3" />
+                <span>TG</span>
+              </button>
             </form>
 
             {orbError && (

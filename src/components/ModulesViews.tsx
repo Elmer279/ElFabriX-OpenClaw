@@ -51,6 +51,7 @@ import type {
   ToolPermission,
   WorkflowPipeline,
 } from '../types';
+import { evaluateAgentOpenClawReadiness } from '../data/openClawAgentProfiles';
 import { downloadCsv, downloadJson } from '../utils/export';
 import { ApiIntegrationsPanel } from './ApiIntegrationsPanel';
 import { FreeLlmAgentPanel } from './FreeLlmAgentPanel';
@@ -221,6 +222,14 @@ export function AgentRegistryView({
           a.codename.toLowerCase().includes(q) ||
           a.provider.toLowerCase().includes(q) ||
           a.owner.toLowerCase().includes(q) ||
+          (a.primaryTask ?? '').toLowerCase().includes(q) ||
+          (a.builtInMemory?.filePath ?? '').toLowerCase().includes(q) ||
+          (a.skills ?? []).some(
+            (s) =>
+              s.name.toLowerCase().includes(q) ||
+              s.openClawSkill.toLowerCase().includes(q)
+          ) ||
+          (a.integrations ?? []).some((i) => i.toLowerCase().includes(q)) ||
           a.tools.some((tool) => tool.toLowerCase().includes(q)) ||
           agentKeys.some((k) => k.includes(q));
         if (!match) return false;
@@ -251,11 +260,24 @@ export function AgentRegistryView({
     [agents]
   );
 
+  const openClawReadyCount = useMemo(
+    () =>
+      agents.filter((a) =>
+        evaluateAgentOpenClawReadiness(
+          a,
+          taskCountByAgent.get(a.id) ?? 0,
+          workflowCountByAgent.get(a.id) ?? 0,
+          (keyStatsByAgent.get(a.id) ?? { total: 0 }).total
+        ).ready
+      ).length,
+    [agents, taskCountByAgent, workflowCountByAgent, keyStatsByAgent]
+  );
+
   return (
     <div className="space-y-4">
       <SectionHeader
         title="Agent Registry"
-        subtitle={`Synchronized unique fleet (${uniqueNameCount}/${agents.length} unique names), ${workflows.length} workflows, ${tools.length} tools, and ${populatedEnvRows.length} API keys.`}
+        subtitle={`OpenClaw fleet readiness ${openClawReadyCount}/${agents.length} (agentic loop, memory, skills, task, integrations) · ${uniqueNameCount}/${agents.length} unique names · ${workflows.length} workflows · ${tools.length} tools.`}
         action={
           <>
             {onSyncRegistry && (
@@ -291,6 +313,12 @@ export function AgentRegistryView({
                       ApiKeyNames: (keysByAgent.get(a.id) ?? []).map((r) => r.key).join('; '),
                       ConnectedKeys: stats.connected,
                       Tools: a.tools.join('; '),
+                      AgenticLoop: (a.agenticLoop?.steps ?? []).join(' -> '),
+                      PrimaryTask: a.primaryTask ?? '',
+                      Skills: (a.skills ?? []).map((s) => s.openClawSkill).join('; '),
+                      BuiltInMemory: a.builtInMemory?.filePath ?? '',
+                      MemoryEntries: a.builtInMemory?.entries?.length ?? 0,
+                      Integrations: (a.integrations ?? []).join('; '),
                       TasksCompleted: a.tasksCompleted,
                       SuccessRate: a.successRate,
                       AvgLatencySec: a.avgLatencySec,
@@ -329,8 +357,14 @@ export function AgentRegistryView({
           </p>
         </div>
         <div className="kpi-purple rounded-2xl p-4">
-          <p className="text-[11px] font-medium text-violet-200/80">Avg Pass Rate</p>
-          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{avgPassRate.toFixed(1)}%</p>
+          <p className="text-[11px] font-medium text-violet-200/80">OpenClaw Ready</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">
+            {openClawReadyCount}{' '}
+            <span className="text-base font-medium text-violet-200/75">/ {agents.length}</span>
+          </p>
+          <p className="text-[10.5px] text-violet-200/75 mt-0.5 tabular-nums">
+            {avgPassRate.toFixed(1)}% avg pass rate
+          </p>
         </div>
         <div className="kpi-amber rounded-2xl p-4">
           <p className="text-[11px] font-medium text-amber-200/80">API Keys Linked</p>
@@ -408,6 +442,7 @@ export function AgentRegistryView({
               <tr className="border-b border-white/[0.08] text-slate-400 font-medium">
                 <th className="px-5 py-3">Agent</th>
                 <th className="px-4 py-3">Role</th>
+                <th className="px-4 py-3">OpenClaw Profile</th>
                 <th className="px-4 py-3">Model</th>
                 <th className="px-4 py-3">API Integrations</th>
                 <th className="px-4 py-3">Status</th>
@@ -422,7 +457,7 @@ export function AgentRegistryView({
             <tbody className="divide-y divide-white/[0.06]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="px-5 py-10 text-center text-slate-400">
+                  <td colSpan={12} className="px-5 py-10 text-center text-slate-400">
                     No agents match your current filter.
                   </td>
                 </tr>
@@ -452,6 +487,46 @@ export function AgentRegistryView({
                         </div>
                       </td>
                       <td className="px-4 py-3 text-slate-200 whitespace-nowrap">{agent.role}</td>
+                      <td className="px-4 py-3 min-w-[210px] max-w-[260px]">
+                        {(() => {
+                          const readiness = evaluateAgentOpenClawReadiness(
+                            agent,
+                            taskCountByAgent.get(agent.id) ?? 0,
+                            workflowCountByAgent.get(agent.id) ?? 0,
+                            keyStatsByAgent.get(agent.id)?.total ?? 0
+                          );
+                          return (
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-1.5 text-[10.5px]">
+                                <span
+                                  className={`font-semibold tabular-nums ${
+                                    readiness.ready ? 'text-emerald-300' : 'text-amber-300'
+                                  }`}
+                                >
+                                  {readiness.score}/{readiness.total} Agentic
+                                </span>
+                                <span className="text-slate-600">·</span>
+                                <span className="text-violet-300">
+                                  {agent.skills?.length ?? 0} skills
+                                </span>
+                                <span className="text-slate-600">·</span>
+                                <span className="text-cyan-300">
+                                  {agent.builtInMemory?.entries?.length ?? 0} mem
+                                </span>
+                              </div>
+                              <div
+                                className="text-[10.5px] text-slate-400 truncate"
+                                title={agent.primaryTask ?? agent.systemPrompt}
+                              >
+                                {agent.primaryTask ?? agent.systemPrompt}
+                              </div>
+                              <div className="text-[10px] font-mono text-slate-500 truncate">
+                                {agent.builtInMemory?.filePath ?? `memory/${agent.codename}.md`} · {agent.integrations?.length ?? 0} integrations
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <div className="text-slate-200">{agent.model}</div>
                         <div className="text-[11px] text-sky-300/90">{agent.provider}</div>

@@ -25,7 +25,7 @@ import {
 } from './components/ModulesViews';
 import { OverviewView } from './components/OverviewView';
 import { ElFabriXCommandCenterView } from './components/ElFabriXCommandCenterView';
-import { InternalChatWorkspaceView } from './components/InternalChatWorkspaceView';
+import { InternalChatWorkspaceView, type InternalChatTab } from './components/InternalChatWorkspaceView';
 import { McpNotebookLmView } from './components/McpNotebookLmView';
 import { ElFabriXLaptopManagerView } from './components/ElFabriXLaptopManagerView';
 import { AppProjectApplicationView } from './components/AppProjectApplicationView';
@@ -53,6 +53,7 @@ import {
   INITIAL_TOOLS,
   INITIAL_WORKFLOWS,
 } from './data/seedData';
+import { ensureOpenClawAgentProfile } from './data/openClawAgentProfiles';
 import type {
   ActivityEvent,
   AgentRecord,
@@ -119,6 +120,9 @@ function loadLocalFallback(): PersistedState | null {
           : n
       );
     }
+    if (Array.isArray(parsed?.agents)) {
+      parsed.agents = parsed.agents.map(ensureOpenClawAgentProfile);
+    }
     return parsed;
   } catch {
     return null;
@@ -137,10 +141,12 @@ export default function App() {
   const [taskWorkflowFilter, setTaskWorkflowFilter] = useState<string>('All');
 
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [internalChatTabOverride, setInternalChatTabOverride] = useState<InternalChatTab | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('api-settings');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const handleNavigateSection = (section: NavSection) => {
+    setInternalChatTabOverride(null);
     if (section === 'tools') {
       setSettingsTab('memory-tools');
       setActiveSection('settings');
@@ -214,7 +220,7 @@ export default function App() {
         nextSettings.providerDiscoveryApprovalRequired ??= true;
         setSettings(nextSettings);
       }
-      if (Array.isArray(data.agents)) setAgents(data.agents);
+      if (Array.isArray(data.agents)) setAgents(data.agents.map(ensureOpenClawAgentProfile));
       if (Array.isArray(data.applications)) setApplications(data.applications);
       if (Array.isArray(data.tasks)) setTasks(data.tasks);
       if (Array.isArray(data.workflows)) setWorkflows(data.workflows);
@@ -304,7 +310,7 @@ export default function App() {
     } catch {
       // Fall back to local mutation
     }
-    const created: AgentRecord = {
+    const created: AgentRecord = ensureOpenClawAgentProfile({
       ...draft,
       id: `ag-${Date.now()}`,
       tasksCompleted: 0,
@@ -313,7 +319,7 @@ export default function App() {
       monthlyTokensM: 0.1,
       monthlyCostUsd: 4,
       lastActive: 'Just now',
-    };
+    });
     setAgents((prev) => [created, ...prev]);
     appendActivity('New agent deployed', `${created.name} · ${created.role} (${created.model})`, 'deploy');
     showToast(`Deployed agent ${created.name}`);
@@ -348,17 +354,24 @@ export default function App() {
   const handleRunAgentTest = async (id: string) => {
     const target = agents.find((a) => a.id === id);
     if (!target) return;
-    showToast(`${target.name} completed diagnostic test`);
 
     try {
       const res = await fetch(`/api/agents/${id}/test`, { method: 'POST' });
       if (res.ok) {
+        const payload = (await res.json().catch(() => ({}))) as {
+          readiness?: { score: number; total: number };
+        };
         await hydrateFromApi();
+        const badge = payload.readiness
+          ? `${payload.readiness.score}/${payload.readiness.total} OpenClaw pillars verified`
+          : 'diagnostic passed';
+        showToast(`${target.name}: ${badge}`);
         return;
       }
     } catch {
       // Fallback below
     }
+    showToast(`${target.name} completed diagnostic test`);
     setAgents((prev) =>
       prev.map((a) =>
         a.id === id
@@ -372,6 +385,48 @@ export default function App() {
       )
     );
     appendActivity('Diagnostic run passed', `${target.name} · verified tool schema`, 'complete', target.name);
+  };
+
+  const handleAddAgentMemoryEntry = async (
+    id: string,
+    entry: { title: string; detail: string; kind: 'decision' | 'lesson' | 'context' | 'verification' }
+  ) => {
+    const target = agents.find((a) => a.id === id);
+    if (!target) return;
+    try {
+      const res = await fetch(`/api/agents/${id}/memory`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(entry),
+      });
+      if (res.ok) {
+        await hydrateFromApi();
+        showToast(`Saved memory note to ${target.name}`);
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+    const localEntry = {
+      id: `mem-${id}-${Date.now()}`,
+      ...entry,
+      recordedAt: new Date().toISOString().slice(0, 10),
+    };
+    setAgents((prev) =>
+      prev.map((a) => {
+        if (a.id !== id) return a;
+        const hydrated = ensureOpenClawAgentProfile(a);
+        return {
+          ...hydrated,
+          builtInMemory: {
+            ...hydrated.builtInMemory!,
+            entries: [localEntry, ...(hydrated.builtInMemory?.entries ?? [])].slice(0, 40),
+          },
+          lastActive: 'Just now',
+        };
+      })
+    );
+    showToast(`Saved memory note to ${target.name}`);
   };
 
   const handleUpdateAgent = async (id: string, patch: Partial<AgentRecord>) => {
@@ -1043,14 +1098,22 @@ export default function App() {
         ) : (
           <InternalChatWorkspaceView
             initialTab={
-              activeSection === 'calendar'
+              internalChatTabOverride ??
+              (activeSection === 'calendar'
                 ? 'calendar'
                 : activeSection === 'notes'
                   ? 'notes'
-                  : 'chat'
+                  : 'chat')
             }
             operatorName={settings.operatorName}
-            onBack={() => setActiveSection('elfabrix')}
+            onBack={() => {
+              setInternalChatTabOverride(null);
+              setActiveSection('elfabrix');
+            }}
+            onOpenTelegramSetup={() => {
+              setInternalChatTabOverride(null);
+              setActiveSection('telegram');
+            }}
             onToast={showToast}
           />
         )}
@@ -1507,6 +1570,7 @@ export default function App() {
         onToggleStatus={handleToggleAgentStatus}
         onRunTest={handleRunAgentTest}
         onUpdateAgent={handleUpdateAgent}
+        onAddMemoryEntry={handleAddAgentMemoryEntry}
         onOpenApiIntegrations={() => {
           setSettingsTab('api-settings');
           setActiveSection('settings');
@@ -1518,6 +1582,10 @@ export default function App() {
       <PersistentOrbLauncher
         activeSection={activeSection}
         onOpenOrbWorkspace={() => setActiveSection('elfabrix')}
+        onOpenTelegramChat={() => {
+          setInternalChatTabOverride('telegram');
+          setActiveSection('internal-chat');
+        }}
       />
 
       {/* Action feedback toast */}

@@ -24,6 +24,10 @@ import {
   INITIAL_TOOLS,
   INITIAL_WORKFLOWS,
 } from './src/data/seedData';
+import {
+  ensureOpenClawAgentProfile,
+  evaluateAgentOpenClawReadiness,
+} from './src/data/openClawAgentProfiles';
 import type {
   AccountsSheetConfig,
   ActivityEvent,
@@ -498,10 +502,20 @@ function loadState(): ServerState {
               : step
           ),
         }));
+      const migrateAgenticProfiles = (agents: AgentRecord[]): AgentRecord[] =>
+        agents.map((agent) => {
+          const normalized = ensureOpenClawAgentProfile(agent);
+          if (agent.id === 'ag-delta' && !agent.isAgentic && agent.status === 'Paused') {
+            return { ...normalized, status: 'Active' as const };
+          }
+          return normalized;
+        });
       return {
         settings: loadedSettings,
-        agents: ensureUniqueAgentNames(
-          migrateRenamedAgents(mergeById(parsed.agents, fallback.agents))
+        agents: migrateAgenticProfiles(
+          ensureUniqueAgentNames(
+            migrateRenamedAgents(mergeById(parsed.agents, fallback.agents))
+          )
         ),
         applications: Array.isArray(parsed.applications)
           ? parsed.applications
@@ -637,6 +651,62 @@ const VALID_APP_STATUSES = new Set<ApplicationStatus>([
 
 async function startServer() {
   const app = express();
+  // In-memory store for newly submitted plaintext env row values (never written to JSON or returned via GET)
+  const runtimeEnvRowValues = new Map<number, string>();
+  let hydrateEnvRowsIfCold: (() => Promise<void>) | null = null;
+
+  const normalizeSecretKey = (value: string): string =>
+    value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+  const resolveGeminiApiKey = (preferSecondary = false): string => {
+    const envPrimary = process.env.GEMINI_API_KEY?.trim() || '';
+    const envSecondary = process.env.GEMINI_API_KEY2?.trim() || '';
+    if (preferSecondary) {
+      if (envSecondary) return envSecondary;
+      if (envPrimary) return envPrimary;
+    } else {
+      if (envPrimary) return envPrimary;
+      if (envSecondary) return envSecondary;
+    }
+
+    const geminiRows = state.envRows
+      .filter((row) => normalizeSecretKey(row.key || '').startsWith('GEMINIAPIKEY'))
+      .sort((a, b) => {
+        const connectedDiff = Number(Boolean(b.connected)) - Number(Boolean(a.connected));
+        if (connectedDiff !== 0) return connectedDiff;
+        if (preferSecondary) {
+          const rank = (k: string) => {
+            const nk = normalizeSecretKey(k);
+            if (nk === 'GEMINIAPIKEY2') return 0;
+            if (nk === 'GEMINIAPIKEY3') return 1;
+            if (nk === 'GEMINIAPIKEY1') return 2;
+            return 3;
+          };
+          const rankDiff = rank(a.key) - rank(b.key);
+          if (rankDiff !== 0) return rankDiff;
+        }
+        return a.no - b.no;
+      });
+
+    for (const row of geminiRows) {
+      const candidate = runtimeEnvRowValues.get(row.no)?.trim() || '';
+      if (candidate && !candidate.startsWith('PENDING_KEY')) return candidate;
+    }
+    return '';
+  };
+
+  const ensureGeminiApiKey = async (preferSecondary = false): Promise<string> => {
+    let key = resolveGeminiApiKey(preferSecondary);
+    if (!key && hydrateEnvRowsIfCold) {
+      await hydrateEnvRowsIfCold();
+      key = resolveGeminiApiKey(preferSecondary);
+    }
+    return key;
+  };
+
+  const GEMINI_MISSING_ERROR =
+    'No Gemini API key available. Add GEMINI_API_KEY1 (or GEMINI_API_KEY) in Settings → API Integrations or AI Studio Secrets.';
+
   const defaultJsonParser = express.json({ limit: '1mb' });
   app.use((req, res, next) => {
     if (req.path === '/api/elfabrix/orb/transcribe') {
@@ -662,10 +732,10 @@ async function startServer() {
 
   // AI-Powered Agentic Integration Advisor for Tab A (User Input)
   app.post('/api/input/suggest-integrations', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = await ensureGeminiApiKey();
     if (!apiKey) {
       res.status(503).json({
-        error: 'Gemini API key is not configured on the server. Please check Settings > Secrets to attach a key.',
+        error: GEMINI_MISSING_ERROR,
       });
       return;
     }
@@ -807,7 +877,7 @@ Strict rules:
 
   // AI-Powered Single Autonomous Agent Brief Enhancer (Tab A: Agent Brief)
   app.post('/api/single-agent/enhance-brief', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = await ensureGeminiApiKey();
     if (!apiKey) {
       res.status(503).json({
         error: 'Gemini API key is not configured on the server. Using local heuristics instead.',
@@ -974,7 +1044,7 @@ Rules:
 
   // AI-Powered Brief Enhancer for App Project Application (Tab A: App Brief)
   app.post('/api/mobile/enhance-brief', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY2;
+    const apiKey = await ensureGeminiApiKey();
     if (!apiKey) {
       res.status(503).json({
         error: 'Gemini API key is not configured on the server. Using local heuristics instead.',
@@ -1155,7 +1225,7 @@ Rules:
 
   // AI-Powered Store Review, Privacy & ASO Agent for App Project Application (Tab I: Review Agent)
   app.post('/api/mobile/review-agent', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY2;
+    const apiKey = await ensureGeminiApiKey();
     if (!apiKey) {
       res.status(503).json({
         error: 'Gemini API key is not configured on the server. Using local compliance audit instead.',
@@ -1355,10 +1425,10 @@ Rules:
 
   // AI-Powered Store Deploy Messaging Agent for App Project Application (Tab G: Store Deploy)
   app.post('/api/mobile/deploy-agent/message', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = await ensureGeminiApiKey();
     if (!apiKey) {
       res.status(503).json({
-        error: 'Gemini API key is not configured on the server. Please check Settings > Secrets to attach a key.',
+        error: GEMINI_MISSING_ERROR,
       });
       return;
     }
@@ -1615,10 +1685,10 @@ Your responsibilities:
 
   // AI-Powered Reference-Compliant Project Blueprint Generator for Multi-Agent Project Application
   app.post('/api/multi-agent/generate-blueprint', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = await ensureGeminiApiKey();
     if (!apiKey) {
       res.status(503).json({
-        error: 'Gemini API key is not configured on the server. Please check Settings > Secrets to attach a key.',
+        error: GEMINI_MISSING_ERROR,
       });
       return;
     }
@@ -1857,10 +1927,10 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
 
   // Dedicated Project Scout Agent: searches & scrapes the web for unique or hybrid Multi-Agent projects
   app.post('/api/multi-agent/scout-projects', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY2;
+    const apiKey = await ensureGeminiApiKey(true);
     if (!apiKey) {
       res.status(503).json({
-        error: 'GEMINI_API_KEY2 is not configured on the server. Please add GEMINI_API_KEY2 in Settings > Secrets.',
+        error: GEMINI_MISSING_ERROR,
       });
       return;
     }
@@ -2211,11 +2281,10 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
   // Separate Single-Agent Discovery Scout: searches & scrapes the live web for unique autonomous agents
   // or hybrid combinations of multiple multi-agent apps consolidated into ONE cohesive Agent
   app.post('/api/single-agent/scout-agents', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY2 || process.env.GEMINI_API_KEY;
+    const apiKey = await ensureGeminiApiKey(true);
     if (!apiKey) {
       res.status(503).json({
-        error:
-          'No Gemini API key is configured on the server. Please add GEMINI_API_KEY or GEMINI_API_KEY2 in Settings > Secrets.',
+        error: GEMINI_MISSING_ERROR,
       });
       return;
     }
@@ -2741,12 +2810,24 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
         body.memoryScope === 'Global' || body.memoryScope === 'Session'
           ? body.memoryScope
           : 'Workspace',
+      isAgentic: true,
+      primaryTask:
+        typeof body.primaryTask === 'string' && body.primaryTask.trim()
+          ? body.primaryTask.trim().slice(0, 600)
+          : undefined,
+      skills: Array.isArray(body.skills) ? body.skills : undefined,
+      integrations: Array.isArray(body.integrations)
+        ? body.integrations.filter((i): i is string => typeof i === 'string' && i.trim().length > 0)
+        : undefined,
+      builtInMemory: body.builtInMemory,
+      agenticLoop: body.agenticLoop,
     };
 
-    state.agents = [created, ...state.agents];
-    logActivity('New agent deployed', `${created.name} · ${created.role} (${created.model})`, 'deploy');
+    const hydrated = ensureOpenClawAgentProfile(created);
+    state.agents = [hydrated, ...state.agents];
+    logActivity('New agent deployed', `${hydrated.name} · ${hydrated.role} (${hydrated.model}) · OpenClaw 5/5`, 'deploy');
     persistState();
-    res.status(201).json(created);
+    res.status(201).json(hydrated);
   });
 
   const VALID_AGENT_ROLES = new Set<AgentRecord['role']>([
@@ -2831,10 +2912,66 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
         typeof body.systemPrompt === 'string' && body.systemPrompt.trim()
           ? body.systemPrompt.trim().slice(0, 2000)
           : existing.systemPrompt,
+      primaryTask:
+        typeof body.primaryTask === 'string' && body.primaryTask.trim()
+          ? body.primaryTask.trim().slice(0, 600)
+          : existing.primaryTask,
+      skills: Array.isArray(body.skills)
+        ? body.skills
+            .filter(
+              (s) =>
+                s &&
+                typeof s.name === 'string' &&
+                s.name.trim().length > 0 &&
+                typeof s.openClawSkill === 'string' &&
+                s.openClawSkill.trim().length > 0
+            )
+            .map((s, i) => ({
+              id: typeof s.id === 'string' && s.id.trim() ? s.id.trim().slice(0, 60) : `sk-${existing.id}-${i}`,
+              name: s.name.trim().slice(0, 80),
+              openClawSkill: s.openClawSkill.trim().slice(0, 60),
+              purpose: typeof s.purpose === 'string' ? s.purpose.trim().slice(0, 240) : '',
+            }))
+        : existing.skills,
+      integrations: Array.isArray(body.integrations)
+        ? Array.from(
+            new Set(
+              body.integrations
+                .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+                .map((item) => item.trim().slice(0, 80))
+            )
+          )
+        : existing.integrations,
+      builtInMemory: body.builtInMemory
+        ? {
+            enabled: true,
+            filePath:
+              typeof body.builtInMemory.filePath === 'string' && body.builtInMemory.filePath.trim()
+                ? body.builtInMemory.filePath.trim().slice(0, 120)
+                : existing.builtInMemory?.filePath || `memory/${existing.codename}.md`,
+            dailyLogPath:
+              typeof body.builtInMemory.dailyLogPath === 'string' && body.builtInMemory.dailyLogPath.trim()
+                ? body.builtInMemory.dailyLogPath.trim().slice(0, 120)
+                : existing.builtInMemory?.dailyLogPath || `memory/${new Date().toISOString().slice(0, 10)}.md`,
+            scope: nextMemoryScope,
+            retention:
+              typeof body.builtInMemory.retention === 'string' && body.builtInMemory.retention.trim()
+                ? body.builtInMemory.retention.trim().slice(0, 160)
+                : existing.builtInMemory?.retention || 'Persistent workspace memory & daily logs',
+            entries: Array.isArray(body.builtInMemory.entries)
+              ? body.builtInMemory.entries.slice(0, 40)
+              : existing.builtInMemory?.entries ?? [],
+          }
+        : existing.builtInMemory
+          ? { ...existing.builtInMemory, scope: nextMemoryScope }
+          : existing.builtInMemory,
+      agenticLoop: body.agenticLoop ?? existing.agenticLoop,
+      isAgentic: true,
       lastActive: 'Just now',
     };
 
-    state.agents[idx] = updated;
+    const normalized = ensureOpenClawAgentProfile(updated);
+    state.agents[idx] = normalized;
 
     // Cascade name & role changes across tasks and workflows so the dashboard stays synced
     if (updated.name !== existing.name || updated.role !== existing.role) {
@@ -2861,7 +2998,48 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
       logActivity('Agent registry updated', `${updated.name} · ${updated.role} (${updated.model})`, 'route');
     }
     persistState();
-    res.json(updated);
+    res.json(normalized);
+  });
+
+  app.post('/api/agents/:id/memory', (req: Request, res: Response) => {
+    const idx = state.agents.findIndex((a) => a.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Agent not found' });
+      return;
+    }
+    const body = (req.body ?? {}) as { title?: unknown; detail?: unknown; kind?: unknown };
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 100) : '';
+    const detail = typeof body.detail === 'string' ? body.detail.trim().slice(0, 600) : '';
+    if (!title || !detail) {
+      res.status(400).json({ error: 'Both memory title and detail are required.' });
+      return;
+    }
+    const validKinds = new Set(['decision', 'lesson', 'context', 'verification']);
+    const kind =
+      typeof body.kind === 'string' && validKinds.has(body.kind)
+        ? (body.kind as 'decision' | 'lesson' | 'context' | 'verification')
+        : 'context';
+    const target = ensureOpenClawAgentProfile(state.agents[idx]);
+    const entry = {
+      id: `mem-${target.id}-${Date.now()}`,
+      title,
+      detail,
+      kind,
+      recordedAt: new Date().toISOString().slice(0, 10),
+    };
+    const nextMemory = {
+      ...target.builtInMemory!,
+      entries: [entry, ...(target.builtInMemory?.entries ?? [])].slice(0, 40),
+    };
+    const updated: AgentRecord = {
+      ...target,
+      builtInMemory: nextMemory,
+      lastActive: 'Just now',
+    };
+    state.agents[idx] = updated;
+    logActivity('Agent memory recorded', `${updated.name} · ${title}`, 'route', updated.name);
+    persistState();
+    res.status(201).json({ entry, agent: updated });
   });
 
   app.post('/api/agents/:id/test', (req: Request, res: Response) => {
@@ -2870,17 +3048,46 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
       res.status(404).json({ error: 'Agent not found' });
       return;
     }
-    const target = state.agents[idx];
+    const target = ensureOpenClawAgentProfile(state.agents[idx]);
+    const linkedTaskCount = state.tasks.filter((t) => t.agentId === target.id).length;
+    const linkedWorkflowCount = state.workflows.filter((wf) =>
+      wf.steps.some((step) => step.agentId === target.id)
+    ).length;
+    const linkedEnvKeyCount = state.envRows.filter(
+      (r) => r.key.trim().length > 0 && (r.assignedAgentIds ?? []).includes(target.id)
+    ).length;
+    const readiness = evaluateAgentOpenClawReadiness(
+      target,
+      linkedTaskCount,
+      linkedWorkflowCount,
+      linkedEnvKeyCount
+    );
+    const verificationEntry = {
+      id: `mem-${target.id}-chk-${Date.now()}`,
+      title: `OpenClaw readiness ${readiness.score}/${readiness.total}`,
+      detail: `Verified agentic loop (${target.agenticLoop?.steps.length ?? 0} steps), built-in memory (${target.builtInMemory?.filePath}), ${target.skills?.length ?? 0} skills, ${linkedTaskCount} task(s), ${linkedWorkflowCount} workflow(s), and ${target.integrations?.length ?? 0} integration(s).`,
+      kind: 'verification' as const,
+      recordedAt: new Date().toISOString().slice(0, 10),
+    };
     const updated: AgentRecord = {
       ...target,
+      builtInMemory: {
+        ...target.builtInMemory!,
+        entries: [verificationEntry, ...(target.builtInMemory?.entries ?? [])].slice(0, 40),
+      },
       tasksCompleted: target.tasksCompleted + 1,
       monthlyTokensM: Number((target.monthlyTokensM + 0.04).toFixed(2)),
       lastActive: 'Just now',
     };
     state.agents[idx] = updated;
-    logActivity('Diagnostic run passed', `${updated.name} · verified tool schema`, 'complete', updated.name);
+    logActivity(
+      'OpenClaw diagnostic passed',
+      `${updated.name} · ${readiness.score}/${readiness.total} pillars verified`,
+      'complete',
+      updated.name
+    );
     persistState();
-    res.json({ ok: true, agent: updated });
+    res.json({ ok: true, agent: updated, readiness });
   });
 
   app.delete('/api/agents/:id', (req: Request, res: Response) => {
@@ -3130,10 +3337,10 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
   });
 
   app.post('/api/applications/enhance-description', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = await ensureGeminiApiKey();
     if (!apiKey) {
       res.status(503).json({
-        error: 'Gemini API key is not configured on the server. Check Settings > Secrets.',
+        error: GEMINI_MISSING_ERROR,
       });
       return;
     }
@@ -3224,10 +3431,10 @@ Rules:
   });
 
   app.post('/api/applications/agentic-plan', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = await ensureGeminiApiKey();
     if (!apiKey) {
       res.status(503).json({
-        error: 'Gemini API key is not configured on the server. Check Settings > Secrets.',
+        error: GEMINI_MISSING_ERROR,
       });
       return;
     }
@@ -3446,10 +3653,10 @@ Return strictly valid JSON matching the schema. Keep outputs concise, concrete, 
   });
 
   app.post('/api/webapps/design', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = await ensureGeminiApiKey();
     if (!apiKey) {
       res.status(503).json({
-        error: 'Gemini API key is not configured on the server. Check Settings > Secrets.',
+        error: GEMINI_MISSING_ERROR,
       });
       return;
     }
@@ -4758,7 +4965,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       );
     }
     if (item.id === 'api-gemini' || item.envVarName === 'GEMINI_API_KEY') {
-      return process.env.GEMINI_API_KEY?.trim() || process.env.GEMINI_API_KEY2?.trim() || '';
+      return resolveGeminiApiKey();
     }
     if (item.id === 'api-huggingface' || item.envVarName === 'HUGGINGFACE_API_KEY') {
       return process.env.HUGGINGFACE_API_KEY?.trim() || process.env.HF_TOKEN?.trim() || '';
@@ -5183,8 +5390,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     }
   };
 
-  // In-memory store for newly submitted plaintext env row values (never written to JSON or returned via GET)
-  const runtimeEnvRowValues = new Map<number, string>();
+  // runtimeEnvRowValues is hoisted to top of startServer() for shared secret resolution
 
   const maskEnvValue = (val: string): string => {
     const trimmed = val.trim();
@@ -5723,6 +5929,12 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       supabaseSync,
       message: `${sheetMsg} ${supabaseSync.message}`,
     };
+  };
+
+  hydrateEnvRowsIfCold = async () => {
+    if (runtimeEnvRowValues.size === 0 && state.envSheetConfig.spreadsheetUrl) {
+      await syncEnvRowsFromGoogleSheet().catch(() => null);
+    }
   };
 
   app.post('/api/api-integrations/env-rows/fetch-sheet', async (req: Request, res: Response) => {
@@ -6799,7 +7011,7 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
       connected = await probe('https://api.resend.com/domains', {
         Authorization: `Bearer ${secretVal}`,
       });
-    } else if (upperKey.startsWith('TELEGRAM_BOT_TOKEN')) {
+    } else if (upperKey.replace(/[^A-Z0-9]/g, '').startsWith('TELEGRAMBOTTOKEN')) {
       connected = await probe(`https://api.telegram.org/bot${encodeURIComponent(secretVal)}/getMe`, {});
     } else if (upperKey.startsWith('SUPABASE_')) {
       const sbUrl = getSupabaseUrl();
@@ -7017,12 +7229,10 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
       }
     }
 
-    const apiKey =
-      process.env.GEMINI_API_KEY?.trim() || process.env.GEMINI_API_KEY2?.trim() || '';
+    const apiKey = await ensureGeminiApiKey();
     if (!apiKey) {
       res.status(503).json({
-        error:
-          'GEMINI_API_KEY is not configured. Add it in Settings → Secrets to auto-generate API URLs from the web.',
+        error: GEMINI_MISSING_ERROR,
       });
       return;
     }
@@ -8706,10 +8916,10 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
 
   // ElFabriX Orb: Real AI instruction answering & multi-agent routing
   app.post('/api/elfabrix/orb', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = await ensureGeminiApiKey();
     if (!apiKey) {
       res.status(503).json({
-        error: 'Gemini API key is not configured on the server. Please check Settings > Secrets to attach a key.',
+        error: GEMINI_MISSING_ERROR,
       });
       return;
     }
@@ -8963,10 +9173,10 @@ Response rules:
     '/api/elfabrix/orb/transcribe',
     express.json({ limit: '8mb' }),
     async (req: Request, res: Response) => {
-      const apiKey = process.env.GEMINI_API_KEY;
+      const apiKey = await ensureGeminiApiKey();
       if (!apiKey) {
         res.status(503).json({
-          error: 'Gemini API key is not configured on the server. Please check Settings > Secrets to attach a key.',
+          error: GEMINI_MISSING_ERROR,
         });
         return;
       }
@@ -9021,9 +9231,9 @@ Response rules:
 
   // ElFabriX Orb: Natural spoken response (TTS returning WAV audio)
   app.post('/api/elfabrix/orb/speak', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = await ensureGeminiApiKey();
     if (!apiKey) {
-      res.status(503).json({ error: 'Gemini API key is not configured on the server.' });
+      res.status(503).json({ error: GEMINI_MISSING_ERROR });
       return;
     }
 
@@ -9963,6 +10173,22 @@ Response rules:
 
   registerLaptopManagerRoutes(app, {
     getGeminiClient,
+    getEnvSecret: (name: string) => {
+      if (normalizeSecretKey(name) === 'GEMINIAPIKEY') {
+        return resolveGeminiApiKey();
+      }
+      const fromEnv = process.env[name]?.trim();
+      if (fromEnv) return fromEnv;
+      const target = normalizeSecretKey(name);
+      const matched = state.envRows.find((row) => normalizeSecretKey(row.key || '') === target);
+      if (!matched) return '';
+      return runtimeEnvRowValues.get(matched.no)?.trim() || '';
+    },
+    ensureEnvSecretsHydrated: async () => {
+      if (hydrateEnvRowsIfCold) {
+        await hydrateEnvRowsIfCold();
+      }
+    },
     rootDir: __dirname,
   });
 

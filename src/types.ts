@@ -63,6 +63,48 @@ export type ModelProvider =
   | 'Meta'
   | 'DeepSeek';
 
+export interface AgentSkill {
+  id: string;
+  name: string;
+  openClawSkill: string;
+  purpose: string;
+}
+
+export interface AgentMemoryEntry {
+  id: string;
+  title: string;
+  detail: string;
+  kind: 'decision' | 'lesson' | 'context' | 'verification';
+  recordedAt: string;
+}
+
+export interface AgentBuiltInMemory {
+  enabled: boolean;
+  filePath: string;
+  dailyLogPath: string;
+  scope: 'Global' | 'Workspace' | 'Session';
+  retention: string;
+  entries: AgentMemoryEntry[];
+}
+
+export type OpenClawLoopStep =
+  | 'Analyze'
+  | 'Plan'
+  | 'Execute'
+  | 'Observe'
+  | 'Evaluate'
+  | 'Correct'
+  | 'Validate'
+  | 'Report';
+
+export interface AgenticLoopConfig {
+  enabled: boolean;
+  steps: OpenClawLoopStep[];
+  autonomyLevel: 'Approval-Gated' | 'Bounded-Autonomous' | 'Supervised';
+  approvalGate: string;
+  maxSelfCorrectRetries: number;
+}
+
 export interface AgentRecord {
   id: string;
   name: string;
@@ -83,6 +125,12 @@ export interface AgentRecord {
   systemPrompt: string;
   tools: string[];
   memoryScope: 'Global' | 'Workspace' | 'Session';
+  isAgentic?: boolean;
+  primaryTask?: string;
+  skills?: AgentSkill[];
+  integrations?: string[];
+  builtInMemory?: AgentBuiltInMemory;
+  agenticLoop?: AgenticLoopConfig;
 }
 
 export type TaskStatus = 'Completed' | 'Running' | 'Queued' | 'Retrying' | 'Failed';

@@ -69,7 +69,7 @@ const DEFAULT_PAIRING: TelegramPairingState = {
   botUsername: '@Master_ElFabriX_bot',
   botId: '9132285805',
   userId: '8345352256',
-  pairingCode: 'ALHKDS4V',
+  pairingCode: 'W3BLJ25G',
   pairingApproved: false,
 };
 
@@ -170,6 +170,30 @@ export function TelegramView({ onNavigate: _onNavigate }: TelegramViewProps) {
       await loadData();
     } catch (err: any) {
       setFeedback({ ok: false, text: err?.message || 'Failed to save pairing details.' });
+    } finally {
+      setIsSavingPairing(false);
+    }
+  };
+
+  const handleRegeneratePairingCode = async () => {
+    setIsSavingPairing(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/laptop-manager/telegram/pairing/regenerate', {
+        method: 'POST',
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        telegramPairing?: TelegramPairingState;
+        error?: string;
+      };
+      if (!res.ok || !data.telegramPairing) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      setPairing(data.telegramPairing);
+      setFeedback({ ok: true, text: `Generated new pairing code: ${data.telegramPairing.pairingCode}` });
+      await loadData();
+    } catch (err: any) {
+      setFeedback({ ok: false, text: err?.message || 'Failed to regenerate pairing code.' });
     } finally {
       setIsSavingPairing(false);
     }
@@ -367,24 +391,40 @@ export function TelegramView({ onNavigate: _onNavigate }: TelegramViewProps) {
               placeholder="8345352256"
               className="w-full h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-cyan-400/70"
             />
+            {pairing.userId.trim() && pairing.userId.trim() === pairing.botId.trim() && (
+              <p className="text-[10.5px] text-amber-300 mt-1">
+                Matches Bot ID — use your personal Telegram Chat ID instead.
+              </p>
+            )}
           </div>
           <div>
             <div className="flex items-center justify-between gap-2 mb-1">
               <label className="block text-[11px] font-medium text-slate-300">Pairing Code</label>
-              <button
-                type="button"
-                onClick={() => handleCopy('code', pairing.pairingCode)}
-                className="inline-flex items-center gap-1 text-[10px] text-cyan-300 hover:text-cyan-200"
-              >
-                {copiedKey === 'code' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                {copiedKey === 'code' ? 'Copied' : 'Copy'}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSavingPairing}
+                  onClick={() => void handleRegeneratePairingCode()}
+                  className="inline-flex items-center gap-1 text-[10px] text-sky-300 hover:text-sky-200 disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  Regenerate
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCopy('code', pairing.pairingCode)}
+                  className="inline-flex items-center gap-1 text-[10px] text-cyan-300 hover:text-cyan-200"
+                >
+                  {copiedKey === 'code' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  {copiedKey === 'code' ? 'Copied' : 'Copy'}
+                </button>
+              </div>
             </div>
             <input
               type="text"
               value={pairing.pairingCode}
               onChange={(e) => setPairing({ ...pairing, pairingCode: e.target.value })}
-              placeholder="ALHKDS4V"
+              placeholder="W3BLJ25G"
               className="w-full h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-cyan-400/70"
             />
           </div>

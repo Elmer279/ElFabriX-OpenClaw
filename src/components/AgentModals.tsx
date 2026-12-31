@@ -1,6 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { Bot, Check, KeyRound, Pause, Pencil, Play, Trash2, X } from 'lucide-react';
+import {
+  Bot,
+  Brain,
+  Check,
+  CheckCircle2,
+  Cpu,
+  KeyRound,
+  Pause,
+  Pencil,
+  Play,
+  Plug,
+  Plus,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type {
+  AgentMemoryEntry,
   AgentRecord,
   AgentRole,
   AgentTask,
@@ -9,6 +25,12 @@ import type {
   TaskPriority,
   WorkflowPipeline,
 } from '../types';
+import {
+  evaluateAgentOpenClawReadiness,
+  getDefaultIntegrationsForRole,
+  getDefaultSkillsForRole,
+  OPENCLAW_LOOP_STEPS,
+} from '../data/openClawAgentProfiles';
 
 const ROLES: AgentRole[] = [
   'Orchestrator',
@@ -37,8 +59,14 @@ const PROVIDERS: Partial<Record<ModelProvider, string[]>> = {
 const AVAILABLE_TOOLS = [
   'GitHub Repos',
   'Terminal Sandbox',
+  'Test Runner',
+  'Code Search',
   'Web Browser',
   'SQL Read-Only',
+  'Doc Store',
+  'Metrics API',
+  'Runbook Index',
+  'Secret Scanner',
   'Slack Notify',
   'Vector KB',
   'Workflow Bus',
@@ -72,6 +100,12 @@ export function DeployAgentModal({
   const [systemPrompt, setSystemPrompt] = useState(
     'Execute delegated tasks cleanly, validate outputs against schemas, and report concise findings.'
   );
+  const [primaryTask, setPrimaryTask] = useState(
+    'Execute delegated domain tasks through the 8-step OpenClaw loop, record verified lessons in built-in memory, and report outcomes.'
+  );
+  const [integrationsInput, setIntegrationsInput] = useState(
+    'Gemini API, GitHub REST API, Vector KB (MEMORY.md), Task Queue Engine'
+  );
 
   if (!open) return null;
 
@@ -91,6 +125,10 @@ export function DeployAgentModal({
     }
     setNameError(null);
     const codename = `claw-${role.slice(0, 3).toLowerCase()}-${String(Math.floor(10 + Math.random() * 89))}`;
+    const parsedIntegrations = integrationsInput
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
     onDeploy({
       name: trimmed,
       codename,
@@ -104,6 +142,36 @@ export function DeployAgentModal({
       systemPrompt: systemPrompt.trim(),
       tools,
       memoryScope,
+      isAgentic: true,
+      primaryTask: primaryTask.trim() || systemPrompt.trim(),
+      skills: getDefaultSkillsForRole(role),
+      integrations:
+        parsedIntegrations.length > 0
+          ? parsedIntegrations
+          : getDefaultIntegrationsForRole(role, tools),
+      builtInMemory: {
+        enabled: true,
+        filePath: `memory/${codename}.md`,
+        dailyLogPath: `memory/${new Date().toISOString().slice(0, 10)}.md`,
+        scope: memoryScope,
+        retention: 'Persistent workspace memory & daily execution logs',
+        entries: [
+          {
+            id: `mem-${codename}-init`,
+            title: 'OpenClaw agent provisioned',
+            detail: `Initialized ${role} agent with built-in memory and 8-step loop.`,
+            kind: 'context',
+            recordedAt: new Date().toISOString().slice(0, 10),
+          },
+        ],
+      },
+      agenticLoop: {
+        enabled: true,
+        steps: [...OPENCLAW_LOOP_STEPS],
+        autonomyLevel: 'Bounded-Autonomous',
+        approvalGate: 'Explicit operator approval required for external side effects or production mutations.',
+        maxSelfCorrectRetries: 2,
+      },
     });
     setName('');
     onClose();
@@ -278,6 +346,36 @@ export function DeployAgentModal({
                 );
               })}
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">
+              Specific Primary Task
+            </label>
+            <input
+              type="text"
+              required
+              value={primaryTask}
+              onChange={(e) => setPrimaryTask(e.target.value)}
+              placeholder="Concrete agentic responsibility..."
+              className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-slate-100 focus:outline-none focus:border-sky-400"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">
+              Usable Integrations (comma-separated)
+            </label>
+            <input
+              type="text"
+              value={integrationsInput}
+              onChange={(e) => setIntegrationsInput(e.target.value)}
+              placeholder="Gemini API, GitHub REST API, Supabase, Telegram Bot API"
+              className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-slate-100 focus:outline-none focus:border-sky-400"
+            />
+            <p className="text-[10.5px] text-slate-400 mt-1">
+              Auto-provisioned with 8-step OpenClaw loop, built-in memory file, and role-matched OpenClaw skills.
+            </p>
           </div>
 
           <div>
@@ -534,6 +632,7 @@ export function AgentInspectorDrawer({
   onToggleStatus,
   onRunTest,
   onUpdateAgent,
+  onAddMemoryEntry,
   onOpenApiIntegrations,
   onDelete,
 }: {
@@ -546,6 +645,10 @@ export function AgentInspectorDrawer({
   onToggleStatus: (id: string) => void;
   onRunTest: (id: string) => void;
   onUpdateAgent?: (id: string, patch: Partial<AgentRecord>) => void;
+  onAddMemoryEntry?: (
+    id: string,
+    entry: { title: string; detail: string; kind: AgentMemoryEntry['kind'] }
+  ) => void;
   onOpenApiIntegrations?: () => void;
   onDelete: (id: string) => void;
 }) {
@@ -561,9 +664,19 @@ export function AgentInspectorDrawer({
   const [draftTemperature, setDraftTemperature] = useState(0.2);
   const [draftMemoryScope, setDraftMemoryScope] = useState<AgentRecord['memoryScope']>('Workspace');
   const [draftPrompt, setDraftPrompt] = useState('');
+  const [draftPrimaryTask, setDraftPrimaryTask] = useState('');
+  const [draftMemoryPath, setDraftMemoryPath] = useState('');
+  const [draftIntegrationsText, setDraftIntegrationsText] = useState('');
+  const [addingMemory, setAddingMemory] = useState(false);
+  const [memTitle, setMemTitle] = useState('');
+  const [memDetail, setMemDetail] = useState('');
+  const [memKind, setMemKind] = useState<AgentMemoryEntry['kind']>('lesson');
 
   useEffect(() => {
     setEditing(false);
+    setAddingMemory(false);
+    setMemTitle('');
+    setMemDetail('');
     setNameError(null);
     if (!agent) return;
     setDraftName(agent.name);
@@ -576,6 +689,9 @@ export function AgentInspectorDrawer({
     setDraftTemperature(agent.temperature);
     setDraftMemoryScope(agent.memoryScope);
     setDraftPrompt(agent.systemPrompt);
+    setDraftPrimaryTask(agent.primaryTask ?? agent.systemPrompt);
+    setDraftMemoryPath(agent.builtInMemory?.filePath ?? `memory/${agent.codename}.md`);
+    setDraftIntegrationsText((agent.integrations ?? []).join(', '));
   }, [agent]);
 
   if (!agent) return null;
@@ -587,6 +703,12 @@ export function AgentInspectorDrawer({
   const linkedEnvKeys = envRows
     .filter((row) => row.key.trim().length > 0 && (row.assignedAgentIds ?? []).includes(agent.id))
     .sort((a, b) => a.no - b.no);
+  const readiness = evaluateAgentOpenClawReadiness(
+    agent,
+    linkedTasks.length,
+    linkedWorkflows.length,
+    linkedEnvKeys.length
+  );
 
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -600,6 +722,10 @@ export function AgentInspectorDrawer({
       return;
     }
     setNameError(null);
+    const parsedIntegrations = draftIntegrationsText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
     onUpdateAgent(agent.id, {
       name: nextName,
       role: draftRole,
@@ -611,8 +737,30 @@ export function AgentInspectorDrawer({
       temperature: Math.max(0, Math.min(1, draftTemperature)),
       memoryScope: draftMemoryScope,
       systemPrompt: draftPrompt.trim() || agent.systemPrompt,
+      primaryTask: draftPrimaryTask.trim() || agent.primaryTask,
+      integrations: parsedIntegrations.length > 0 ? parsedIntegrations : agent.integrations,
+      builtInMemory: agent.builtInMemory
+        ? {
+            ...agent.builtInMemory,
+            filePath: draftMemoryPath.trim() || agent.builtInMemory.filePath,
+            scope: draftMemoryScope,
+          }
+        : undefined,
     });
     setEditing(false);
+  };
+
+  const handleSaveMemoryNote = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onAddMemoryEntry || !memTitle.trim() || !memDetail.trim()) return;
+    onAddMemoryEntry(agent.id, {
+      title: memTitle.trim(),
+      detail: memDetail.trim(),
+      kind: memKind,
+    });
+    setMemTitle('');
+    setMemDetail('');
+    setAddingMemory(false);
   };
 
   return (
@@ -777,6 +925,33 @@ export function AgentInspectorDrawer({
                 />
               </div>
               <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Specific Primary Task</label>
+                <input
+                  type="text"
+                  value={draftPrimaryTask}
+                  onChange={(e) => setDraftPrimaryTask(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Built-In Memory Path</label>
+                <input
+                  type="text"
+                  value={draftMemoryPath}
+                  onChange={(e) => setDraftMemoryPath(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-sky-200 focus:outline-none focus:border-sky-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Integrations (comma-separated)</label>
+                <input
+                  type="text"
+                  value={draftIntegrationsText}
+                  onChange={(e) => setDraftIntegrationsText(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                />
+              </div>
+              <div>
                 <label className="block text-[11px] font-medium text-slate-300 mb-1">System Instructions</label>
                 <textarea
                   rows={4}
@@ -855,6 +1030,184 @@ export function AgentInspectorDrawer({
                     <span className="font-mono tabular-nums text-slate-100">{agent.temperature}</span>
                   </div>
                 </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-300 inline-flex items-center gap-1.5">
+                    <Cpu className="w-3.5 h-3.5 text-emerald-300" />
+                    OpenClaw Agentic Readiness
+                  </p>
+                  <span
+                    className={`text-[11px] font-semibold tabular-nums ${
+                      readiness.ready ? 'text-emerald-300' : 'text-amber-300'
+                    }`}
+                  >
+                    {readiness.score}/{readiness.total} Verified
+                  </span>
+                </div>
+                <div className="rounded-xl bg-[#07122a] border border-white/[0.08] p-3.5 space-y-2.5">
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                    {[
+                      { label: 'Agentic Loop (8-step)', ok: readiness.agentic },
+                      { label: 'Built-In Memory', ok: readiness.builtInMemory },
+                      { label: 'OpenClaw Skills', ok: readiness.skills },
+                      { label: 'Specific Task', ok: readiness.specificTask },
+                      { label: 'Usable Integrations', ok: readiness.integrations },
+                    ].map((item) => (
+                      <div key={item.label} className="flex items-center gap-1.5">
+                        <CheckCircle2
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            item.ok ? 'text-emerald-400' : 'text-amber-400'
+                          }`}
+                        />
+                        <span className={item.ok ? 'text-slate-200' : 'text-amber-200'}>
+                          {item.label}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  {agent.agenticLoop && (
+                    <div className="pt-2 border-t border-white/[0.06] space-y-1">
+                      <p className="text-[10.5px] font-mono text-sky-300 leading-relaxed">
+                        {agent.agenticLoop.steps.join(' → ')}
+                      </p>
+                      <p className="text-[10.5px] text-slate-400">
+                        Autonomy: <span className="text-slate-200">{agent.agenticLoop.autonomyLevel}</span> · {agent.agenticLoop.approvalGate}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-slate-300">Specific Primary Task</p>
+                <p className="text-xs text-slate-200 leading-relaxed p-3.5 rounded-xl bg-[#07122a] border border-sky-400/20">
+                  {agent.primaryTask ?? agent.systemPrompt}
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-slate-300 inline-flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-violet-300" />
+                  OpenClaw Skills ({agent.skills?.length ?? 0})
+                </p>
+                <div className="space-y-1.5">
+                  {(agent.skills ?? []).map((skill) => (
+                    <div
+                      key={skill.id}
+                      className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/[0.08] text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-slate-100">{skill.name}</span>
+                        <span className="font-mono text-[10px] text-violet-300 shrink-0">
+                          {skill.openClawSkill}
+                        </span>
+                      </div>
+                      {skill.purpose && (
+                        <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                          {skill.purpose}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-300 inline-flex items-center gap-1.5">
+                    <Brain className="w-3.5 h-3.5 text-cyan-300" />
+                    Built-In Memory ({agent.builtInMemory?.entries?.length ?? 0})
+                  </p>
+                  {onAddMemoryEntry && (
+                    <button
+                      type="button"
+                      onClick={() => setAddingMemory((v) => !v)}
+                      className="text-[11px] text-sky-300 hover:text-sky-200 inline-flex items-center gap-1"
+                    >
+                      <Plus className="w-3 h-3" />
+                      {addingMemory ? 'Cancel' : 'Add Note'}
+                    </button>
+                  )}
+                </div>
+                <div className="rounded-xl bg-[#07122a] border border-white/[0.08] p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                    <span className="font-mono text-cyan-300 truncate">
+                      {agent.builtInMemory?.filePath ?? `memory/${agent.codename}.md`}
+                    </span>
+                    <span className="text-slate-400 shrink-0">{agent.memoryScope}</span>
+                  </div>
+                  <p className="text-[10.5px] text-slate-400">
+                    {agent.builtInMemory?.retention ?? 'Persistent workspace memory & daily logs'}
+                  </p>
+                  {addingMemory && (
+                    <form onSubmit={handleSaveMemoryNote} className="pt-2 border-t border-white/[0.08] space-y-2">
+                      <input
+                        type="text"
+                        required
+                        value={memTitle}
+                        onChange={(e) => setMemTitle(e.target.value)}
+                        placeholder="Memory title (e.g. Rate limit fallback)"
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#0a1632] border border-white/15 text-[11px] text-white focus:outline-none focus:border-sky-400"
+                      />
+                      <textarea
+                        rows={2}
+                        required
+                        value={memDetail}
+                        onChange={(e) => setMemDetail(e.target.value)}
+                        placeholder="Decision, lesson, or context to remember..."
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#0a1632] border border-white/15 text-[11px] text-white focus:outline-none focus:border-sky-400"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <select
+                          value={memKind}
+                          onChange={(e) => setMemKind(e.target.value as AgentMemoryEntry['kind'])}
+                          className="px-2 py-1 rounded bg-[#0a1632] border border-white/15 text-[11px] text-slate-200 focus:outline-none focus:border-sky-400"
+                        >
+                          <option value="lesson">Lesson</option>
+                          <option value="decision">Decision</option>
+                          <option value="context">Context</option>
+                          <option value="verification">Verification</option>
+                        </select>
+                        <button
+                          type="submit"
+                          className="px-3 py-1 rounded-md bg-sky-500/25 border border-sky-400/40 text-[11px] font-medium text-sky-100 hover:bg-sky-500/35"
+                        >
+                          Save Memory
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                  <div className="pt-1 space-y-1.5 max-h-40 overflow-y-auto">
+                    {(agent.builtInMemory?.entries ?? []).map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="px-2.5 py-2 rounded-lg bg-white/[0.03] border border-white/[0.06]"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                          <span className="font-semibold text-slate-100 truncate">{entry.title}</span>
+                          <span className="font-mono text-slate-400 shrink-0">{entry.kind}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                          {entry.detail}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-slate-300 inline-flex items-center gap-1.5">
+                  <Plug className="w-3.5 h-3.5 text-sky-300" />
+                  Usable Integrations ({agent.integrations?.length ?? 0})
+                </p>
+                <p className="text-xs text-slate-200 leading-relaxed p-3 rounded-xl bg-[#07122a] border border-white/[0.08]">
+                  {(agent.integrations ?? []).length > 0
+                    ? agent.integrations!.join(' · ')
+                    : 'No integrations assigned yet.'}
+                </p>
               </div>
 
               <div className="space-y-2">
