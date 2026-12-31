@@ -2,21 +2,31 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   CloudDrizzle,
   CloudLightning,
   CloudRain,
   CloudSun,
   Droplets,
+  ExternalLink,
   LocateFixed,
   MapPin,
+  MessageSquare,
+  Radar,
   RefreshCw,
   Search,
+  Send,
+  ShieldAlert,
   Sun,
   Thermometer,
   Umbrella,
   Wind,
+  Wrench,
+  X,
 } from 'lucide-react';
+import mayweatherAvatar from '../assets/images/mayweather_agent_avatar_1798697515256.jpg';
 
 interface LiveWeatherPayload {
   location: string;
@@ -42,7 +52,279 @@ interface LiveWeatherPayload {
     maxC: number;
     minC: number;
     rainChance: number;
+    uvMax?: number | null;
+    sunrise?: string;
+    sunset?: string;
   }>;
+}
+
+type MayWeatherFocus = 'overview' | 'advisories' | 'commute' | 'outlook';
+type MayWeatherAlertLevel = 'normal' | 'caution' | 'alert';
+
+interface MayWeatherCitation {
+  title: string;
+  url: string;
+}
+
+interface MayWeatherToolStep {
+  tool: string;
+  summary: string;
+  timestamp: string;
+}
+
+interface MayWeatherBrief {
+  location: string;
+  focus: MayWeatherFocus;
+  generatedAt: string;
+  alertLevel: MayWeatherAlertLevel;
+  summaryText: string;
+  model: string;
+  toolTrace: MayWeatherToolStep[];
+  citations: MayWeatherCitation[];
+}
+
+interface MayWeatherStatePayload {
+  agent?: {
+    id: string;
+    name: string;
+    role: string;
+    capabilities: string[];
+  };
+  configured: boolean;
+  running: boolean;
+  lastError: string | null;
+  brief: MayWeatherBrief | null;
+}
+
+interface MayWeatherAskResult {
+  query: string;
+  location: string;
+  alertLevel: MayWeatherAlertLevel;
+  answeredAt: string;
+  answerText: string;
+  toolTrace: MayWeatherToolStep[];
+  citations: MayWeatherCitation[];
+}
+
+const FOCUS_LABELS: Record<MayWeatherFocus, string> = {
+  overview: 'Overview',
+  advisories: 'Advisories',
+  commute: 'Commute',
+  outlook: '5-Day Outlook',
+};
+
+const QUICK_ASK_SAMPLES = [
+  'Do I need an umbrella today?',
+  'Any PAGASA or storm alerts nearby?',
+  'Compare Tarlac City vs Baguio weather',
+];
+
+function isSafeHttpUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url);
+}
+
+function getHostname(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '');
+  } catch {
+    return 'Source';
+  }
+}
+
+function formatRelativeTime(iso: string): string {
+  if (!iso) return 'Just now';
+  const ts = new Date(iso).getTime();
+  if (Number.isNaN(ts)) return 'Just now';
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+  if (diffMin < 1) return 'Just now';
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay}d ago`;
+}
+
+function renderInlineBold(text: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  const regex = /\*\*(.+?)\*\*/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) nodes.push(text.slice(lastIndex, match.index));
+    nodes.push(
+      <strong key={`b-${key++}`} className="font-semibold text-white">
+        {match[1]}
+      </strong>
+    );
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
+  return nodes;
+}
+
+function SafeMarkdownContent({ text }: { text: string }) {
+  const lines = text.split(/\r?\n/);
+  const blocks: React.ReactNode[] = [];
+  let listItems: Array<{ ordered: boolean; content: string }> = [];
+  let listKey = 0;
+
+  const flushList = () => {
+    if (listItems.length === 0) return;
+    const ordered = listItems[0].ordered;
+    const items = listItems;
+    listItems = [];
+    if (ordered) {
+      blocks.push(
+        <ol key={`ol-${listKey++}`} className="space-y-1.5 pl-1">
+          {items.map((item, idx) => (
+            <li key={idx} className="flex items-start gap-2 text-xs text-slate-200 leading-relaxed">
+              <span className="text-[10.5px] font-mono font-bold text-sky-300/90 tabular-nums pt-0.5 shrink-0 w-5">
+                {String(idx + 1).padStart(2, '0')}
+              </span>
+              <span className="min-w-0 flex-1">{renderInlineBold(item.content)}</span>
+            </li>
+          ))}
+        </ol>
+      );
+    } else {
+      blocks.push(
+        <ul key={`ul-${listKey++}`} className="space-y-1 pl-4 list-disc marker:text-sky-400/75">
+          {items.map((item, idx) => (
+            <li key={idx} className="text-xs text-slate-200 leading-relaxed">
+              {renderInlineBold(item.content)}
+            </li>
+          ))}
+        </ul>
+      );
+    }
+  };
+
+  lines.forEach((rawLine, idx) => {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList();
+      return;
+    }
+    const headingMatch = line.match(/^#{1,4}\s+(.*)$/);
+    if (headingMatch) {
+      flushList();
+      blocks.push(
+        <h3
+          key={`h-${idx}`}
+          className="text-xs font-bold uppercase tracking-wide text-sky-200 pt-2 first:pt-0 pb-1 border-b border-white/[0.07]"
+        >
+          {renderInlineBold(headingMatch[1])}
+        </h3>
+      );
+      return;
+    }
+    const orderedMatch = line.match(/^\d+[.)]\s+(.*)$/);
+    if (orderedMatch) {
+      if (listItems.length > 0 && !listItems[0].ordered) flushList();
+      listItems.push({ ordered: true, content: orderedMatch[1] });
+      return;
+    }
+    const bulletMatch = line.match(/^[-*•]\s+(.*)$/);
+    if (bulletMatch) {
+      if (listItems.length > 0 && listItems[0].ordered) flushList();
+      listItems.push({ ordered: false, content: bulletMatch[1] });
+      return;
+    }
+    flushList();
+    blocks.push(
+      <p key={`p-${idx}`} className="text-xs text-slate-200 leading-relaxed">
+        {renderInlineBold(line)}
+      </p>
+    );
+  });
+  flushList();
+
+  return <div className="space-y-2">{blocks}</div>;
+}
+
+function AlertBadge({ level }: { level: MayWeatherAlertLevel }) {
+  if (level === 'alert') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/20 border border-rose-400/45 text-[10px] font-mono font-semibold text-rose-200">
+        <ShieldAlert className="w-3 h-3" />
+        Advisory Alert
+      </span>
+    );
+  }
+  if (level === 'caution') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-400/40 text-[10px] font-mono font-semibold text-amber-200">
+        <AlertTriangle className="w-3 h-3" />
+        Watch
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/35 text-[10px] font-mono font-semibold text-emerald-200">
+      Clear
+    </span>
+  );
+}
+
+function AgentTraceAndSources({
+  toolTrace,
+  citations,
+}: {
+  toolTrace: MayWeatherToolStep[];
+  citations: MayWeatherCitation[];
+}) {
+  const validCitations = citations.filter((c) => isSafeHttpUrl(c.url));
+  if (toolTrace.length === 0 && validCitations.length === 0) return null;
+
+  return (
+    <div className="pt-2.5 border-t border-white/[0.08] space-y-2">
+      {toolTrace.length > 0 && (
+        <div className="space-y-1">
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 inline-flex items-center gap-1">
+            <Wrench className="w-3 h-3 text-sky-300/80" />
+            Agent Tool Steps ({toolTrace.length})
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {toolTrace.map((step, idx) => (
+              <span
+                key={`${step.tool}-${idx}`}
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#050c1d]/85 border border-sky-400/20 text-[10px] text-slate-300"
+              >
+                <span className="font-mono text-sky-300/90">
+                  {step.tool === 'google_search' ? 'web_search' : 'live_weather'}
+                </span>
+                <span className="text-slate-400 max-w-[260px] truncate">{step.summary}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {validCitations.length > 0 && (
+        <div className="space-y-1">
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+            Verified Advisory Sources ({validCitations.length})
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {validCitations.map((cite, idx) => (
+              <a
+                key={`${cite.url}-${idx}`}
+                href={cite.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={cite.title}
+                className="inline-flex items-center gap-1 max-w-[240px] px-2 py-1 rounded-md bg-[#050c1d]/80 border border-white/[0.09] hover:border-sky-400/50 text-[10.5px] text-sky-200 hover:text-white transition-colors"
+              >
+                <span className="truncate">{cite.title || getHostname(cite.url)}</span>
+                <ExternalLink className="w-2.5 h-2.5 shrink-0 text-slate-400" />
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 interface LiveWeatherViewProps {
@@ -135,6 +417,19 @@ export function LiveWeatherView({ onBack, onToast }: LiveWeatherViewProps) {
   const lastCoordsRef = useRef<{ lat: number; lon: number } | null>(null);
   const cityRef = useRef(city);
   cityRef.current = city;
+
+  // MayWeather agentic weather intelligence state
+  const [mwState, setMwState] = useState<MayWeatherStatePayload | null>(null);
+  const [mwFocus, setMwFocus] = useState<MayWeatherFocus>('overview');
+  const [mwRunning, setMwRunning] = useState(false);
+  const [mwError, setMwError] = useState<string | null>(null);
+  const [mwBriefExpanded, setMwBriefExpanded] = useState(true);
+
+  const [mwAskOpen, setMwAskOpen] = useState(false);
+  const [mwAskQuery, setMwAskQuery] = useState('');
+  const [mwAskLoading, setMwAskLoading] = useState(false);
+  const [mwAskError, setMwAskError] = useState<string | null>(null);
+  const [mwAskResult, setMwAskResult] = useState<MayWeatherAskResult | null>(null);
 
   const persistAutoSync = useCallback((next: boolean) => {
     setAutoSync(next);
@@ -405,6 +700,97 @@ export function LiveWeatherView({ onBack, onToast }: LiveWeatherViewProps) {
     }
   };
 
+  const loadMayWeatherState = useCallback(async () => {
+    try {
+      const res = await fetch('/api/weather/mayweather');
+      if (!res.ok) return;
+      const data = (await res.json()) as MayWeatherStatePayload;
+      setMwState(data);
+    } catch {
+      // silent retry
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadMayWeatherState();
+  }, [loadMayWeatherState]);
+
+  const buildActiveLocationBody = useCallback(() => {
+    if (lastCoordsRef.current) {
+      return {
+        lat: lastCoordsRef.current.lat,
+        lon: lastCoordsRef.current.lon,
+        label: weather?.location || cityRef.current,
+        city: weather?.queryCity || cityRef.current,
+      };
+    }
+    return {
+      city: weather?.queryCity || cityRef.current || DEFAULT_LOCATION,
+      label: weather?.location || cityRef.current || DEFAULT_LOCATION,
+    };
+  }, [weather]);
+
+  const handleRunMayWeatherBrief = useCallback(async () => {
+    setMwRunning(true);
+    setMwError(null);
+    try {
+      const res = await fetch('/api/weather/mayweather/brief', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...buildActiveLocationBody(),
+          focus: mwFocus,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as MayWeatherStatePayload & { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      setMwState((prev) => ({ agent: prev?.agent, ...data }));
+      setMwBriefExpanded(true);
+      onToast?.(`MayWeather live ${FOCUS_LABELS[mwFocus].toLowerCase()} brief ready.`);
+    } catch (err: any) {
+      setMwError(err?.message || 'Unable to run MayWeather analysis.');
+    } finally {
+      setMwRunning(false);
+    }
+  }, [buildActiveLocationBody, mwFocus, onToast]);
+
+  const submitMayWeatherQuestion = useCallback(
+    async (question: string) => {
+      const trimmed = question.trim();
+      if (!trimmed) return;
+      setMwAskLoading(true);
+      setMwAskError(null);
+      try {
+        const res = await fetch('/api/weather/mayweather/ask', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            query: trimmed,
+            ...buildActiveLocationBody(),
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as MayWeatherAskResult & { error?: string };
+        if (!res.ok) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        setMwAskResult(data);
+        setMwAskQuery('');
+      } catch (err: any) {
+        setMwAskError(err?.message || 'MayWeather could not answer your question.');
+      } finally {
+        setMwAskLoading(false);
+      }
+    },
+    [buildActiveLocationBody]
+  );
+
+  const handleAskMayWeatherSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void submitMayWeatherQuestion(mwAskQuery);
+  };
+
   const quickCities = ['Tarlac City', 'Manila', 'Quezon City', 'Cebu', 'Davao', 'Singapore', 'Tokyo'];
 
   return (
@@ -550,6 +936,251 @@ export function LiveWeatherView({ onBack, onToast }: LiveWeatherViewProps) {
               <span>{error}</span>
             </div>
           )}
+
+          {/* MayWeather — Agentic Live Weather Intelligence */}
+          <section className="rounded-2xl bg-gradient-to-br from-[#082147]/95 via-[#071636]/90 to-[#06122c]/95 border border-sky-400/35 shadow-[0_0_28px_rgba(56,189,248,0.09)] overflow-hidden">
+            {/* Agent Header Bar */}
+            <div className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="relative shrink-0">
+                  <img
+                    src={mayweatherAvatar}
+                    alt="MayWeather live weather intelligence agent"
+                    className="w-14 h-14 rounded-full object-cover border-2 border-sky-400/60 shadow-[0_0_18px_rgba(56,189,248,0.3)]"
+                  />
+                  <span
+                    className={`absolute bottom-0.5 right-0.5 w-3.5 h-3.5 rounded-full border-2 border-[#071636] ${
+                      mwRunning || mwState?.running
+                        ? 'bg-amber-400 animate-pulse'
+                        : mwState?.configured === false
+                        ? 'bg-rose-400'
+                        : 'bg-emerald-400'
+                    }`}
+                  />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base font-bold text-white tracking-tight">MayWeather</h2>
+                    <span className="text-[11px] font-medium text-sky-200/90">
+                      Agentic Live Weather Intelligence
+                    </span>
+                    {mwState?.brief?.alertLevel && (
+                      <AlertBadge level={mwState.brief.alertLevel} />
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-sky-300/80" />
+                      Active target: {weather?.location || city}
+                    </span>
+                    <span className="text-slate-500">·</span>
+                    <span>Tools: Live Telemetry + Advisory Web Search</span>
+                    {mwState?.brief?.generatedAt && (
+                      <span className="font-mono text-slate-300/90">
+                        · {formatRelativeTime(mwState.brief.generatedAt)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="inline-flex items-center p-0.5 rounded-lg bg-[#050c1d]/80 border border-white/10">
+                  {(['overview', 'advisories', 'commute', 'outlook'] as const).map((fc) => {
+                    const active = mwFocus === fc;
+                    return (
+                      <button
+                        key={fc}
+                        type="button"
+                        onClick={() => setMwFocus(fc)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'bg-sky-500/25 text-sky-100 border border-sky-400/45'
+                            : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                        }`}
+                      >
+                        {FOCUS_LABELS[fc]}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setMwAskOpen((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                    mwAskOpen
+                      ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-100'
+                      : 'bg-white/[0.05] border-white/15 text-slate-200 hover:border-sky-400/45'
+                  }`}
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Ask MayWeather</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleRunMayWeatherBrief()}
+                  disabled={mwRunning || Boolean(mwState?.running) || mwState?.configured === false}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-500/25 border border-sky-400/55 text-sky-100 hover:bg-sky-500/35 disabled:opacity-50 transition-colors"
+                >
+                  <Radar className={`w-3.5 h-3.5 ${mwRunning || mwState?.running ? 'animate-spin' : ''}`} />
+                  <span>{mwRunning || mwState?.running ? 'Analyzing…' : 'Run Live Brief'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Config or Error Banners */}
+            {mwState?.configured === false && (
+              <div className="mx-4 mb-3 rounded-xl px-3.5 py-2.5 bg-amber-500/10 border border-amber-400/35 text-xs text-amber-200 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>
+                  MayWeather is waiting for the server intelligence key configuration. Live Open-Meteo telemetry below continues updating normally.
+                </span>
+              </div>
+            )}
+            {(mwError || mwState?.lastError) && (
+              <div className="mx-4 mb-3 rounded-xl px-3.5 py-2.5 bg-rose-500/10 border border-rose-400/35 text-xs text-rose-200 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{mwError || mwState?.lastError}</span>
+                </div>
+                {mwError && (
+                  <button
+                    type="button"
+                    onClick={() => setMwError(null)}
+                    className="text-rose-200/80 hover:text-white shrink-0"
+                    aria-label="Dismiss error"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Collapsible Ask MayWeather Panel */}
+            {mwAskOpen && (
+              <div className="px-4 pb-4 pt-2 border-t border-white/[0.07] space-y-2.5 bg-[#050c1d]/40">
+                <form onSubmit={handleAskMayWeatherSubmit} className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={mwAskQuery}
+                      onChange={(e) => setMwAskQuery(e.target.value)}
+                      placeholder="Ask MayWeather about rain, storms, heat index, or compare cities…"
+                      maxLength={300}
+                      className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#040b1b] border border-white/15 focus:border-sky-400/60 focus:outline-none text-xs text-white placeholder:text-slate-500"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={mwAskLoading || !mwAskQuery.trim() || mwState?.configured === false}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-cyan-500/25 border border-cyan-400/45 text-cyan-100 hover:bg-cyan-500/35 disabled:opacity-50 shrink-0"
+                  >
+                    <Send className={`w-3.5 h-3.5 ${mwAskLoading ? 'animate-pulse' : ''}`} />
+                    <span>{mwAskLoading ? 'Checking…' : 'Ask Agent'}</span>
+                  </button>
+                </form>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_ASK_SAMPLES.map((sample) => (
+                    <button
+                      key={sample}
+                      type="button"
+                      disabled={mwAskLoading || mwState?.configured === false}
+                      onClick={() => void submitMayWeatherQuestion(sample)}
+                      className="px-2.5 py-1 rounded-md bg-white/[0.04] border border-white/10 hover:border-sky-400/45 text-[10.5px] text-slate-300 hover:text-white transition-colors disabled:opacity-50"
+                    >
+                      {sample}
+                    </button>
+                  ))}
+                </div>
+
+                {mwAskError && (
+                  <div className="rounded-lg px-3 py-2 bg-rose-500/10 border border-rose-400/30 text-xs text-rose-200 flex items-center gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{mwAskError}</span>
+                  </div>
+                )}
+
+                {mwAskResult && (
+                  <div className="rounded-xl p-3.5 bg-[#061533]/90 border border-sky-400/30 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2 pb-2 border-b border-white/[0.08]">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] font-semibold text-sky-200 truncate">
+                            “{mwAskResult.query}”
+                          </span>
+                          <AlertBadge level={mwAskResult.alertLevel} />
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-400">
+                          {mwAskResult.location} · Answered {formatRelativeTime(mwAskResult.answeredAt)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setMwAskResult(null)}
+                        className="text-slate-400 hover:text-white p-1 shrink-0"
+                        aria-label="Clear answer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <SafeMarkdownContent text={mwAskResult.answerText} />
+                    <AgentTraceAndSources
+                      toolTrace={mwAskResult.toolTrace}
+                      citations={mwAskResult.citations}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Latest Live Weather Briefing */}
+            <div className="border-t border-white/[0.08]">
+              {mwState?.brief ? (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setMwBriefExpanded((v) => !v)}
+                    className="w-full px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-white/[0.03] transition-colors text-left"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 min-w-0 text-xs">
+                      <span className="font-semibold text-white">Live Weather Briefing</span>
+                      <span className="font-mono text-[10.5px] px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-sky-200">
+                        {FOCUS_LABELS[mwState.brief.focus]}
+                      </span>
+                      <span className="text-[11px] text-slate-400 truncate">
+                        {mwState.brief.location} · {mwState.brief.toolTrace.length} tool call{mwState.brief.toolTrace.length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    {mwBriefExpanded ? (
+                      <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                    )}
+                  </button>
+
+                  {mwBriefExpanded && (
+                    <div className="px-4 pb-4 pt-1 space-y-3 max-h-[340px] overflow-y-auto">
+                      <SafeMarkdownContent text={mwState.brief.summaryText} />
+                      <AgentTraceAndSources
+                        toolTrace={mwState.brief.toolTrace}
+                        citations={mwState.brief.citations}
+                      />
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="px-4 py-3 text-xs text-slate-400">
+                  {mwRunning || mwState?.running
+                    ? 'MayWeather is querying live telemetry and checking weather advisories…'
+                    : 'Click Run Live Brief to generate an agentic weather advisory and next-12-hours plan for your active location.'}
+                </div>
+              )}
+            </div>
+          </section>
 
           {/* Current Weather Hero Card */}
           {weather ? (

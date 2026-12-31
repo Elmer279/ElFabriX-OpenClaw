@@ -69,143 +69,6 @@ function getGeminiClient(apiKey: string): GoogleGenAI {
     apiKey,
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
-
-  // Live News Update (Top 5 each: World, National Philippines, Region 3 / Central Luzon)
-  type NewsItemDto = {
-    title: string;
-    link: string;
-    source: string;
-    publishedAt: string;
-  };
-  type NewsSectionResult = {
-    items: NewsItemDto[];
-    error?: string;
-  };
-  type LiveNewsCachePayload = {
-    updatedAt: string;
-    source: string;
-    world: NewsSectionResult;
-    national: NewsSectionResult;
-    region3: NewsSectionResult;
-  };
-
-  let newsCache: { expiresAt: number; payload: LiveNewsCachePayload } | null = null;
-
-  const decodeXmlEntities = (raw: string): string =>
-    raw
-      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-      .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)))
-      .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;|&apos;/g, "'")
-      .replace(/<[^>]+>/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-  const extractXmlTag = (block: string, tag: string): string => {
-    const match = block.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'i'));
-    return match ? decodeXmlEntities(match[1]) : '';
-  };
-
-  const fetchTopFiveRss = async (url: string, signal: AbortSignal): Promise<NewsSectionResult> => {
-    try {
-      const resp = await fetch(url, {
-        signal,
-        headers: {
-          'User-Agent': 'ElFabriX-NewsReader/1.0',
-          Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
-        },
-      });
-      if (!resp.ok) {
-        return { items: [], error: `Feed unavailable (HTTP ${resp.status}).` };
-      }
-      const xml = await resp.text();
-      const blocks = xml.match(/<item\b[\s\S]*?<\/item>/gi) ?? [];
-      const items: NewsItemDto[] = [];
-      for (const block of blocks) {
-        if (items.length >= 5) break;
-        const rawTitle = extractXmlTag(block, 'title');
-        const link = extractXmlTag(block, 'link');
-        const sourceTag = extractXmlTag(block, 'source');
-        const pubDateRaw = extractXmlTag(block, 'pubDate');
-        if (!rawTitle || !/^https?:\/\//i.test(link)) continue;
-
-        let title = rawTitle;
-        let source = sourceTag;
-        const dashIdx = rawTitle.lastIndexOf(' - ');
-        if (dashIdx > 12) {
-          const possibleSource = rawTitle.slice(dashIdx + 3).trim();
-          if (!source && possibleSource && possibleSource.length <= 50) {
-            source = possibleSource;
-          }
-          if (source && possibleSource.toLowerCase() === source.toLowerCase()) {
-            title = rawTitle.slice(0, dashIdx).trim();
-          }
-        }
-
-        const parsedDate = pubDateRaw ? new Date(pubDateRaw) : null;
-        const publishedAt =
-          parsedDate && !Number.isNaN(parsedDate.getTime())
-            ? parsedDate.toISOString()
-            : '';
-
-        items.push({
-          title,
-          link,
-          source: source || 'News Feed',
-          publishedAt,
-        });
-      }
-      return items.length > 0 ? { items } : { items: [], error: 'No recent headlines returned.' };
-    } catch (err: any) {
-      return {
-        items: [],
-        error: err?.name === 'AbortError' ? 'News feed timed out.' : 'Unable to reach news feed.',
-      };
-    }
-  };
-
-  app.get('/api/news/live', async (req: Request, res: Response) => {
-    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
-    if (!forceRefresh && newsCache && newsCache.expiresAt > Date.now()) {
-      res.json(newsCache.payload);
-      return;
-    }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
-    try {
-      const worldUrl =
-        'https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-PH&gl=PH&ceid=PH:en';
-      const nationalUrl =
-        'https://news.google.com/rss/headlines/section/topic/NATION?hl=en-PH&gl=PH&ceid=PH:en';
-      const region3Url =
-        'https://news.google.com/rss/search?q=%22Central+Luzon%22+OR+%22Region+3%22+OR+%22Region+III%22+OR+Tarlac+OR+Pampanga+OR+Bulacan+OR+Bataan+OR+Zambales+OR+%22Nueva+Ecija%22&hl=en-PH&gl=PH&ceid=PH:en';
-
-      const [world, national, region3] = await Promise.all([
-        fetchTopFiveRss(worldUrl, controller.signal),
-        fetchTopFiveRss(nationalUrl, controller.signal),
-        fetchTopFiveRss(region3Url, controller.signal),
-      ]);
-
-      const payload: LiveNewsCachePayload = {
-        updatedAt: new Date().toISOString(),
-        source: 'Google News Live RSS',
-        world,
-        national,
-        region3,
-      };
-      newsCache = { expiresAt: Date.now() + 5 * 60 * 1000, payload };
-      res.json(payload);
-    } catch (err: any) {
-      res.status(502).json({ error: err?.message || 'Unable to load live news updates.' });
-    } finally {
-      clearTimeout(timer);
-    }
-  });
 }
 
 let cachedAudioAiKey: string | null = null;
@@ -927,6 +790,263 @@ async function startServer() {
     99: 'Severe thunderstorm',
   };
 
+  type LiveWeatherSnapshot = {
+    location: string;
+    queryCity: string;
+    detectionMethod: 'coords' | 'city';
+    coordinates: { lat: number; lon: number };
+    timezone: string;
+    source: string;
+    updatedAt: string;
+    current: {
+      tempC: number;
+      feelsLikeC: number;
+      humidity: number;
+      windKph: number;
+      precipitationMm: number;
+      isDay: boolean;
+      code: number;
+      condition: string;
+    };
+    nextHours: Array<{
+      time: string;
+      tempC: number;
+      rainChance: number;
+      precipitationMm: number;
+      windKph: number;
+      condition: string;
+    }>;
+    daily: Array<{
+      date: string;
+      code: number;
+      condition: string;
+      maxC: number;
+      minC: number;
+      rainChance: number;
+      uvMax: number | null;
+      sunrise: string;
+      sunset: string;
+    }>;
+  };
+
+  const fetchLiveWeatherData = async (options: {
+    city?: string;
+    lat?: number;
+    lon?: number;
+    label?: string;
+    signal?: AbortSignal;
+  }): Promise<LiveWeatherSnapshot> => {
+    const DEFAULT_CITY = 'Tarlac City, Philippines';
+    const hasValidCoords =
+      typeof options.lat === 'number' &&
+      typeof options.lon === 'number' &&
+      Number.isFinite(options.lat) &&
+      Number.isFinite(options.lon) &&
+      options.lat >= -90 &&
+      options.lat <= 90 &&
+      options.lon >= -180 &&
+      options.lon <= 180;
+
+    const requestedCity =
+      typeof options.city === 'string' && options.city.trim()
+        ? options.city.trim().slice(0, 80)
+        : DEFAULT_CITY;
+    const normalizedRequested = requestedCity.toLowerCase();
+    const isDefaultTarlac =
+      normalizedRequested === 'tarlac city, philippines' ||
+      normalizedRequested === 'tarlac city' ||
+      normalizedRequested === 'tarlac';
+    const rawHint =
+      typeof options.label === 'string' && options.label.trim()
+        ? options.label.trim().slice(0, 120)
+        : '';
+
+    let lat = 15.4755;
+    let lon = 120.5963;
+    let locationName = 'Tarlac City, Philippines';
+    let timezone = 'Asia/Manila';
+    let resolvedCity = isDefaultTarlac ? DEFAULT_CITY : requestedCity;
+    let detectionMethod: 'coords' | 'city' = 'city';
+
+    if (hasValidCoords) {
+      detectionMethod = 'coords';
+      lat = Number((options.lat as number).toFixed(4));
+      lon = Number((options.lon as number).toFixed(4));
+      timezone = 'auto';
+      locationName =
+        rawHint ||
+        `${Math.abs(lat).toFixed(3)}°${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(3)}°${lon >= 0 ? 'E' : 'W'}`;
+      resolvedCity = rawHint || '';
+
+      try {
+        const revRes = await fetch(
+          `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`,
+          { signal: options.signal }
+        );
+        if (revRes.ok) {
+          const revData = (await revRes.json()) as {
+            city?: string;
+            locality?: string;
+            principalSubdivision?: string;
+            countryName?: string;
+          };
+          const primary = revData.city || revData.locality || '';
+          const parts = [primary, revData.principalSubdivision, revData.countryName]
+            .map((p) => (p || '').trim())
+            .filter(Boolean)
+            .filter((p, idx, arr) => arr.indexOf(p) === idx);
+          if (parts.length > 0) {
+            locationName = parts.join(', ');
+          }
+          if (primary) {
+            resolvedCity = primary;
+          }
+        }
+      } catch {
+        // Keep fallback coordinate/hint label if reverse geocoding is unreachable
+      }
+    } else if (!isDefaultTarlac) {
+      const searchTerm = requestedCity.includes(',')
+        ? requestedCity.split(',')[0].trim() || requestedCity
+        : requestedCity;
+      const geoRes = await fetch(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(searchTerm)}&count=1&language=en&format=json`,
+        { signal: options.signal }
+      );
+      if (!geoRes.ok) {
+        const err = new Error(`Geocoding lookup failed (HTTP ${geoRes.status}).`) as Error & { statusCode?: number };
+        err.statusCode = 502;
+        throw err;
+      }
+      const geoData = (await geoRes.json()) as {
+        results?: Array<{
+          name: string;
+          country?: string;
+          admin1?: string;
+          latitude: number;
+          longitude: number;
+          timezone?: string;
+        }>;
+      };
+      const hit = geoData.results?.[0];
+      if (!hit) {
+        const err = new Error(`Could not find location "${requestedCity}".`) as Error & { statusCode?: number };
+        err.statusCode = 404;
+        throw err;
+      }
+      lat = hit.latitude;
+      lon = hit.longitude;
+      locationName = [hit.name, hit.admin1, hit.country].filter(Boolean).join(', ');
+      resolvedCity = hit.name || requestedCity;
+      timezone = hit.timezone || 'auto';
+    }
+
+    const wxRes = await fetch(
+      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+        `&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m` +
+        `&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m` +
+        `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,sunrise,sunset` +
+        `&timezone=${encodeURIComponent(timezone)}&forecast_days=5`,
+      { signal: options.signal }
+    );
+    if (!wxRes.ok) {
+      const err = new Error(`Weather service failed (HTTP ${wxRes.status}).`) as Error & { statusCode?: number };
+      err.statusCode = 502;
+      throw err;
+    }
+
+    const wxData = (await wxRes.json()) as {
+      timezone?: string;
+      current?: {
+        time?: string;
+        temperature_2m?: number;
+        relative_humidity_2m?: number;
+        apparent_temperature?: number;
+        is_day?: number;
+        precipitation?: number;
+        weather_code?: number;
+        wind_speed_10m?: number;
+      };
+      hourly?: {
+        time?: string[];
+        temperature_2m?: number[];
+        precipitation_probability?: number[];
+        precipitation?: number[];
+        weather_code?: number[];
+        wind_speed_10m?: number[];
+      };
+      daily?: {
+        time?: string[];
+        weather_code?: number[];
+        temperature_2m_max?: number[];
+        temperature_2m_min?: number[];
+        precipitation_probability_max?: number[];
+        uv_index_max?: number[];
+        sunrise?: string[];
+        sunset?: string[];
+      };
+    };
+
+    const cur = wxData.current ?? {};
+    const curCode = Number(cur.weather_code ?? 0);
+
+    // Slice next 12 hourly points starting from current hour timestamp
+    const hTimes = wxData.hourly?.time ?? [];
+    const curTimeStr = typeof cur.time === 'string' ? cur.time.slice(0, 13) : '';
+    let startIdx = hTimes.findIndex((t) => curTimeStr && t.startsWith(curTimeStr));
+    if (startIdx < 0) startIdx = 0;
+    const nextHours = hTimes.slice(startIdx, startIdx + 12).map((time, offset) => {
+      const idx = startIdx + offset;
+      const code = Number(wxData.hourly?.weather_code?.[idx] ?? 0);
+      return {
+        time,
+        tempC: Math.round(Number(wxData.hourly?.temperature_2m?.[idx] ?? 0)),
+        rainChance: Number(wxData.hourly?.precipitation_probability?.[idx] ?? 0),
+        precipitationMm: Number(wxData.hourly?.precipitation?.[idx] ?? 0),
+        windKph: Math.round(Number(wxData.hourly?.wind_speed_10m?.[idx] ?? 0)),
+        condition: WMO_LABELS[code] || 'Variable',
+      };
+    });
+
+    const daily = (wxData.daily?.time ?? []).map((date, idx) => {
+      const code = Number(wxData.daily?.weather_code?.[idx] ?? 0);
+      const rawUv = wxData.daily?.uv_index_max?.[idx];
+      return {
+        date,
+        code,
+        condition: WMO_LABELS[code] || 'Variable',
+        maxC: Math.round(Number(wxData.daily?.temperature_2m_max?.[idx] ?? 0)),
+        minC: Math.round(Number(wxData.daily?.temperature_2m_min?.[idx] ?? 0)),
+        rainChance: Number(wxData.daily?.precipitation_probability_max?.[idx] ?? 0),
+        uvMax: typeof rawUv === 'number' && Number.isFinite(rawUv) ? Math.round(rawUv * 10) / 10 : null,
+        sunrise: wxData.daily?.sunrise?.[idx] ?? '',
+        sunset: wxData.daily?.sunset?.[idx] ?? '',
+      };
+    });
+
+    return {
+      location: locationName,
+      queryCity: resolvedCity || locationName,
+      detectionMethod,
+      coordinates: { lat, lon },
+      timezone: wxData.timezone || timezone,
+      source: 'Open-Meteo Live API',
+      updatedAt: new Date().toISOString(),
+      current: {
+        tempC: Math.round(Number(cur.temperature_2m ?? 0)),
+        feelsLikeC: Math.round(Number(cur.apparent_temperature ?? 0)),
+        humidity: Number(cur.relative_humidity_2m ?? 0),
+        windKph: Math.round(Number(cur.wind_speed_10m ?? 0)),
+        precipitationMm: Number(cur.precipitation ?? 0),
+        isDay: cur.is_day !== 0,
+        code: curCode,
+        condition: WMO_LABELS[curCode] || 'Variable',
+      },
+      nextHours,
+      daily,
+    };
+  };
+
   app.get('/api/weather/live', async (req: Request, res: Response) => {
     const rawLat = typeof req.query.lat === 'string' ? req.query.lat.trim() : '';
     const rawLon = typeof req.query.lon === 'string' ? req.query.lon.trim() : '';
@@ -947,165 +1067,20 @@ async function startServer() {
       return;
     }
 
-    const DEFAULT_CITY = 'Tarlac City, Philippines';
-    const requestedCity =
-      typeof req.query.city === 'string' && req.query.city.trim()
-        ? req.query.city.trim().slice(0, 80)
-        : DEFAULT_CITY;
-    const normalizedRequested = requestedCity.toLowerCase();
-    const isDefaultTarlac =
-      normalizedRequested === 'tarlac city, philippines' ||
-      normalizedRequested === 'tarlac city' ||
-      normalizedRequested === 'tarlac';
-    const rawHint =
-      typeof req.query.label === 'string' && req.query.label.trim()
-        ? req.query.label.trim().slice(0, 120)
-        : '';
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      let lat = 15.4755;
-      let lon = 120.5963;
-      let locationName = 'Tarlac City, Philippines';
-      let timezone = 'Asia/Manila';
-      let resolvedCity = isDefaultTarlac ? DEFAULT_CITY : requestedCity;
-      let detectionMethod: 'coords' | 'city' = 'city';
-
-      if (validCoords) {
-        detectionMethod = 'coords';
-        lat = Number(parsedLat.toFixed(4));
-        lon = Number(parsedLon.toFixed(4));
-        timezone = 'auto';
-        locationName = rawHint || `${Math.abs(lat).toFixed(3)}°${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(3)}°${lon >= 0 ? 'E' : 'W'}`;
-        resolvedCity = rawHint || '';
-
-        // Best-effort reverse geocoding for human-readable city/region name
-        try {
-          const revRes = await fetch(
-            `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`,
-            { signal: controller.signal }
-          );
-          if (revRes.ok) {
-            const revData = (await revRes.json()) as {
-              city?: string;
-              locality?: string;
-              principalSubdivision?: string;
-              countryName?: string;
-            };
-            const primary = revData.city || revData.locality || '';
-            const parts = [primary, revData.principalSubdivision, revData.countryName]
-              .map((p) => (p || '').trim())
-              .filter(Boolean)
-              .filter((p, idx, arr) => arr.indexOf(p) === idx);
-            if (parts.length > 0) {
-              locationName = parts.join(', ');
-            }
-            if (primary) {
-              resolvedCity = primary;
-            }
-          }
-        } catch {
-          // Keep fallback coordinate/hint label if reverse geocoding is unreachable
-        }
-      } else if (!isDefaultTarlac) {
-        const searchTerm = requestedCity.includes(',')
-          ? requestedCity.split(',')[0].trim() || requestedCity
-          : requestedCity;
-        const geoRes = await fetch(
-          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(searchTerm)}&count=1&language=en&format=json`,
-          { signal: controller.signal }
-        );
-        if (!geoRes.ok) {
-          res.status(502).json({ error: `Geocoding lookup failed (HTTP ${geoRes.status}).` });
-          return;
-        }
-        const geoData = (await geoRes.json()) as {
-          results?: Array<{
-            name: string;
-            country?: string;
-            admin1?: string;
-            latitude: number;
-            longitude: number;
-            timezone?: string;
-          }>;
-        };
-        const hit = geoData.results?.[0];
-        if (!hit) {
-          res.status(404).json({ error: `Could not find location "${requestedCity}".` });
-          return;
-        }
-        lat = hit.latitude;
-        lon = hit.longitude;
-        locationName = [hit.name, hit.admin1, hit.country].filter(Boolean).join(', ');
-        resolvedCity = hit.name || requestedCity;
-        timezone = hit.timezone || 'auto';
-      }
-
-      const wxRes = await fetch(
-        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=${encodeURIComponent(timezone)}&forecast_days=5`,
-        { signal: controller.signal }
-      );
-      if (!wxRes.ok) {
-        res.status(502).json({ error: `Weather service failed (HTTP ${wxRes.status}).` });
-        return;
-      }
-      const wxData = (await wxRes.json()) as {
-        timezone?: string;
-        current?: {
-          time?: string;
-          temperature_2m?: number;
-          relative_humidity_2m?: number;
-          apparent_temperature?: number;
-          is_day?: number;
-          precipitation?: number;
-          weather_code?: number;
-          wind_speed_10m?: number;
-        };
-        daily?: {
-          time?: string[];
-          weather_code?: number[];
-          temperature_2m_max?: number[];
-          temperature_2m_min?: number[];
-          precipitation_probability_max?: number[];
-        };
-      };
-
-      const cur = wxData.current ?? {};
-      const curCode = Number(cur.weather_code ?? 0);
-      const daily = (wxData.daily?.time ?? []).map((date, idx) => {
-        const code = Number(wxData.daily?.weather_code?.[idx] ?? 0);
-        return {
-          date,
-          code,
-          condition: WMO_LABELS[code] || 'Variable',
-          maxC: Math.round(Number(wxData.daily?.temperature_2m_max?.[idx] ?? 0)),
-          minC: Math.round(Number(wxData.daily?.temperature_2m_min?.[idx] ?? 0)),
-          rainChance: Number(wxData.daily?.precipitation_probability_max?.[idx] ?? 0),
-        };
+      const payload = await fetchLiveWeatherData({
+        city: typeof req.query.city === 'string' ? req.query.city : undefined,
+        lat: validCoords ? parsedLat : undefined,
+        lon: validCoords ? parsedLon : undefined,
+        label: typeof req.query.label === 'string' ? req.query.label : undefined,
+        signal: controller.signal,
       });
-
-      res.json({
-        location: locationName,
-        queryCity: resolvedCity || locationName,
-        detectionMethod,
-        coordinates: { lat, lon },
-        timezone: wxData.timezone || timezone,
-        source: 'Open-Meteo Live API',
-        updatedAt: new Date().toISOString(),
-        current: {
-          tempC: Math.round(Number(cur.temperature_2m ?? 0)),
-          feelsLikeC: Math.round(Number(cur.apparent_temperature ?? 0)),
-          humidity: Number(cur.relative_humidity_2m ?? 0),
-          windKph: Math.round(Number(cur.wind_speed_10m ?? 0)),
-          precipitationMm: Number(cur.precipitation ?? 0),
-          isDay: cur.is_day !== 0,
-          code: curCode,
-          condition: WMO_LABELS[curCode] || 'Variable',
-        },
-        daily,
-      });
+      res.json(payload);
     } catch (err: any) {
-      res.status(502).json({
+      const status = typeof err?.statusCode === 'number' ? err.statusCode : 502;
+      res.status(status).json({
         error:
           err?.name === 'AbortError'
             ? 'Weather request timed out. Please retry.'
@@ -1113,6 +1088,859 @@ async function startServer() {
       });
     } finally {
       clearTimeout(timer);
+    }
+  });
+
+  // Live News Update (Top 5 each within 48h: World, National Philippines, Region 3 / Central Luzon)
+  type NewsItemDto = {
+    title: string;
+    link: string;
+    source: string;
+    publishedAt: string;
+    within48h: boolean;
+  };
+  type NewsSectionResult = {
+    items: NewsItemDto[];
+    error?: string;
+  };
+  type LiveNewsCachePayload = {
+    updatedAt: string;
+    source: string;
+    windowHours: number;
+    world: NewsSectionResult;
+    national: NewsSectionResult;
+    region3: NewsSectionResult;
+  };
+
+  let newsCache: { expiresAt: number; payload: LiveNewsCachePayload } | null = null;
+  const NEWS_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+  const decodeXmlEntities = (raw: string): string =>
+    raw
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)))
+      .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const extractXmlTag = (block: string, tag: string): string => {
+    const match = block.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'i'));
+    return match ? decodeXmlEntities(match[1]) : '';
+  };
+
+  const fetchTopFiveRss = async (url: string, signal: AbortSignal): Promise<NewsSectionResult> => {
+    try {
+      const resp = await fetch(url, {
+        signal,
+        headers: {
+          'User-Agent': 'ElFabriX-NewsReader/1.0',
+          Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+        },
+      });
+      if (!resp.ok) {
+        return { items: [], error: `Feed unavailable (HTTP ${resp.status}).` };
+      }
+      const xml = await resp.text();
+      const blocks = xml.match(/<item\b[\s\S]*?<\/item>/gi) ?? [];
+      const nowMs = Date.now();
+      const freshItems: NewsItemDto[] = [];
+      const olderItems: NewsItemDto[] = [];
+
+      for (const block of blocks) {
+        if (freshItems.length >= 5 && olderItems.length >= 5) break;
+        const rawTitle = extractXmlTag(block, 'title');
+        const link = extractXmlTag(block, 'link');
+        const sourceTag = extractXmlTag(block, 'source');
+        const pubDateRaw = extractXmlTag(block, 'pubDate');
+        if (!rawTitle || !/^https?:\/\//i.test(link)) continue;
+
+        let title = rawTitle;
+        let source = sourceTag;
+        const dashIdx = rawTitle.lastIndexOf(' - ');
+        if (dashIdx > 12) {
+          const possibleSource = rawTitle.slice(dashIdx + 3).trim();
+          if (!source && possibleSource && possibleSource.length <= 50) {
+            source = possibleSource;
+          }
+          if (source && possibleSource.toLowerCase() === source.toLowerCase()) {
+            title = rawTitle.slice(0, dashIdx).trim();
+          }
+        }
+
+        const parsedDate = pubDateRaw ? new Date(pubDateRaw) : null;
+        const validDate = parsedDate && !Number.isNaN(parsedDate.getTime());
+        const publishedAt = validDate ? parsedDate.toISOString() : '';
+        const within48h = validDate ? nowMs - parsedDate.getTime() <= NEWS_WINDOW_MS : false;
+
+        const dto: NewsItemDto = {
+          title,
+          link,
+          source: source || 'News Feed',
+          publishedAt,
+          within48h,
+        };
+        if (within48h && freshItems.length < 5) {
+          freshItems.push(dto);
+        } else if (olderItems.length < 5) {
+          olderItems.push(dto);
+        }
+      }
+
+      const items = [...freshItems, ...olderItems].slice(0, 5);
+      return items.length > 0 ? { items } : { items: [], error: 'No recent headlines returned.' };
+    } catch (err: any) {
+      return {
+        items: [],
+        error: err?.name === 'AbortError' ? 'News feed timed out.' : 'Unable to reach news feed.',
+      };
+    }
+  };
+
+  app.get('/api/news/live', async (req: Request, res: Response) => {
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    if (!forceRefresh && newsCache && newsCache.expiresAt > Date.now()) {
+      res.json(newsCache.payload);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    try {
+      const worldUrl =
+        'https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-PH&gl=PH&ceid=PH:en';
+      const nationalUrl =
+        'https://news.google.com/rss/headlines/section/topic/NATION?hl=en-PH&gl=PH&ceid=PH:en';
+      const region3Url =
+        'https://news.google.com/rss/search?q=(%22Central+Luzon%22+OR+%22Region+3%22+OR+%22Region+III%22+OR+Tarlac+OR+Pampanga+OR+Bulacan+OR+Bataan+OR+Zambales+OR+%22Nueva+Ecija%22)+when:2d&hl=en-PH&gl=PH&ceid=PH:en';
+
+      const [world, national, region3] = await Promise.all([
+        fetchTopFiveRss(worldUrl, controller.signal),
+        fetchTopFiveRss(nationalUrl, controller.signal),
+        fetchTopFiveRss(region3Url, controller.signal),
+      ]);
+
+      const payload: LiveNewsCachePayload = {
+        updatedAt: new Date().toISOString(),
+        source: 'Google News Live RSS',
+        windowHours: 48,
+        world,
+        national,
+        region3,
+      };
+      newsCache = { expiresAt: Date.now() + 5 * 60 * 1000, payload };
+      res.json(payload);
+    } catch (err: any) {
+      res.status(502).json({ error: err?.message || 'Unable to load live news updates.' });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  // Marites — Daily Live 48-Hour Web Search News Agent (World, National PH, Region 3 & Central Luzon)
+  type MaritesScope = 'all' | 'world' | 'national' | 'region3';
+  type MaritesCitation = {
+    title: string;
+    url: string;
+  };
+  type MaritesDailyBrief = {
+    dateKey: string;
+    generatedAt: string;
+    scope: MaritesScope;
+    windowLabel: string;
+    model: string;
+    summaryText: string;
+    citations: MaritesCitation[];
+  };
+
+  const MARITES_FILE = path.resolve(DATA_DIR, 'marites-daily-brief.json');
+  const MARITES_MODEL = 'gemini-helium';
+  const MARITES_SCHEDULE_LABEL = 'Daily Auto-Search · Every Day (Asia/Manila)';
+
+  const getManilaDateKey = (date = new Date()): string =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Manila',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(date);
+
+  const readMaritesBrief = (): MaritesDailyBrief | null => {
+    try {
+      if (!fs.existsSync(MARITES_FILE)) return null;
+      const parsed = JSON.parse(fs.readFileSync(MARITES_FILE, 'utf-8')) as MaritesDailyBrief;
+      if (parsed && typeof parsed.summaryText === 'string' && typeof parsed.dateKey === 'string') {
+        return parsed;
+      }
+    } catch {
+      // ignore corrupt cache file
+    }
+    return null;
+  };
+
+  const writeMaritesBrief = (brief: MaritesDailyBrief) => {
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(MARITES_FILE, JSON.stringify(brief, null, 2), 'utf-8');
+    } catch {
+      // ignore disk write issues in read-only environments
+    }
+  };
+
+  const extractGroundedCitations = (interaction: any): MaritesCitation[] => {
+    const seen = new Set<string>();
+    const out: MaritesCitation[] = [];
+    for (const step of interaction?.steps ?? []) {
+      if (step?.type === 'model_output') {
+        for (const block of step?.content ?? []) {
+          if (block?.type === 'text') {
+            for (const ann of block?.annotations ?? []) {
+              if (ann?.type === 'url_citation' && typeof ann.url === 'string' && /^https?:\/\//i.test(ann.url)) {
+                if (!seen.has(ann.url)) {
+                  seen.add(ann.url);
+                  out.push({
+                    url: ann.url,
+                    title: (typeof ann.title === 'string' && ann.title.trim()) || ann.url,
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    return out.slice(0, 18);
+  };
+
+  let maritesBrief: MaritesDailyBrief | null = readMaritesBrief();
+  let maritesRunning = false;
+  let maritesLastError: string | null = null;
+
+  const runMaritesSearch = async (options?: {
+    force?: boolean;
+    scope?: MaritesScope;
+  }): Promise<MaritesDailyBrief> => {
+    const todayKey = getManilaDateKey();
+    const scope: MaritesScope = options?.scope ?? 'all';
+    if (!options?.force && maritesBrief && maritesBrief.dateKey === todayKey && maritesBrief.scope === scope) {
+      return maritesBrief;
+    }
+
+    const apiKey = await ensureGeminiApiKey();
+    if (!apiKey) {
+      throw new Error(GEMINI_MISSING_ERROR);
+    }
+
+    maritesRunning = true;
+    maritesLastError = null;
+    try {
+      const manilaNowStr = new Intl.DateTimeFormat('en-PH', {
+        timeZone: 'Asia/Manila',
+        dateStyle: 'full',
+        timeStyle: 'short',
+      }).format(new Date());
+
+      const scopeFocus =
+        scope === 'world'
+          ? 'Focus strictly on the Top 5 live or breaking WORLD NEWS stories within the last 48 hours.'
+          : scope === 'national'
+          ? 'Focus strictly on the Top 5 live or breaking NATIONAL (PHILIPPINES) news stories within the last 48 hours.'
+          : scope === 'region3'
+          ? 'Focus strictly on the Top 5 live or breaking LOCAL news stories from REGION 3 & CENTRAL LUZON (Tarlac, Pampanga, Bulacan, Bataan, Zambales, Nueva Ecija, Aurora) within the last 48 hours.'
+          : 'Cover ALL three sections with 5 fresh stories each (up to 15 total): **World News**, **National (Philippines)**, and **Local (Region 3 & Central Luzon: Tarlac, Pampanga, Bulacan, Bataan, Zambales, Nueva Ecija)**.';
+
+      const systemInstruction =
+        'You are Marites, the sharp, warm, and strictly factual live news scout agent for ElFabriX News Update. ' +
+        'Use Google Search to gather ONLY real, verified, live or breaking news published or updated within the LAST 48 HOURS relative to the current Asia/Manila timestamp. ' +
+        'Never invent headlines, dates, or sources. Clearly note when each story happened (e.g., today, hours ago, or date). ' +
+        'Write concise, scannable plain Markdown with clear section headings (`###`), numbered bullet items (`1.`, `2.`, ...), bold headline, 1 short factual sentence summary, and source name.';
+
+      const prompt = [
+        `Current Asia/Manila timestamp: ${manilaNowStr} (${todayKey}).`,
+        scopeFocus,
+        'Verify every story is actively developing, live, or published within the past 48 hours using web search.',
+        'Begin with a crisp 2-sentence Marites Opening Brief summarizing the biggest stories today, then list the numbered items per section.',
+      ].join('\n');
+
+      const ai = getGeminiClient(apiKey);
+      const interaction = await ai.interactions.create({
+        model: MARITES_MODEL,
+        input: prompt,
+        system_instruction: systemInstruction,
+        tools: [{ type: 'google_search' }],
+        store: false,
+      });
+
+      const summaryText = (interaction.output_text ?? '').trim();
+      if (!summaryText) {
+        throw new Error('Marites received an empty search response. Please retry.');
+      }
+
+      const citations = extractGroundedCitations(interaction);
+      const nextBrief: MaritesDailyBrief = {
+        dateKey: todayKey,
+        generatedAt: new Date().toISOString(),
+        scope,
+        windowLabel: 'Live & Last 48 Hours',
+        model: MARITES_MODEL,
+        summaryText,
+        citations,
+      };
+      maritesBrief = nextBrief;
+      writeMaritesBrief(nextBrief);
+      return nextBrief;
+    } catch (err: any) {
+      maritesLastError = err?.message || 'Marites failed to complete the live news search.';
+      throw err;
+    } finally {
+      maritesRunning = false;
+    }
+  };
+
+  // Automatic daily Marites check (runs on boot after 15s and every 30 min if today's brief hasn't run yet)
+  const scheduleMaritesCheck = async () => {
+    try {
+      const todayKey = getManilaDateKey();
+      if (maritesRunning) return;
+      if (maritesBrief && maritesBrief.dateKey === todayKey) return;
+      const apiKey = await ensureGeminiApiKey();
+      if (!apiKey) return;
+      await runMaritesSearch({ force: false, scope: 'all' });
+    } catch (err: any) {
+      maritesLastError = err?.message || 'Scheduled daily scan deferred.';
+    }
+  };
+
+  const maritesBootTimer = setTimeout(() => {
+    void scheduleMaritesCheck();
+  }, 15_000);
+  if (typeof maritesBootTimer.unref === 'function') maritesBootTimer.unref();
+
+  const maritesDailyInterval = setInterval(() => {
+    void scheduleMaritesCheck();
+  }, 30 * 60 * 1000);
+  if (typeof maritesDailyInterval.unref === 'function') maritesDailyInterval.unref();
+
+  app.get('/api/news/marites', async (_req: Request, res: Response) => {
+    const apiKey = await ensureGeminiApiKey();
+    const todayKey = getManilaDateKey();
+    res.json({
+      agent: {
+        id: 'marites',
+        name: 'Marites',
+        role: 'Live 48-Hour Web News Scout Agent',
+        coverage: ['World News', 'National (Philippines)', 'Region 3 & Central Luzon'],
+        freshnessWindow: 'Live & Within 48 Hours',
+      },
+      todayKey,
+      hasTodayBrief: Boolean(maritesBrief && maritesBrief.dateKey === todayKey),
+      configured: Boolean(apiKey),
+      running: maritesRunning,
+      scheduleLabel: MARITES_SCHEDULE_LABEL,
+      lastError: maritesLastError,
+      brief: maritesBrief,
+    });
+  });
+
+  app.post('/api/news/marites/run', async (req: Request, res: Response) => {
+    if (maritesRunning) {
+      res.status(409).json({ error: 'Marites is already scanning the web right now.' });
+      return;
+    }
+    const body = (req.body ?? {}) as { force?: unknown; scope?: unknown };
+    const force = body.force !== false;
+    const rawScope = typeof body.scope === 'string' ? body.scope.toLowerCase() : 'all';
+    const scope: MaritesScope =
+      rawScope === 'world' || rawScope === 'national' || rawScope === 'region3' ? rawScope : 'all';
+
+    try {
+      const brief = await runMaritesSearch({ force, scope });
+      res.json({
+        todayKey: getManilaDateKey(),
+        hasTodayBrief: true,
+        configured: true,
+        running: false,
+        scheduleLabel: MARITES_SCHEDULE_LABEL,
+        lastError: null,
+        brief,
+      });
+    } catch (err: any) {
+      const status = String(err?.message || '').includes('GEMINI_API_KEY') ? 503 : 502;
+      res.status(status).json({ error: err?.message || 'Unable to run Marites news scan.' });
+    }
+  });
+
+  app.post('/api/news/marites/ask', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { query?: unknown; scope?: unknown };
+    const query = typeof body.query === 'string' ? body.query.trim().slice(0, 300) : '';
+    if (!query) {
+      res.status(400).json({ error: 'Please enter a news topic or question for Marites.' });
+      return;
+    }
+    const rawScope = typeof body.scope === 'string' ? body.scope.toLowerCase() : 'all';
+    const scope: MaritesScope =
+      rawScope === 'world' || rawScope === 'national' || rawScope === 'region3' ? rawScope : 'all';
+
+    const apiKey = await ensureGeminiApiKey();
+    if (!apiKey) {
+      res.status(503).json({ error: GEMINI_MISSING_ERROR });
+      return;
+    }
+
+    try {
+      const manilaNowStr = new Intl.DateTimeFormat('en-PH', {
+        timeZone: 'Asia/Manila',
+        dateStyle: 'full',
+        timeStyle: 'short',
+      }).format(new Date());
+      const scopeHint =
+        scope === 'world'
+          ? 'Scope: World News.'
+          : scope === 'national'
+          ? 'Scope: National (Philippines) news.'
+          : scope === 'region3'
+          ? 'Scope: Local Region 3 & Central Luzon (Tarlac, Pampanga, Bulacan, Bataan, Zambales, Nueva Ecija) news.'
+          : 'Scope: World, National (Philippines), or Local Region 3 / Central Luzon as relevant.';
+
+      const ai = getGeminiClient(apiKey);
+      const interaction = await ai.interactions.create({
+        model: MARITES_MODEL,
+        input: `Current Asia/Manila time: ${manilaNowStr}\n${scopeHint}\nUser request: ${query}\nSearch the web strictly for LIVE, happening-now, or published-within-48-hours updates. Clearly flag if no verified update within 48 hours exists.`,
+        system_instruction:
+          'You are Marites, a sharp, warm, strictly factual live web news scout agent for ElFabriX. Answer concisely in scannable Markdown with exact recency notes and verified sources only.',
+        tools: [{ type: 'google_search' }],
+        store: false,
+      });
+
+      const answerText = (interaction.output_text ?? '').trim();
+      if (!answerText) {
+        res.status(502).json({ error: 'Marites returned an empty response.' });
+        return;
+      }
+
+      res.json({
+        query,
+        scope,
+        answeredAt: new Date().toISOString(),
+        answerText,
+        citations: extractGroundedCitations(interaction),
+      });
+    } catch (err: any) {
+      res.status(502).json({ error: err?.message || 'Marites could not complete the search.' });
+    }
+  });
+
+  // MayWeather — Agentic Live Weather Intelligence Agent (Function Calling + Google Search Grounding)
+  type MayWeatherFocus = 'overview' | 'advisories' | 'commute' | 'outlook';
+  type MayWeatherAlertLevel = 'normal' | 'caution' | 'alert';
+  type MayWeatherToolStep = {
+    tool: string;
+    summary: string;
+    timestamp: string;
+  };
+  type MayWeatherBrief = {
+    location: string;
+    focus: MayWeatherFocus;
+    generatedAt: string;
+    alertLevel: MayWeatherAlertLevel;
+    summaryText: string;
+    model: string;
+    toolTrace: MayWeatherToolStep[];
+    citations: MaritesCitation[];
+  };
+
+  const MAYWEATHER_FILE = path.resolve(DATA_DIR, 'mayweather-brief.json');
+  const MAYWEATHER_MODEL = 'gemini-helium';
+
+  const readMayWeatherBrief = (): MayWeatherBrief | null => {
+    try {
+      if (!fs.existsSync(MAYWEATHER_FILE)) return null;
+      const parsed = JSON.parse(fs.readFileSync(MAYWEATHER_FILE, 'utf-8')) as MayWeatherBrief;
+      if (parsed && typeof parsed.summaryText === 'string' && typeof parsed.location === 'string') {
+        return parsed;
+      }
+    } catch {
+      // ignore corrupt cache file
+    }
+    return null;
+  };
+
+  const writeMayWeatherBrief = (brief: MayWeatherBrief) => {
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(MAYWEATHER_FILE, JSON.stringify(brief, null, 2), 'utf-8');
+    } catch {
+      // ignore disk write issues in read-only environments
+    }
+  };
+
+  const computeWeatherAlertLevel = (
+    snap: LiveWeatherSnapshot | null,
+    text: string
+  ): MayWeatherAlertLevel => {
+    const lower = text.toLowerCase();
+    if (
+      snap &&
+      (snap.current.code >= 95 || snap.current.windKph >= 55 || snap.current.precipitationMm >= 15)
+    ) {
+      return 'alert';
+    }
+    if (/\b(typhoon|super typhoon|tcws|signal no\.?\s*[2-5]|severe thunderstorm|flash flood warning|red warning)\b/i.test(lower)) {
+      return 'alert';
+    }
+    if (
+      snap &&
+      (snap.current.feelsLikeC >= 39 ||
+        snap.current.windKph >= 35 ||
+        snap.current.code >= 61 ||
+        (snap.daily[0]?.rainChance ?? 0) >= 65)
+    ) {
+      return 'caution';
+    }
+    if (/\b(heat index|danger level|yellow warning|heavy rain|signal no\.?\s*1|gale warning|advisory)\b/i.test(lower)) {
+      return 'caution';
+    }
+    return 'normal';
+  };
+
+  const runMayWeatherAgent = async (params: {
+    userPrompt: string;
+    city?: string;
+    lat?: number;
+    lon?: number;
+    label?: string;
+    focus?: MayWeatherFocus;
+  }): Promise<{
+    answerText: string;
+    location: string;
+    alertLevel: MayWeatherAlertLevel;
+    toolTrace: MayWeatherToolStep[];
+    citations: MaritesCitation[];
+  }> => {
+    const apiKey = await ensureGeminiApiKey();
+    if (!apiKey) {
+      throw new Error(GEMINI_MISSING_ERROR);
+    }
+
+    const toolTrace: MayWeatherToolStep[] = [];
+    const seenCitations = new Set<string>();
+    const allCitations: MaritesCitation[] = [];
+    let primarySnapshot: LiveWeatherSnapshot | null = null;
+
+    // Ground initial context with real telemetry for the active location first
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 7000);
+      try {
+        primarySnapshot = await fetchLiveWeatherData({
+          city: params.city,
+          lat: params.lat,
+          lon: params.lon,
+          label: params.label,
+          signal: controller.signal,
+        });
+        toolTrace.push({
+          tool: 'getLiveWeatherSnapshot',
+          summary: `Loaded live telemetry for ${primarySnapshot.location} (${primarySnapshot.current.tempC}°C, ${primarySnapshot.current.condition})`,
+          timestamp: new Date().toISOString(),
+        });
+      } finally {
+        clearTimeout(t);
+      }
+    } catch {
+      // Allow the agent to fetch via tool call if initial lookup failed
+    }
+
+    const mayWeatherTools = [
+      { type: 'google_search' as const },
+      {
+        type: 'function' as const,
+        name: 'getLiveWeatherSnapshot',
+        description:
+          'Fetch real-time weather conditions, next 12-hour forecast, UV index, sunrise/sunset, and 5-day outlook for any city worldwide via Open-Meteo.',
+        parameters: {
+          type: 'object',
+          properties: {
+            city: {
+              type: 'string',
+              description: 'City name and optional country, e.g. "Baguio City, Philippines" or "Manila, Philippines".',
+            },
+          },
+          required: ['city'],
+        },
+      },
+    ];
+
+    const manilaNowStr = new Intl.DateTimeFormat('en-PH', {
+      timeZone: 'Asia/Manila',
+      dateStyle: 'full',
+      timeStyle: 'short',
+    }).format(new Date());
+
+    const systemInstruction =
+      'You are MayWeather, the smart, calm, and action-oriented Agentic Live Weather Intelligence officer for ElFabriX. ' +
+      'You have access to two live tools: `getLiveWeatherSnapshot` (real-time Open-Meteo telemetry, hourly rain/wind, UV, 5-day forecast) and `google_search` (live PAGASA advisories, typhoon/storm tracking, heat-index alerts, and local weather news). ' +
+      'Call `getLiveWeatherSnapshot` whenever the user asks about another city or comparison, and use `google_search` to check live severe weather warnings, PAGASA bulletins, or typhoon updates when relevant. ' +
+      'Be strictly factual—never invent readings, advisories, or storm signals. Cite exact numbers (temp, feels-like, humidity, wind, rain chance, UV). ' +
+      'Format responses in crisp, scannable Markdown with `###` section headings, concise bullet points, and bold key actions/readings. Keep it practical and easy to read.';
+
+    const telemetryContext = primarySnapshot
+      ? `Active location live telemetry (${primarySnapshot.source}, fetched ${primarySnapshot.updatedAt}):\n` +
+        `- Location: ${primarySnapshot.location} (${primarySnapshot.coordinates.lat}, ${primarySnapshot.coordinates.lon})\n` +
+        `- Current: ${primarySnapshot.current.tempC}°C (feels like ${primarySnapshot.current.feelsLikeC}°C), ${primarySnapshot.current.condition}, Humidity ${primarySnapshot.current.humidity}%, Wind ${primarySnapshot.current.windKph} km/h, Rain now ${primarySnapshot.current.precipitationMm} mm\n` +
+        `- Today UV Max: ${primarySnapshot.daily[0]?.uvMax ?? 'N/A'}, Sunrise: ${primarySnapshot.daily[0]?.sunrise || 'N/A'}, Sunset: ${primarySnapshot.daily[0]?.sunset || 'N/A'}\n` +
+        `- Next 12 Hours: ${primarySnapshot.nextHours.slice(0, 8).map((h) => `${h.time.slice(11, 16)} ${h.tempC}°C (${h.rainChance}% rain)`).join(' | ')}\n` +
+        `- 5-Day Forecast: ${primarySnapshot.daily.map((d) => `${d.date}: ${d.condition} ${d.minC}-${d.maxC}°C, rain ${d.rainChance}%`).join(' | ')}`
+      : `Active location requested: ${params.city || params.label || 'Tarlac City, Philippines'}. Call getLiveWeatherSnapshot to fetch its current weather.`;
+
+    const initialInput = [
+      `Current Asia/Manila timestamp: ${manilaNowStr}`,
+      telemetryContext,
+      `User request: ${params.userPrompt}`,
+    ].join('\n\n');
+
+    const ai = getGeminiClient(apiKey);
+    const history: any[] = [{ type: 'user_input', content: [{ type: 'text', text: initialInput }] }];
+    let finalOutputText = '';
+    let searchNoted = false;
+
+    for (let round = 0; round < 3; round++) {
+      const interaction = await ai.interactions.create({
+        model: MAYWEATHER_MODEL,
+        input: round === 0 ? initialInput : history,
+        system_instruction: systemInstruction,
+        tools: mayWeatherTools,
+        store: false,
+      });
+
+      // Record any grounded web citations from this round
+      const roundCitations = extractGroundedCitations(interaction);
+      if (roundCitations.length > 0 && !searchNoted) {
+        searchNoted = true;
+        toolTrace.push({
+          tool: 'google_search',
+          summary: `Checked live weather advisories & alerts (${roundCitations.length} verified source${roundCitations.length === 1 ? '' : 's'})`,
+          timestamp: new Date().toISOString(),
+        });
+      }
+      for (const cite of roundCitations) {
+        if (!seenCitations.has(cite.url)) {
+          seenCitations.add(cite.url);
+          allCitations.push(cite);
+        }
+      }
+
+      const steps = interaction.steps ?? [];
+      const pendingCalls = steps.filter(
+        (step: any) => step?.type === 'function_call'
+      ) as Array<{ id: string; name: string; arguments?: Record<string, any> }>;
+
+      if (pendingCalls.length === 0) {
+        finalOutputText = (interaction.output_text ?? '').trim();
+        break;
+      }
+
+      const resultSteps = await Promise.all(
+        pendingCalls.map(async (call) => {
+          if (call.name === 'getLiveWeatherSnapshot') {
+            const targetCity =
+              typeof call.arguments?.city === 'string' && call.arguments.city.trim()
+                ? call.arguments.city.trim()
+                : params.city || 'Tarlac City, Philippines';
+            const controller = new AbortController();
+            const t = setTimeout(() => controller.abort(), 7000);
+            try {
+              const snap = await fetchLiveWeatherData({ city: targetCity, signal: controller.signal });
+              if (!primarySnapshot) primarySnapshot = snap;
+              toolTrace.push({
+                tool: 'getLiveWeatherSnapshot',
+                summary: `Fetched live weather for ${snap.location} (${snap.current.tempC}°C, ${snap.current.condition})`,
+                timestamp: new Date().toISOString(),
+              });
+              return {
+                type: 'function_result' as const,
+                call_id: call.id,
+                name: call.name,
+                result: JSON.stringify(snap),
+              };
+            } catch (err: any) {
+              toolTrace.push({
+                tool: 'getLiveWeatherSnapshot',
+                summary: `Lookup failed for "${targetCity}"`,
+                timestamp: new Date().toISOString(),
+              });
+              return {
+                type: 'function_result' as const,
+                call_id: call.id,
+                name: call.name,
+                result: JSON.stringify({ error: err?.message || `Unable to fetch weather for ${targetCity}` }),
+              };
+            } finally {
+              clearTimeout(t);
+            }
+          }
+          return {
+            type: 'function_result' as const,
+            call_id: call.id,
+            name: call.name,
+            result: JSON.stringify({ error: `Unknown tool: ${call.name}` }),
+          };
+        })
+      );
+
+      history.push(...steps, ...resultSteps);
+    }
+
+    if (!finalOutputText) {
+      throw new Error('MayWeather returned an empty response. Please retry.');
+    }
+
+    const resolvedLocation =
+      primarySnapshot?.location || params.label || params.city || 'Tarlac City, Philippines';
+    const alertLevel = computeWeatherAlertLevel(primarySnapshot, finalOutputText);
+
+    return {
+      answerText: finalOutputText,
+      location: resolvedLocation,
+      alertLevel,
+      toolTrace,
+      citations: allCitations.slice(0, 12),
+    };
+  };
+
+  let mayWeatherBrief: MayWeatherBrief | null = readMayWeatherBrief();
+  let mayWeatherRunning = false;
+  let mayWeatherLastError: string | null = null;
+
+  app.get('/api/weather/mayweather', async (_req: Request, res: Response) => {
+    const apiKey = await ensureGeminiApiKey();
+    res.json({
+      agent: {
+        id: 'mayweather',
+        name: 'MayWeather',
+        role: 'Agentic Live Weather Intelligence',
+        capabilities: ['Live Open-Meteo Telemetry', 'Multi-City Tool Calling', 'PAGASA & Storm Web Search'],
+      },
+      configured: Boolean(apiKey),
+      running: mayWeatherRunning,
+      lastError: mayWeatherLastError,
+      brief: mayWeatherBrief,
+    });
+  });
+
+  app.post('/api/weather/mayweather/brief', async (req: Request, res: Response) => {
+    if (mayWeatherRunning) {
+      res.status(409).json({ error: 'MayWeather is already running a live analysis.' });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      city?: unknown;
+      lat?: unknown;
+      lon?: unknown;
+      label?: unknown;
+      focus?: unknown;
+    };
+    const city = typeof body.city === 'string' && body.city.trim() ? body.city.trim().slice(0, 80) : undefined;
+    const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 120) : undefined;
+    const lat = typeof body.lat === 'number' && Number.isFinite(body.lat) ? body.lat : undefined;
+    const lon = typeof body.lon === 'number' && Number.isFinite(body.lon) ? body.lon : undefined;
+    const rawFocus = typeof body.focus === 'string' ? body.focus.toLowerCase() : 'overview';
+    const focus: MayWeatherFocus =
+      rawFocus === 'advisories' || rawFocus === 'commute' || rawFocus === 'outlook' ? rawFocus : 'overview';
+
+    const focusPrompt =
+      focus === 'advisories'
+        ? 'Search live web advisories (PAGASA bulletins, thunderstorm/typhoon/heat-index warnings) for this location and combine them with the live telemetry. Highlight any safety precautions clearly.'
+        : focus === 'commute'
+        ? 'Give a sharp commute, travel, and outdoor activity briefing for the next 12 hours based on exact hourly rain chance, heat/feels-like, wind, and visibility.'
+        : focus === 'outlook'
+        ? 'Summarize the 5-day forecast trend: best days for outdoor plans, highest rain risk window, UV exposure, and temperature range.'
+        : 'Deliver a crisp live weather briefing covering: (1) Current Conditions & Comfort, (2) Rain / Heat / Advisory Watch (verify via web search if any active PAGASA or severe weather warnings apply), and (3) Actionable Next-12-Hours Advice.';
+
+    mayWeatherRunning = true;
+    mayWeatherLastError = null;
+    try {
+      const result = await runMayWeatherAgent({
+        userPrompt: focusPrompt,
+        city,
+        lat,
+        lon,
+        label,
+        focus,
+      });
+
+      const nextBrief: MayWeatherBrief = {
+        location: result.location,
+        focus,
+        generatedAt: new Date().toISOString(),
+        alertLevel: result.alertLevel,
+        summaryText: result.answerText,
+        model: MAYWEATHER_MODEL,
+        toolTrace: result.toolTrace,
+        citations: result.citations,
+      };
+      mayWeatherBrief = nextBrief;
+      writeMayWeatherBrief(nextBrief);
+
+      res.json({
+        configured: true,
+        running: false,
+        lastError: null,
+        brief: nextBrief,
+      });
+    } catch (err: any) {
+      mayWeatherLastError = err?.message || 'MayWeather failed to complete the weather briefing.';
+      const status = String(mayWeatherLastError).includes('GEMINI_API_KEY') ? 503 : 502;
+      res.status(status).json({ error: mayWeatherLastError });
+    } finally {
+      mayWeatherRunning = false;
+    }
+  });
+
+  app.post('/api/weather/mayweather/ask', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      query?: unknown;
+      city?: unknown;
+      lat?: unknown;
+      lon?: unknown;
+      label?: unknown;
+    };
+    const query = typeof body.query === 'string' ? body.query.trim().slice(0, 300) : '';
+    if (!query) {
+      res.status(400).json({ error: 'Please ask MayWeather a weather question.' });
+      return;
+    }
+    const city = typeof body.city === 'string' && body.city.trim() ? body.city.trim().slice(0, 80) : undefined;
+    const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 120) : undefined;
+    const lat = typeof body.lat === 'number' && Number.isFinite(body.lat) ? body.lat : undefined;
+    const lon = typeof body.lon === 'number' && Number.isFinite(body.lon) ? body.lon : undefined;
+
+    try {
+      const result = await runMayWeatherAgent({
+        userPrompt: query,
+        city,
+        lat,
+        lon,
+        label,
+      });
+      res.json({
+        query,
+        location: result.location,
+        alertLevel: result.alertLevel,
+        answeredAt: new Date().toISOString(),
+        answerText: result.answerText,
+        toolTrace: result.toolTrace,
+        citations: result.citations,
+      });
+    } catch (err: any) {
+      const msg = err?.message || 'MayWeather could not answer your question.';
+      const status = msg.includes('GEMINI_API_KEY') ? 503 : 502;
+      res.status(status).json({ error: msg });
     }
   });
 

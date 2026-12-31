@@ -138,6 +138,11 @@ export const QUICK_PROMPTS: QuickPromptItem[] = [
     text: 'Check humidity, wind speed, and sunrise/sunset times.',
   },
   {
+    id: 'wth-5',
+    category: 'weather',
+    text: 'Ask MayWeather for a live weather briefing and rain advisory.',
+  },
+  {
     id: 'cal-1',
     category: 'calendar',
     text: 'Show all meetings, events, and deadlines scheduled today.',
@@ -196,6 +201,11 @@ export const QUICK_PROMPTS: QuickPromptItem[] = [
     id: 'nws-4',
     category: 'news',
     text: 'Brief me on the biggest breaking story across World, PH, and Tarlac.',
+  },
+  {
+    id: 'nws-5',
+    category: 'news',
+    text: 'Ask Marites for today’s live 48-hour news briefing.',
   },
 ];
 
