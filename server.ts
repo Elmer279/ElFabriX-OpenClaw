@@ -730,6 +730,183 @@ async function startServer() {
     });
   });
 
+  app.get('/api/diagnostics/external-health', async (_req: Request, res: Response) => {
+    const endpoint = 'https://elfabrix.com/api/health';
+    const started = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const extRes = await fetch(endpoint, { signal: controller.signal });
+      const latencyMs = Date.now() - started;
+      const data = (await extRes.json().catch(() => ({}))) as {
+        status?: string;
+        service?: string;
+        counts?: { agents?: number; tasks?: number; workflows?: number };
+      };
+      res.json({
+        endpoint,
+        reachable: extRes.ok,
+        status: extRes.status,
+        latencyMs,
+        service: data.service || null,
+        counts: data.counts || null,
+        checkedAt: new Date().toISOString(),
+      });
+    } catch (err: any) {
+      res.json({
+        endpoint,
+        reachable: false,
+        status: 0,
+        latencyMs: Date.now() - started,
+        error: err?.name === 'AbortError' ? 'Timed out after 5s' : err?.message || 'Unreachable',
+        checkedAt: new Date().toISOString(),
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  const WMO_LABELS: Record<number, string> = {
+    0: 'Clear sky',
+    1: 'Mainly clear',
+    2: 'Partly cloudy',
+    3: 'Overcast',
+    45: 'Foggy',
+    48: 'Rime fog',
+    51: 'Light drizzle',
+    53: 'Moderate drizzle',
+    55: 'Dense drizzle',
+    61: 'Light rain',
+    63: 'Moderate rain',
+    65: 'Heavy rain',
+    71: 'Light snow',
+    73: 'Moderate snow',
+    75: 'Heavy snow',
+    80: 'Light rain showers',
+    81: 'Rain showers',
+    82: 'Violent rain showers',
+    95: 'Thunderstorm',
+    96: 'Thunderstorm w/ hail',
+    99: 'Severe thunderstorm',
+  };
+
+  app.get('/api/weather/live', async (req: Request, res: Response) => {
+    const requestedCity =
+      typeof req.query.city === 'string' && req.query.city.trim()
+        ? req.query.city.trim().slice(0, 80)
+        : 'Manila';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      let lat = 14.5995;
+      let lon = 120.9842;
+      let locationName = 'Manila, Philippines';
+      let timezone = 'Asia/Manila';
+
+      if (requestedCity.toLowerCase() !== 'manila') {
+        const geoRes = await fetch(
+          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(requestedCity)}&count=1&language=en&format=json`,
+          { signal: controller.signal }
+        );
+        if (!geoRes.ok) {
+          res.status(502).json({ error: `Geocoding lookup failed (HTTP ${geoRes.status}).` });
+          return;
+        }
+        const geoData = (await geoRes.json()) as {
+          results?: Array<{
+            name: string;
+            country?: string;
+            admin1?: string;
+            latitude: number;
+            longitude: number;
+            timezone?: string;
+          }>;
+        };
+        const hit = geoData.results?.[0];
+        if (!hit) {
+          res.status(404).json({ error: `Could not find location "${requestedCity}".` });
+          return;
+        }
+        lat = hit.latitude;
+        lon = hit.longitude;
+        locationName = [hit.name, hit.admin1, hit.country].filter(Boolean).join(', ');
+        timezone = hit.timezone || 'auto';
+      }
+
+      const wxRes = await fetch(
+        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=${encodeURIComponent(timezone)}&forecast_days=5`,
+        { signal: controller.signal }
+      );
+      if (!wxRes.ok) {
+        res.status(502).json({ error: `Weather service failed (HTTP ${wxRes.status}).` });
+        return;
+      }
+      const wxData = (await wxRes.json()) as {
+        timezone?: string;
+        current?: {
+          time?: string;
+          temperature_2m?: number;
+          relative_humidity_2m?: number;
+          apparent_temperature?: number;
+          is_day?: number;
+          precipitation?: number;
+          weather_code?: number;
+          wind_speed_10m?: number;
+        };
+        daily?: {
+          time?: string[];
+          weather_code?: number[];
+          temperature_2m_max?: number[];
+          temperature_2m_min?: number[];
+          precipitation_probability_max?: number[];
+        };
+      };
+
+      const cur = wxData.current ?? {};
+      const curCode = Number(cur.weather_code ?? 0);
+      const daily = (wxData.daily?.time ?? []).map((date, idx) => {
+        const code = Number(wxData.daily?.weather_code?.[idx] ?? 0);
+        return {
+          date,
+          code,
+          condition: WMO_LABELS[code] || 'Variable',
+          maxC: Math.round(Number(wxData.daily?.temperature_2m_max?.[idx] ?? 0)),
+          minC: Math.round(Number(wxData.daily?.temperature_2m_min?.[idx] ?? 0)),
+          rainChance: Number(wxData.daily?.precipitation_probability_max?.[idx] ?? 0),
+        };
+      });
+
+      res.json({
+        location: locationName,
+        queryCity: requestedCity,
+        coordinates: { lat, lon },
+        timezone: wxData.timezone || timezone,
+        source: 'Open-Meteo Live API',
+        updatedAt: new Date().toISOString(),
+        current: {
+          tempC: Math.round(Number(cur.temperature_2m ?? 0)),
+          feelsLikeC: Math.round(Number(cur.apparent_temperature ?? 0)),
+          humidity: Number(cur.relative_humidity_2m ?? 0),
+          windKph: Math.round(Number(cur.wind_speed_10m ?? 0)),
+          precipitationMm: Number(cur.precipitation ?? 0),
+          isDay: cur.is_day !== 0,
+          code: curCode,
+          condition: WMO_LABELS[curCode] || 'Variable',
+        },
+        daily,
+      });
+    } catch (err: any) {
+      res.status(502).json({
+        error:
+          err?.name === 'AbortError'
+            ? 'Weather request timed out. Please retry.'
+            : err?.message || 'Unable to load live weather data.',
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   // AI-Powered Agentic Integration Advisor for Tab A (User Input)
   app.post('/api/input/suggest-integrations', async (req: Request, res: Response) => {
     const apiKey = await ensureGeminiApiKey();

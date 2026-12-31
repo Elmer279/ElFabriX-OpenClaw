@@ -27,6 +27,7 @@ import { OverviewView } from './components/OverviewView';
 import { ElFabriXCommandCenterView } from './components/ElFabriXCommandCenterView';
 import { InternalChatWorkspaceView, type InternalChatTab } from './components/InternalChatWorkspaceView';
 import { McpNotebookLmView } from './components/McpNotebookLmView';
+import { LiveWeatherView } from './components/LiveWeatherView';
 import { ElFabriXLaptopManagerView } from './components/ElFabriXLaptopManagerView';
 import { AppProjectApplicationView } from './components/AppProjectApplicationView';
 import { WebAppProjectApplicationView } from './components/WebAppProjectApplicationView';
@@ -1085,13 +1086,19 @@ export default function App() {
     activeSection === 'internal-chat' ||
     activeSection === 'calendar' ||
     activeSection === 'notes' ||
-    activeSection === 'mcp-notebooklm';
+    activeSection === 'mcp-notebooklm' ||
+    activeSection === 'weather';
 
   if (isFullPageWorkspace) {
     return (
       <div className="h-screen w-screen bg-[#050c1d] text-slate-100 overflow-hidden">
         {activeSection === 'mcp-notebooklm' ? (
           <McpNotebookLmView
+            onBack={() => setActiveSection('elfabrix')}
+            onToast={showToast}
+          />
+        ) : activeSection === 'weather' ? (
+          <LiveWeatherView
             onBack={() => setActiveSection('elfabrix')}
             onToast={showToast}
           />

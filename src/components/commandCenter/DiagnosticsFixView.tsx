@@ -1,15 +1,23 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  KeyRound,
+  PlugZap,
   Plus,
   RefreshCw,
+  Server,
   ShieldCheck,
   Wrench,
   XCircle,
 } from 'lucide-react';
-import { DIAGNOSTIC_RECOVERY_STEPS } from '../../data/commandCenterSync';
+import {
+  DIAGNOSTIC_RECOVERY_STEPS,
+  IT_REPAIR_PLAYBOOKS,
+  type ItRepairPlaybook,
+} from '../../data/commandCenterSync';
 import {
   LAPTOP_ALLOWLIST_ACTIONS,
   type LaptopRepairTicket,
@@ -29,9 +37,28 @@ interface DiagnosticProbe {
   actionSection?: NavSection;
 }
 
+interface SecretStatusItem {
+  no: number;
+  key: string;
+  label: string;
+  configured: boolean;
+  connected: boolean;
+}
+
+interface SetupChecklistItem {
+  id: string;
+  label: string;
+  detail: string;
+  done: boolean;
+  actionLabel: string;
+  actionSection?: NavSection;
+  actionType?: 'verify-keys' | 'focus-mcp';
+}
+
 export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
   const [probes, setProbes] = useState<DiagnosticProbe[]>([]);
   const [repairs, setRepairs] = useState<LaptopRepairTicket[]>([]);
+  const [secrets, setSecrets] = useState<SecretStatusItem[]>([]);
   const [counts, setCounts] = useState<{
     pendingApprovals: number;
     repairs: number;
@@ -39,7 +66,29 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
     logs: number;
   } | null>(null);
   const [isScanning, setIsScanning] = useState(false);
+  const [isVerifyingKeys, setIsVerifyingKeys] = useState(false);
   const [lastScanned, setLastScanned] = useState<string | null>(null);
+
+  // Interactive MCP Endpoint Probe
+  const mcpInputRef = useRef<HTMLInputElement>(null);
+  const [mcpUrl, setMcpUrl] = useState('');
+  const [isProbingMcp, setIsProbingMcp] = useState(false);
+  const [mcpResult, setMcpResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  // Track setup checklist live signals
+  const [setupFlags, setSetupFlags] = useState({
+    backendOk: false,
+    externalOk: false,
+    aiKeysReady: false,
+    telegramOk: false,
+    allowlistReady: false,
+    githubConfigured: false,
+    hostingerConfigured: false,
+    providerCount: 0,
+  });
 
   // Queue allowlisted action state
   const [selectedActionId, setSelectedActionId] = useState<string>(
@@ -53,15 +102,41 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
   const runReadOnlyChecks = useCallback(async () => {
     setIsScanning(true);
     const results: DiagnosticProbe[] = [];
+    const nextFlags = {
+      backendOk: false,
+      externalOk: false,
+      aiKeysReady: false,
+      telegramOk: false,
+      allowlistReady: false,
+      githubConfigured: false,
+      hostingerConfigured: false,
+      providerCount: 0,
+    };
 
     try {
       const hRes = await fetch('/api/health');
-      results.push({
-        name: 'Command Center Backend API',
-        source: '/api/health',
-        status: hRes.ok ? 'Healthy' : 'Unavailable',
-        detail: hRes.ok ? 'Express backend responded normally.' : `HTTP ${hRes.status}`,
-      });
+      if (hRes.ok) {
+        const hData = (await hRes.json()) as {
+          counts?: { agents?: number; tasks?: number; workflows?: number };
+        };
+        nextFlags.backendOk = true;
+        const c = hData.counts;
+        results.push({
+          name: 'Command Center Backend API',
+          source: '/api/health',
+          status: 'Healthy',
+          detail: c
+            ? `Express backend live — ${c.agents ?? 0} agents · ${c.tasks ?? 0} tasks · ${c.workflows ?? 0} workflows.`
+            : 'Express backend responded normally.',
+        });
+      } else {
+        results.push({
+          name: 'Command Center Backend API',
+          source: '/api/health',
+          status: 'Unavailable',
+          detail: `HTTP ${hRes.status}`,
+        });
+      }
     } catch {
       results.push({
         name: 'Command Center Backend API',
@@ -72,32 +147,69 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
     }
 
     try {
+      const eRes = await fetch('/api/diagnostics/external-health');
+      if (eRes.ok) {
+        const eData = (await eRes.json()) as {
+          reachable?: boolean;
+          status?: number;
+          latencyMs?: number;
+          counts?: { agents?: number; tasks?: number; workflows?: number } | null;
+          error?: string;
+        };
+        nextFlags.externalOk = Boolean(eData.reachable);
+        results.push({
+          name: 'External OpenClaw API (elfabrix.com)',
+          source: 'https://elfabrix.com/api/health',
+          status: eData.reachable ? 'Healthy' : 'Unavailable',
+          detail: eData.reachable
+            ? `Reachable (HTTP ${eData.status}, ${eData.latencyMs ?? 0}ms)${
+                eData.counts
+                  ? ` — ${eData.counts.agents ?? 0} agents · ${eData.counts.tasks ?? 0} tasks · ${eData.counts.workflows ?? 0} workflows.`
+                  : '.'
+              }`
+            : eData.error || `HTTP ${eData.status ?? 0} unreachable.`,
+        });
+      }
+    } catch {
+      results.push({
+        name: 'External OpenClaw API (elfabrix.com)',
+        source: '/api/diagnostics/external-health',
+        status: 'Unavailable',
+        detail: 'Could not probe external OpenClaw endpoint.',
+      });
+    }
+
+    try {
       const sRes = await fetch('/api/laptop-manager/status');
       if (sRes.ok) {
         const sData = await sRes.json();
+        const allowCount = Number(sData.allowlistCount ?? 0);
+        nextFlags.allowlistReady = allowCount > 0;
+        nextFlags.aiKeysReady = Boolean(sData.geminiConfigured);
+        nextFlags.telegramOk = Boolean(sData.telegramConfigured);
         setCounts({
           pendingApprovals: Number(sData.counts?.pendingApprovals ?? 0),
           repairs: Number(sData.counts?.repairs ?? 0),
-          allowlistCount: Number(sData.allowlistCount ?? 0),
+          allowlistCount: allowCount,
           logs: Number(sData.counts?.logs ?? 0),
         });
         results.push({
-          name: 'ElFabriX Service (Gemini)',
+          name: 'ElFabriX Service (Gemini + Fallback)',
           source: '/api/laptop-manager/status',
           status: sData.geminiConfigured ? 'Healthy' : 'Needs Setup',
           detail: sData.geminiConfigured
-            ? 'Server-side GEMINI_API_KEY is configured.'
-            : 'GEMINI_API_KEY is missing from server secrets.',
-          actionLabel: 'API Settings',
-          actionSection: 'settings',
+            ? 'Gemini API key configured server-side with automatic Cohere/Groq fallback for Orb & Master replies.'
+            : 'GEMINI_API_KEY is missing from server secrets and API Integrations.',
+          actionLabel: 'Open ElFabriX',
+          actionSection: 'elfabrix',
         });
         results.push({
-          name: 'Telegram Bot Integration',
+          name: `Telegram Bot (${sData.telegramPairing?.botUsername || '@Master_ElFabriX_bot'})`,
           source: '/api/laptop-manager/status',
           status: sData.telegramConfigured ? 'Healthy' : 'Needs Setup',
           detail: sData.telegramConfigured
-            ? 'TELEGRAM_BOT_TOKEN and chat target are configured server-side.'
-            : 'Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in server secrets.',
+            ? `Token & chat target ready (${sData.telegramPairing?.userId || 'paired'}). Bot description synced.`
+            : 'Set TELEGRAM_BOT_TOKEN and pair your personal Chat ID in Telegram Setup.',
           actionLabel: 'Open Telegram',
           actionSection: 'telegram',
         });
@@ -113,31 +225,33 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
     }
 
     try {
-      const apiRes = await fetch('/api/api-integrations');
-      if (apiRes.ok) {
-        const apiData = (await apiRes.json()) as {
-          integrations?: Array<{ lastStatus: string }>;
+      const secRes = await fetch('/api/secrets/status');
+      if (secRes.ok) {
+        const secData = (await secRes.json()) as {
+          secrets?: SecretStatusItem[];
+          configuredCount?: number;
+          total?: number;
         };
-        const list = Array.isArray(apiData.integrations) ? apiData.integrations : [];
-        const working = list.filter((i) => i.lastStatus === 'working').length;
-        const missing = list.filter((i) => i.lastStatus === 'missing-secret').length;
-        const errors = list.filter((i) => i.lastStatus === 'error').length;
+        const list = Array.isArray(secData.secrets) ? secData.secrets : [];
+        setSecrets(list);
+        const configured = Number(secData.configuredCount ?? list.filter((i) => i.configured).length);
+        const total = Number(secData.total ?? list.length);
+        const connected = list.filter((i) => i.connected).length;
+        const missing = list.filter((i) => !i.configured).map((i) => i.key);
+        if (configured > 0) nextFlags.aiKeysReady = true;
         results.push({
-          name: 'Registered API Integrations',
-          source: '/api/api-integrations',
-          status: errors > 0 ? 'Unavailable' : working > 0 ? 'Healthy' : 'Needs Setup',
-          detail: `${working} working · ${missing} missing secret · ${errors} error (${list.length} total).`,
-          actionLabel: 'Manage APIs',
+          name: 'API Integrations & Secrets Vault',
+          source: '/api/secrets/status',
+          status: configured > 0 ? 'Healthy' : 'Needs Setup',
+          detail: `${configured}/${total} configured · ${connected} live-verified.${
+            missing.length > 0 ? ` Unset: ${missing.join(', ')}.` : ''
+          }`,
+          actionLabel: 'API Integrations',
           actionSection: 'settings',
         });
       }
     } catch {
-      results.push({
-        name: 'Registered API Integrations',
-        source: '/api/api-integrations',
-        status: 'Unavailable',
-        detail: 'Could not query registered API integrations.',
-      });
+      setSecrets([]);
     }
 
     try {
@@ -149,6 +263,8 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
         };
         const gh = Boolean(wData.githubConfigured);
         const hs = Boolean(wData.hostingerConfigured);
+        nextFlags.githubConfigured = gh;
+        nextFlags.hostingerConfigured = hs;
         results.push({
           name: 'GitHub & Hostinger Deploy Bridge',
           source: '/api/webapps/integrations/status',
@@ -165,8 +281,9 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
     try {
       const pRes = await fetch('/api/provider-discovery/status');
       if (pRes.ok) {
-        const pData = (await pRes.json()) as { providers?: unknown[]; updatedAt?: string | null };
+        const pData = (await pRes.json()) as { providers?: unknown[] };
         const count = Array.isArray(pData.providers) ? pData.providers.length : 0;
+        nextFlags.providerCount = count;
         results.push({
           name: 'LLM Provider Discovery Registry',
           source: '/api/provider-discovery/status',
@@ -174,7 +291,7 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
           detail:
             count > 0
               ? `${count} discovered provider(s) cached in registry.`
-              : 'No cached provider inventory yet — run a discovery refresh.',
+              : 'No cached provider inventory yet — open Discovery to refresh.',
           actionLabel: 'Open Discovery',
           actionSection: 'provider-discovery',
         });
@@ -188,7 +305,7 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
       source: 'local-laptop-agent',
       status: 'Needs Setup',
       detail:
-        'Run the companion Python agent on your Windows laptop for live hardware telemetry and allowlisted repairs.',
+        'Optional companion Python agent for live Windows CPU/RAM/battery telemetry and approved host repairs.',
       actionLabel: 'Laptop Manager',
       actionSection: 'efx-mod-i',
     });
@@ -203,6 +320,7 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
       setRepairs([]);
     }
 
+    setSetupFlags(nextFlags);
     setProbes(results);
     setLastScanned(new Date().toLocaleTimeString());
     setIsScanning(false);
@@ -211,6 +329,97 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
   useEffect(() => {
     void runReadOnlyChecks();
   }, [runReadOnlyChecks]);
+
+  const handleVerifyCoreKeys = async () => {
+    if (isVerifyingKeys) return;
+    setIsVerifyingKeys(true);
+    setFeedback(null);
+    try {
+      const targetRows = secrets.filter(
+        (s) =>
+          s.configured &&
+          /^(GEMINI_API_KEY|COHERE_API_KEY|GROQ_API_KEY|TELEGRAMBOTTOKEN|TELEGRAM_BOT_TOKEN)/i.test(
+            s.key
+          )
+      );
+      if (targetRows.length === 0) {
+        setFeedback({
+          ok: false,
+          text: 'No core AI or Telegram keys found yet. Add them in Settings → API Integrations.',
+        });
+        return;
+      }
+      let okCount = 0;
+      let failCount = 0;
+      for (const row of targetRows) {
+        try {
+          const res = await fetch(`/api/api-integrations/env-rows/${row.no}/connect`, {
+            method: 'POST',
+          });
+          const data = (await res.json().catch(() => ({}))) as { connected?: boolean };
+          if (res.ok && data.connected) {
+            okCount += 1;
+          } else {
+            failCount += 1;
+          }
+        } catch {
+          failCount += 1;
+        }
+      }
+      setFeedback({
+        ok: failCount === 0,
+        text: `Verified ${okCount}/${targetRows.length} core AI & Telegram keys live${
+          failCount > 0 ? ` (${failCount} failed — inspect API Integrations)` : ' — all healthy.'
+        }`,
+      });
+      await runReadOnlyChecks();
+    } finally {
+      setIsVerifyingKeys(false);
+    }
+  };
+
+  const handleProbeMcp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const url = mcpUrl.trim();
+    if (!url || isProbingMcp) return;
+    setIsProbingMcp(true);
+    setMcpResult(null);
+    try {
+      const res = await fetch('/api/webapps/mcp/probe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        reachable?: boolean;
+        status?: number;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setMcpResult({
+          ok: false,
+          message: data.error || `Probe rejected (HTTP ${res.status}).`,
+        });
+      } else {
+        setMcpResult({
+          ok: Boolean(data.reachable),
+          message:
+            data.message ||
+            (data.reachable
+              ? `MCP endpoint responded (HTTP ${data.status ?? 200}).`
+              : `Endpoint unreachable (${data.error || `HTTP ${data.status ?? 0}`}).`),
+        });
+      }
+    } catch {
+      setMcpResult({
+        ok: false,
+        message: 'Could not reach the MCP probe endpoint on the backend.',
+      });
+    } finally {
+      setIsProbingMcp(false);
+    }
+  };
 
   const handleQueueRepair = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -231,7 +440,10 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
         error?: string;
       };
       if (!res.ok || !data.repair) {
-        setFeedback({ ok: false, text: data.error || `Failed to queue action (HTTP ${res.status}).` });
+        setFeedback({
+          ok: false,
+          text: data.error || `Failed to queue action (HTTP ${res.status}).`,
+        });
         return;
       }
       setIssueNotes('');
@@ -272,7 +484,10 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
         return;
       }
       setRepairs((prev) => prev.map((r) => (r.id === id ? data.repair! : r)));
-      setFeedback({ ok: true, text: `Ticket "${data.repair.title}" marked ${data.repair.status}.` });
+      setFeedback({
+        ok: true,
+        text: `Ticket "${data.repair.title}" marked ${data.repair.status}.`,
+      });
       void runReadOnlyChecks();
     } catch {
       setFeedback({ ok: false, text: 'Could not update repair ticket.' });
@@ -281,7 +496,94 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
     }
   };
 
+  const handlePlaybookAction = (pb: ItRepairPlaybook) => {
+    if (pb.actionType === 'verify-keys') {
+      void handleVerifyCoreKeys();
+    } else if (pb.actionType === 'focus-mcp') {
+      mcpInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      window.setTimeout(() => mcpInputRef.current?.focus(), 200);
+    } else if (pb.targetSection) {
+      onNavigate(pb.targetSection);
+    }
+  };
+
   const selectedSpec = LAPTOP_ALLOWLIST_ACTIONS.find((a) => a.id === selectedActionId);
+  const healthyCount = probes.filter((p) => p.status === 'Healthy').length;
+  const setupNeededCount = probes.filter((p) => p.status === 'Needs Setup').length;
+  const coreReady =
+    setupFlags.backendOk && setupFlags.aiKeysReady && setupFlags.allowlistReady;
+
+  const setupChecklist: SetupChecklistItem[] = [
+    {
+      id: 'chk-backend',
+      label: 'Local Command Center API & Allowlist',
+      detail: setupFlags.allowlistReady
+        ? `${counts?.allowlistCount ?? 0} allowlisted repair actions enforced server-side.`
+        : 'Backend bridge is not responding.',
+      done: setupFlags.backendOk && setupFlags.allowlistReady,
+      actionLabel: 'Re-check',
+      actionSection: 'diagnostics',
+    },
+    {
+      id: 'chk-ai',
+      label: 'AI Providers (Gemini, Cohere, Groq)',
+      detail: setupFlags.aiKeysReady
+        ? 'Primary & automatic fallback providers configured.'
+        : 'Add GEMINI_API_KEY in Settings → API Integrations.',
+      done: setupFlags.aiKeysReady,
+      actionLabel: 'Verify Keys',
+      actionType: 'verify-keys',
+    },
+    {
+      id: 'chk-tg',
+      label: 'Telegram Bot Bridge (@Master_ElFabriX_bot)',
+      detail: setupFlags.telegramOk
+        ? 'Live two-way bot & Auto-Reply active.'
+        : 'Configure TELEGRAM_BOT_TOKEN & Chat ID pairing.',
+      done: setupFlags.telegramOk,
+      actionLabel: 'Telegram Setup',
+      actionSection: 'telegram',
+    },
+    {
+      id: 'chk-ext',
+      label: 'External OpenClaw API (elfabrix.com)',
+      detail: setupFlags.externalOk
+        ? 'Public endpoint reachable for cross-checks.'
+        : 'External endpoint could not be reached right now.',
+      done: setupFlags.externalOk,
+      actionLabel: 'API Explorer',
+      actionSection: 'api',
+    },
+    {
+      id: 'chk-gh-hs',
+      label: 'GitHub & Hostinger Deploy Bridge',
+      detail:
+        setupFlags.githubConfigured && setupFlags.hostingerConfigured
+          ? 'Both deployment tokens configured.'
+          : 'Optional — add GITHUB_TOKEN / HOSTINGER_API_TOKEN for one-click deploy.',
+      done: setupFlags.githubConfigured && setupFlags.hostingerConfigured,
+      actionLabel: 'WebApp Studio',
+      actionSection: 'webapp-application',
+    },
+    {
+      id: 'chk-mcp',
+      label: 'MCP Server HTTPS Endpoint',
+      detail: 'Test any external HTTPS MCP server URL with the live probe below.',
+      done: Boolean(mcpResult?.ok),
+      actionLabel: 'Probe URL',
+      actionType: 'focus-mcp',
+    },
+    {
+      id: 'chk-laptop',
+      label: 'Windows Companion Laptop Agent',
+      detail: 'Optional — install Python agent on your laptop for live hardware stats.',
+      done: false,
+      actionLabel: 'Open Setup',
+      actionSection: 'efx-mod-i',
+    },
+  ];
+
+  const completedSetupCount = setupChecklist.filter((c) => c.done).length;
 
   return (
     <div className="space-y-4">
@@ -292,20 +594,38 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
             <h1 className="text-xl font-bold text-white tracking-tight">
               Diagnostics, Fix &amp; Recovery
             </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-emerald-500/15 text-emerald-200 border border-emerald-400/35">
-              Agentic Agent: Yoda · claw-diag-01
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono border ${
+                coreReady
+                  ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35'
+                  : 'bg-amber-500/15 text-amber-200 border-amber-400/35'
+              }`}
+            >
+              {coreReady ? 'Live Verified' : 'Needs Setup'}
             </span>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-cyan-500/15 text-cyan-200 border border-cyan-400/30">
-              8-Step Evidence-Based Workflow
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-sky-500/15 text-sky-200 border border-sky-400/30">
+              Operations · IT &amp; Repair Office
+            </span>
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-emerald-500/15 text-emerald-200 border border-emerald-400/35">
+              Yoda · claw-diag-01
             </span>
           </div>
           <p className="text-xs text-slate-400">
-            Operated by <span className="text-emerald-300 font-semibold">Yoda</span> — live integration probes, allowlisted ticket queueing, explicit operator approval, verification, and audit logging.
+            Operated by <span className="text-emerald-300 font-semibold">Yoda</span> — live backend, external API, AI key, MCP, and Telegram probes with allowlisted 8-step recovery.
             {lastScanned ? ` · Last check: ${lastScanned}` : ''}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleVerifyCoreKeys()}
+            disabled={isVerifyingKeys}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+          >
+            <KeyRound className={`w-3.5 h-3.5 ${isVerifyingKeys ? 'animate-pulse' : ''}`} />
+            <span>{isVerifyingKeys ? 'Verifying…' : 'Verify Core Keys'}</span>
+          </button>
           <button
             type="button"
             onClick={() => void runReadOnlyChecks()}
@@ -345,7 +665,19 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
       )}
 
       {/* Summary Counts */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
+        <div className="panel-surface rounded-2xl p-4">
+          <p className="text-[11px] font-mono uppercase text-slate-400">Healthy Probes</p>
+          <p className="text-2xl font-bold text-emerald-300 tabular-nums mt-1">
+            {probes.length > 0 ? `${healthyCount}/${probes.length}` : '—'}
+          </p>
+        </div>
+        <div className="panel-surface rounded-2xl p-4">
+          <p className="text-[11px] font-mono uppercase text-slate-400">Optional Setup</p>
+          <p className="text-2xl font-bold text-amber-300 tabular-nums mt-1">
+            {probes.length > 0 ? setupNeededCount : '—'}
+          </p>
+        </div>
         <div className="panel-surface rounded-2xl p-4">
           <p className="text-[11px] font-mono uppercase text-slate-400">Allowlisted Actions</p>
           <p className="text-2xl font-bold text-white tabular-nums mt-1">
@@ -359,14 +691,8 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
           </p>
         </div>
         <div className="panel-surface rounded-2xl p-4">
-          <p className="text-[11px] font-mono uppercase text-slate-400">Recorded Repairs</p>
-          <p className="text-2xl font-bold text-cyan-300 tabular-nums mt-1">
-            {counts ? counts.repairs : '—'}
-          </p>
-        </div>
-        <div className="panel-surface rounded-2xl p-4">
           <p className="text-[11px] font-mono uppercase text-slate-400">Audit Log Entries</p>
-          <p className="text-2xl font-bold text-white tabular-nums mt-1">
+          <p className="text-2xl font-bold text-cyan-300 tabular-nums mt-1">
             {counts ? counts.logs : '—'}
           </p>
         </div>
@@ -374,7 +700,15 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
 
       {/* Live Read-Only Probes */}
       <section className="panel-surface rounded-2xl p-5 space-y-3">
-        <h2 className="text-sm font-semibold text-white">Read-Only Diagnostic Checks</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+            <Activity className="w-4 h-4 text-cyan-300" />
+            Read-Only Diagnostic Checks
+          </h2>
+          <span className="text-[11px] font-mono text-slate-400">
+            Zero simulated metrics · live server responses only
+          </span>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {probes.map((probe) => (
             <div
@@ -383,7 +717,7 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
             >
               <div className="space-y-1 min-w-0">
                 <p className="text-xs font-semibold text-white">{probe.name}</p>
-                <p className="text-[11px] text-slate-400">{probe.detail}</p>
+                <p className="text-[11px] text-slate-400 leading-relaxed">{probe.detail}</p>
                 <div className="flex flex-wrap items-center gap-3 pt-0.5">
                   <p className="text-[10px] font-mono text-slate-500">Source: {probe.source}</p>
                   {probe.actionLabel && probe.actionSection && (
@@ -414,6 +748,162 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
                 )}
                 {probe.status}
               </span>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Setup Checklist + Interactive MCP Endpoint Probe */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <section className="lg:col-span-7 panel-surface rounded-2xl p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+              <Server className="w-4 h-4 text-cyan-300" />
+              IT &amp; Repair Office Setup Checklist
+            </h2>
+            <span className="text-[11px] font-mono text-emerald-300">
+              {completedSetupCount}/{setupChecklist.length} Ready
+            </span>
+          </div>
+          <div className="divide-y divide-white/[0.06]">
+            {setupChecklist.map((item) => (
+              <div
+                key={item.id}
+                className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  {item.done ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-white">{item.label}</p>
+                    <p className="text-[11px] text-slate-400">{item.detail}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (item.actionType === 'verify-keys') {
+                      void handleVerifyCoreKeys();
+                    } else if (item.actionType === 'focus-mcp') {
+                      mcpInputRef.current?.focus();
+                    } else if (item.actionSection === 'diagnostics') {
+                      void runReadOnlyChecks();
+                    } else if (item.actionSection) {
+                      onNavigate(item.actionSection);
+                    }
+                  }}
+                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#0f2148] border border-white/15 text-cyan-200 hover:border-cyan-400/50"
+                >
+                  <span>{item.actionLabel}</span>
+                  <ArrowUpRight className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="lg:col-span-5 panel-surface rounded-2xl p-5 space-y-3 flex flex-col justify-between">
+          <div className="space-y-3">
+            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+              <PlugZap className="w-4 h-4 text-cyan-300" />
+              Test MCP Server Connectivity
+            </h2>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Enter any HTTPS MCP server endpoint to test live reachability through the backend
+              (<span className="font-mono text-cyan-300">/api/webapps/mcp/probe</span>).
+            </p>
+            <form onSubmit={handleProbeMcp} className="space-y-2.5">
+              <input
+                ref={mcpInputRef}
+                type="url"
+                value={mcpUrl}
+                onChange={(e) => setMcpUrl(e.target.value)}
+                placeholder="https://your-mcp-server.example.com/mcp"
+                className="w-full h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/70"
+              />
+              <button
+                type="submit"
+                disabled={isProbingMcp || !mcpUrl.trim()}
+                className="w-full h-9 rounded-lg text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+              >
+                <PlugZap className="w-3.5 h-3.5" />
+                <span>{isProbingMcp ? 'Probing Endpoint…' : 'Probe HTTPS MCP Endpoint'}</span>
+              </button>
+            </form>
+
+            {mcpResult && (
+              <div
+                className={`rounded-xl px-3.5 py-2.5 text-xs border flex items-start gap-2 ${
+                  mcpResult.ok
+                    ? 'bg-emerald-500/10 border-emerald-400/35 text-emerald-200'
+                    : 'bg-rose-500/10 border-rose-400/35 text-rose-200'
+                }`}
+              >
+                {mcpResult.ok ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <span>{mcpResult.message}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-xl bg-[#050c1d] border border-white/[0.08] p-3 text-[11px] text-slate-400 space-y-1">
+            <p className="font-semibold text-slate-200">Quick Reference Endpoints</p>
+            <p className="font-mono text-cyan-300/90 truncate">Local: http://127.0.0.1:3000/api/health</p>
+            <p className="font-mono text-sky-300/90 truncate">External: https://elfabrix.com/api/health</p>
+          </div>
+        </section>
+      </div>
+
+      {/* IT & Repair Office Playbooks */}
+      <section className="panel-surface rounded-2xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-white">IT &amp; Repair Office Playbooks</h2>
+          <span className="text-[11px] text-slate-400">
+            Guided troubleshooting for common ElFabriX incidents
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {IT_REPAIR_PLAYBOOKS.map((pb) => (
+            <div
+              key={pb.id}
+              className="rounded-xl bg-[#07122a]/80 border border-white/[0.08] p-4 flex flex-col justify-between gap-3"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-white">{pb.title}</p>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono border shrink-0 ${
+                      pb.severity === 'High'
+                        ? 'bg-amber-500/15 text-amber-200 border-amber-400/30'
+                        : pb.severity === 'Routine'
+                        ? 'bg-cyan-500/15 text-cyan-200 border-cyan-400/30'
+                        : 'bg-sky-500/15 text-sky-200 border-sky-400/30'
+                    }`}
+                  >
+                    {pb.severity}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  <span className="text-slate-300 font-medium">Symptom:</span> {pb.symptom}
+                </p>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  <span className="text-slate-300 font-medium">Fix:</span> {pb.resolution}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handlePlaybookAction(pb)}
+                className="self-start inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[#0f2148] border border-cyan-400/30 text-cyan-200 hover:bg-cyan-500/15"
+              >
+                <span>{pb.actionLabel}</span>
+                <ArrowUpRight className="w-3 h-3" />
+              </button>
             </div>
           ))}
         </div>

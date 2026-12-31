@@ -90,10 +90,10 @@ export const COMMAND_CENTER_AREAS: CommandCenterArea[] = [
     order: 7,
     id: 'cc-diagnostics',
     name: 'Diagnostics & Fix',
-    purpose: 'Evidence-based 8-step recovery center with allowlisted utilities and verification.',
+    purpose: 'Live backend, AI provider (Gemini/Groq/Cohere), external API, MCP probe, Telegram, and 8-step allowlisted recovery operated by Yoda.',
     targetSection: 'diagnostics',
-    sourceLabel: 'Diagnostics + AI Laptop Manager',
-    defaultStatus: 'Needs Setup',
+    sourceLabel: '/api/health · /api/secrets/status · /api/laptop-manager/*',
+    defaultStatus: 'Live Verified',
     category: 'Operations',
     linkedOffice: 'IT & Repair Office',
   },
@@ -130,6 +130,58 @@ export const DIAGNOSTIC_RECOVERY_STEPS = [
   { step: 6, name: 'Execute', detail: 'Run only allowlisted backend or local agent commands.' },
   { step: 7, name: 'Verify', detail: 'Re-check live health before marking an issue resolved.' },
   { step: 8, name: 'Record', detail: 'Write redacted audit entry with actor, target, and result.' },
+];
+
+export interface ItRepairPlaybook {
+  id: string;
+  title: string;
+  symptom: string;
+  resolution: string;
+  severity: 'Routine' | 'High' | 'Setup';
+  actionLabel: string;
+  targetSection?: NavSection;
+  actionType?: 'verify-keys' | 'navigate' | 'focus-mcp';
+}
+
+export const IT_REPAIR_PLAYBOOKS: ItRepairPlaybook[] = [
+  {
+    id: 'pb-ai-latency',
+    title: 'Slow Orb / AI Timeout Recovery',
+    symptom: 'Internal Chat hangs or shows timeout errors during peak Gemini latency.',
+    resolution: 'Automatic fast fallback routes Orb and Master replies to Cohere (command-a-03-2025) or Groq when Gemini exceeds timeout.',
+    severity: 'High',
+    actionLabel: 'Verify AI Keys',
+    actionType: 'verify-keys',
+  },
+  {
+    id: 'pb-telegram-bridge',
+    title: 'Telegram Bot & Auto-Reply Check',
+    symptom: '@Master_ElFabriX_bot misses messages or stops replying in Telegram Chat.',
+    resolution: 'Verify TELEGRAMBOTTOKEN connectivity, confirm paired user Chat ID, keep Auto-Reply ON, and avoid running a second polling CLI on the same token.',
+    severity: 'Routine',
+    actionLabel: 'Open Telegram Setup',
+    targetSection: 'telegram',
+    actionType: 'navigate',
+  },
+  {
+    id: 'pb-mcp-connectivity',
+    title: 'MCP Server Endpoint Onboarding',
+    symptom: 'WebApp Studio reports MCP servers unavailable or untested.',
+    resolution: 'Use the HTTPS MCP Endpoint Probe below to validate reachability before attaching a server URL to studio agents.',
+    severity: 'Setup',
+    actionLabel: 'Test MCP URL',
+    actionType: 'focus-mcp',
+  },
+  {
+    id: 'pb-laptop-agent',
+    title: 'Windows Host Telemetry & Repairs',
+    symptom: 'CPU, disk, battery, and local repair execution show awaiting host setup.',
+    resolution: 'Download and run the companion Python agent from AI Laptop Manager to stream live hardware telemetry and execute approved allowlisted repairs.',
+    severity: 'Setup',
+    actionLabel: 'Open Laptop Manager',
+    targetSection: 'efx-mod-i',
+    actionType: 'navigate',
+  },
 ];
 
 export const TRUTHFULNESS_RULES = [

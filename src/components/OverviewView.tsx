@@ -1031,28 +1031,54 @@ export function OverviewView({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
-          {COMMAND_CENTER_AREAS.map((area) => (
-            <button
-              key={area.id}
-              type="button"
-              onClick={() => onNavigate(area.targetSection)}
-              className="text-left rounded-xl bg-[#07122a]/80 border border-white/[0.08] hover:border-sky-400/45 p-3 space-y-1 transition-colors"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-white truncate">
-                  <span className="font-mono text-[10px] text-slate-500 mr-1.5">
-                    {String(area.order).padStart(2, '0')}
+          {COMMAND_CENTER_AREAS.map((area) => {
+            const resolvedStatus =
+              area.id === 'cc-orb'
+                ? liveHealth?.geminiConfigured
+                  ? 'Live Verified'
+                  : liveHealth
+                    ? 'Needs Setup'
+                    : area.defaultStatus
+                : area.id === 'cc-telegram'
+                  ? liveHealth?.telegramConfigured
+                    ? 'Live Verified'
+                    : liveHealth
+                      ? 'Needs Setup'
+                      : area.defaultStatus
+                  : area.id === 'cc-diagnostics'
+                    ? liveHealth?.apiHealthy
+                      ? 'Live Verified'
+                      : liveHealth
+                        ? 'Needs Setup'
+                        : area.defaultStatus
+                    : area.defaultStatus;
+            return (
+              <button
+                key={area.id}
+                type="button"
+                onClick={() => onNavigate(area.targetSection)}
+                className="text-left rounded-xl bg-[#07122a]/80 border border-white/[0.08] hover:border-sky-400/45 p-3 space-y-1 transition-colors"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-white truncate">
+                    <span className="font-mono text-[10px] text-slate-500 mr-1.5">
+                      {String(area.order).padStart(2, '0')}
+                    </span>
+                    {area.name}
                   </span>
-                  {area.name}
-                </span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-              </div>
-              <p className="text-[11px] text-slate-400 line-clamp-2">{area.purpose}</p>
-              <p className="text-[10px] font-mono text-sky-300/80 truncate">
-                {area.linkedOffice} · {area.defaultStatus}
-              </p>
-            </button>
-          ))}
+                  <ArrowUpRight className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                </div>
+                <p className="text-[11px] text-slate-400 line-clamp-2">{area.purpose}</p>
+                <p
+                  className={`text-[10px] font-mono truncate ${
+                    resolvedStatus === 'Live Verified' ? 'text-emerald-300/90' : 'text-amber-300/90'
+                  }`}
+                >
+                  {area.linkedOffice} · {resolvedStatus}
+                </p>
+              </button>
+            );
+          })}
         </div>
       </section>
     </div>

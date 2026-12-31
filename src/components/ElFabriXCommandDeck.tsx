@@ -9,6 +9,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  CloudSun,
   Cpu,
   Hourglass,
   LayoutGrid,
@@ -230,6 +231,47 @@ export function ElFabriXCommandDeck({
   const degradedAgentsCount = agents.filter((a) => a.status === 'Degraded').length;
   const failedTasksCount = tasks.filter((t) => t.status === 'Failed').length;
   const errorCount = degradedAgentsCount + failedTasksCount;
+
+  const [weatherSummary, setWeatherSummary] = React.useState<{
+    location: string;
+    tempC: number;
+    condition: string;
+  } | null>(null);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    const loadSummary = async () => {
+      try {
+        let city = 'Manila';
+        try {
+          city = window.localStorage.getItem('elfabrix_weather_city')?.trim() || 'Manila';
+        } catch {
+          // ignore
+        }
+        const res = await fetch(`/api/weather/live?city=${encodeURIComponent(city)}`);
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          location?: string;
+          current?: { tempC?: number; condition?: string };
+        };
+        if (!cancelled && data.current) {
+          setWeatherSummary({
+            location: (data.location || city).split(',')[0],
+            tempC: Number(data.current.tempC ?? 0),
+            condition: data.current.condition || 'Live',
+          });
+        }
+      } catch {
+        // leave summary empty when offline
+      }
+    };
+    void loadSummary();
+    const timer = window.setInterval(() => void loadSummary(), 10 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   // Honest readiness percentage calculated strictly from real checks (not fake telemetry)
   const checks = [
@@ -697,6 +739,15 @@ export function ElFabriXCommandDeck({
                   icon: BookOpen,
                   iconBg: 'bg-fuchsia-500 text-white shadow-[0_0_12px_rgba(217,70,239,0.45)]',
                   target: 'mcp-notebooklm' as NavSection,
+                },
+                {
+                  name: 'Live Weather Update',
+                  detail: weatherSummary
+                    ? `${weatherSummary.location} · ${weatherSummary.tempC}°C · ${weatherSummary.condition}`
+                    : 'Live forecast & city conditions',
+                  icon: CloudSun,
+                  iconBg: 'bg-sky-400 text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.45)]',
+                  target: 'weather' as NavSection,
                 },
                 {
                   name: 'Workflows',

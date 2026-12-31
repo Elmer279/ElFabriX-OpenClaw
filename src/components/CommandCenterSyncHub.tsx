@@ -79,6 +79,8 @@ export function CommandCenterSyncHub({
         status = liveStatus?.geminiConfigured ? 'Live Verified' : 'Needs Setup';
       } else if (area.id === 'cc-telegram') {
         status = liveStatus?.telegramConfigured ? 'Live Verified' : 'Needs Setup';
+      } else if (area.id === 'cc-diagnostics') {
+        status = liveStatus && liveStatus.allowlistCount > 0 ? 'Live Verified' : 'Needs Setup';
       }
       return { ...area, status };
     });
