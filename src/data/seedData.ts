@@ -441,11 +441,81 @@ const RAW_INITIAL_AGENTS: AgentRecord[] = [
     tools: ['Terminal Sandbox', 'Test Runner', 'Task Queue', 'Slack Notify'],
     memoryScope: 'Workspace',
   },
+  {
+    id: 'ag-marites',
+    name: 'Marites',
+    codename: 'claw-nws-01',
+    role: 'Research',
+    status: 'Active',
+    provider: 'Google',
+    model: 'gemini-helium',
+    temperature: 0.2,
+    concurrency: 4,
+    tasksCompleted: 42,
+    successRate: 98.4,
+    avgLatencySec: 2.6,
+    monthlyTokensM: 2.4,
+    monthlyCostUsd: 0,
+    lastActive: 'Just now',
+    owner: 'News Update Studio',
+    systemPrompt:
+      'Serve as Marites, the daily live 48-hour web news scout agent for ElFabriX News Update. Search the live web daily (Asia/Manila) for verified stories occurring now or within the last 48 hours across World, National (Philippines), and Region 3 & Central Luzon, citing clickable sources only.',
+    tools: ['Web Search & URL Scraper', 'Vector KB', 'Task Queue', 'Doc Store'],
+    memoryScope: 'Workspace',
+  },
+  {
+    id: 'ag-mayweather',
+    name: 'MayWeather',
+    codename: 'claw-wx-01',
+    role: 'Operations',
+    status: 'Active',
+    provider: 'Google',
+    model: 'gemini-helium',
+    temperature: 0.15,
+    concurrency: 4,
+    tasksCompleted: 38,
+    successRate: 98.9,
+    avgLatencySec: 2.1,
+    monthlyTokensM: 1.8,
+    monthlyCostUsd: 0,
+    lastActive: 'Just now',
+    owner: 'Live Weather Studio',
+    systemPrompt:
+      'Serve as MayWeather, the agentic live weather intelligence officer for ElFabriX Live Weather Update. Stay synced to Tarlac City, Philippines by default or live GPS/IP override when enabled, invoke live Open-Meteo telemetry tool calls, search real-time PAGASA and storm advisories, and report exact verified readings.',
+    tools: ['Web Search & URL Scraper', 'Metrics API', 'Vector KB', 'Task Queue'],
+    memoryScope: 'Workspace',
+  },
 ];
 
 export const INITIAL_AGENTS: AgentRecord[] = RAW_INITIAL_AGENTS.map(ensureOpenClawAgentProfile);
 
 export const INITIAL_TASKS: AgentTask[] = [
+  {
+    id: 'tsk-4832',
+    title: 'Run live weather telemetry & PAGASA advisory watch',
+    agentId: 'ag-mayweather',
+    agentName: 'MayWeather',
+    workflowName: 'Live Weather & Advisory Intelligence',
+    status: 'Running',
+    priority: 'Normal',
+    tokensUsed: 1840,
+    durationSec: 6,
+    createdAt: '10:55 AM',
+    summary: 'Syncs Open-Meteo current, hourly, UV, and 5-day telemetry for Tarlac City (or active GPS/IP override) and checks web advisories.',
+  },
+  {
+    id: 'tsk-4831',
+    title: 'Execute daily 48-hour live news scan (World, PH, Region 3)',
+    agentId: 'ag-marites',
+    agentName: 'Marites',
+    workflowName: 'Daily 48-Hour Live News Briefing',
+    status: 'Running',
+    priority: 'Normal',
+    tokensUsed: 2640,
+    durationSec: 9,
+    createdAt: '10:52 AM',
+    summary: 'Searches live web sources strictly within the last 48 hours for Top 5 World, National (Philippines), and Region 3 & Central Luzon headlines.',
+  },
   {
     id: 'tsk-4830',
     title: 'Classify incoming webhooks & batch low-latency queue tasks',
@@ -877,6 +947,38 @@ export const INITIAL_WORKFLOWS: WorkflowPipeline[] = [
       { id: 'di2', label: 'Queue Dispatch', agentId: 'ag-atlas', agentName: 'Atlas', role: 'Orchestrator', action: 'Verify target specialist slot', status: 'Pending' },
     ],
   },
+  {
+    id: 'wf-marites-news',
+    name: 'Daily 48-Hour Live News Briefing',
+    category: 'Research',
+    description: 'Searches the live web daily (Asia/Manila) for breaking and developing news within 48 hours across World, National (Philippines), and Region 3 & Central Luzon with verified citations.',
+    schedule: 'Daily (Asia/Manila)',
+    lastRun: 'Just now',
+    avgDurationMin: 0.7,
+    passRate: 98.4,
+    runsCount: 18,
+    steps: [
+      { id: 'mn1', label: '48h Web Search', agentId: 'ag-marites', agentName: 'Marites', role: 'Research', action: 'Query live World, PH & Region 3 sources', status: 'Completed' },
+      { id: 'mn2', label: 'Citation Check', agentId: 'ag-marites', agentName: 'Marites', role: 'Research', action: 'Verify recency (≤48h) & clickable links', status: 'Completed' },
+      { id: 'mn3', label: 'Publish Brief', agentId: 'ag-marites', agentName: 'Marites', role: 'Research', action: 'Update News Update feed & daily digest', status: 'Completed' },
+    ],
+  },
+  {
+    id: 'wf-mayweather-weather',
+    name: 'Live Weather & Advisory Intelligence',
+    category: 'Operations',
+    description: 'Autonomously combines Open-Meteo real-time telemetry tool calls with live web advisory searches (PAGASA, storm, heat index) synced to Tarlac City default or live location override.',
+    schedule: 'On demand / Auto-sync',
+    lastRun: 'Just now',
+    avgDurationMin: 0.5,
+    passRate: 98.9,
+    runsCount: 22,
+    steps: [
+      { id: 'mw1', label: 'Telemetry Fetch', agentId: 'ag-mayweather', agentName: 'MayWeather', role: 'Operations', action: 'Call getLiveWeatherSnapshot (Open-Meteo)', status: 'Completed' },
+      { id: 'mw2', label: 'Advisory Search', agentId: 'ag-mayweather', agentName: 'MayWeather', role: 'Operations', action: 'Search live PAGASA & storm bulletins', status: 'Completed' },
+      { id: 'mw3', label: 'Action Briefing', agentId: 'ag-mayweather', agentName: 'MayWeather', role: 'Operations', action: 'Publish alert level & next-12h advice', status: 'Completed' },
+    ],
+  },
 ];
 
 export const INITIAL_SCHEDULED_RUNS: ScheduledRun[] = [
@@ -907,9 +1009,34 @@ export const INITIAL_SCHEDULED_RUNS: ScheduledRun[] = [
     category: 'Sync',
     workflowId: 'wf-brief',
   },
+  {
+    id: 'sch-4',
+    day: 'Daily',
+    month: 'PH',
+    title: 'Marites 48h Live News Scan',
+    detail: 'World, National PH & Region 3 · Asia/Manila',
+    category: 'Sync',
+    workflowId: 'wf-marites-news',
+  },
 ];
 
 export const INITIAL_ACTIVITY: ActivityEvent[] = [
+  {
+    id: 'act-mayweather',
+    title: 'New agent deployed',
+    detail: 'MayWeather · Live Weather Intelligence',
+    time: '10:55 AM',
+    kind: 'deploy',
+    actor: 'ElFabriX',
+  },
+  {
+    id: 'act-marites',
+    title: 'New agent deployed',
+    detail: 'Marites · Daily 48h News Scout',
+    time: '10:52 AM',
+    kind: 'deploy',
+    actor: 'ElFabriX',
+  },
   {
     id: 'act-1',
     title: 'New agent deployed',
@@ -1021,6 +1148,8 @@ export const INITIAL_EVALS: EvaluationMetric[] = [
   { id: 'ev-8', suite: 'Store Compliance & Privacy Labels', agentName: 'Cinder', role: 'Security', baseline: 91.0, current: 96.8, casesPassed: 121, totalCases: 125, lastEvaluated: '25 min ago' },
   { id: 'ev-9', suite: 'Single-Agent Scout Grounding', agentName: 'Vesper', role: 'Research', baseline: 88.5, current: 94.2, casesPassed: 94, totalCases: 100, lastEvaluated: '40 min ago' },
   { id: 'ev-10', suite: 'Mobile Brief & AC1–AC8 Synthesis', agentName: 'Kestrel', role: 'Engineering', baseline: 90.0, current: 95.6, casesPassed: 86, totalCases: 90, lastEvaluated: '15 min ago' },
+  { id: 'ev-11', suite: '48h News Recency & Citation Grounding', agentName: 'Marites', role: 'Research', baseline: 94.0, current: 98.4, casesPassed: 98, totalCases: 100, lastEvaluated: '10 min ago' },
+  { id: 'ev-12', suite: 'Weather Tool Calling & Advisory Check', agentName: 'MayWeather', role: 'Operations', baseline: 95.0, current: 98.9, casesPassed: 99, totalCases: 100, lastEvaluated: '8 min ago' },
 ];
 
 export const INITIAL_TOOLS: ToolPermission[] = [
@@ -1203,6 +1332,14 @@ export const INITIAL_NOTIFICATIONS: AppNotification[] = [
     time: '15 min ago',
     read: false,
     section: 'app-application',
+  },
+  {
+    id: 'nt-4',
+    title: 'Marites & MayWeather registered in Agent Registry',
+    body: 'Daily 48h live news scout and agentic weather intelligence are now synced with workflows, tasks, and API routing.',
+    time: 'Just now',
+    read: false,
+    section: 'agents',
   },
 ];
 

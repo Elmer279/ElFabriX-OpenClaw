@@ -38,15 +38,15 @@ function suggestAgentsForEnvKey(key: string, agents: AgentRecord[]): string[] {
 
   let preferred: string[];
   if (upper === 'GEMINI_API_KEY1') {
-    preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-marrow', 'ag-quill'];
+    preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-marrow', 'ag-quill', 'ag-marites', 'ag-mayweather'];
   } else if (upper === 'GEMINI_API_KEY2') {
-    preferred = ['ag-yoda', 'ag-harvester', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
+    preferred = ['ag-yoda', 'ag-marites', 'ag-harvester', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
   } else if (upper === 'GEMINI_API_KEY3') {
-    preferred = ['ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-review', 'ag-store-deploy'];
+    preferred = ['ag-mayweather', 'ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-review', 'ag-store-deploy'];
   } else if (upper.startsWith('GEMINI_') || upper.startsWith('OPENAI_') || upper.startsWith('ANTHROPIC_') || upper.startsWith('GROQ_') || upper.startsWith('NVDIA_') || upper.startsWith('NVIDIA_') || upper.startsWith('FREELLMAPI_')) {
-    preferred = ['ag-the-master', 'ag-yoda', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-vesper', 'ag-quill'];
+    preferred = ['ag-the-master', 'ag-yoda', 'ag-marites', 'ag-mayweather', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-vesper', 'ag-quill'];
   } else if (upper.startsWith('COHERE_') || upper.startsWith('FIRECRAWL_') || upper.startsWith('PERPLEXITY_') || upper.startsWith('SERPER_')) {
-    preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
+    preferred = ['ag-the-master', 'ag-marites', 'ag-mayweather', 'ag-harvester', 'ag-atlas', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
   } else if (upper.startsWith('AGNES_')) {
     preferred = ['ag-harvester', 'ag-atlas', 'ag-delta', 'ag-quill', 'ag-vesper'];
   } else if (upper.startsWith('BLAZE')) {

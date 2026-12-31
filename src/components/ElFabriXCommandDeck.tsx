@@ -815,15 +815,15 @@ export function ElFabriXCommandDeck({
                 {
                   name: 'Live Weather Update',
                   detail: weatherSummary
-                    ? `${weatherSummary.location} · ${weatherSummary.tempC}°C · ${weatherSummary.condition}`
-                    : 'Live forecast & city conditions',
+                    ? `MayWeather · ${weatherSummary.location} · ${weatherSummary.tempC}°C`
+                    : 'MayWeather · Live forecast & advisories',
                   icon: CloudSun,
                   iconBg: 'bg-sky-400 text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.45)]',
                   target: 'weather' as NavSection,
                 },
                 {
                   name: 'News Update',
-                  detail: 'Top 5 World · PH National · Region 3',
+                  detail: 'Marites · World · PH · Region 3 (≤48h)',
                   icon: Newspaper,
                   iconBg: 'bg-indigo-500 text-white shadow-[0_0_12px_rgba(99,102,241,0.45)]',
                   target: 'news' as NavSection,

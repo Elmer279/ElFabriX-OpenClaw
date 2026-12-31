@@ -404,7 +404,7 @@ export const OPENCLAW_AGENT_PROFILES: Record<string, OpenClawAgentProfileSeed> =
       {
         id: 'mem-delta-1',
         title: 'Routing priority policy',
-        detail: 'Route diagnostics to Yoda, security audits to Cinder, PR patches to Kestrel, and web research to Vesper.',
+        detail: 'Route diagnostics to Yoda, security audits to Cinder, PR patches to Kestrel, web research to Vesper, 48h live news to Marites, and live weather intelligence to MayWeather.',
         kind: 'decision',
         recordedAt: DEFAULT_DATE,
       },
@@ -745,7 +745,7 @@ export const OPENCLAW_AGENT_PROFILES: Record<string, OpenClawAgentProfileSeed> =
       {
         id: 'mem-master-1',
         title: 'Command Center authority',
-        detail: 'Maintain unified context across ElFabriX modules; route diagnostics to Yoda and deployments through Gate #8.',
+        detail: 'Maintain unified context across ElFabriX modules; route diagnostics to Yoda, live 48h news to Marites, live weather briefings to MayWeather, and deployments through Gate #8.',
         kind: 'decision',
         recordedAt: DEFAULT_DATE,
       },
@@ -798,6 +798,110 @@ export const OPENCLAW_AGENT_PROFILES: Record<string, OpenClawAgentProfileSeed> =
     ],
     autonomyLevel: 'Approval-Gated',
     approvalGate: 'Explicit operator approval required before terminating processes or running repair commands.',
+    maxSelfCorrectRetries: 2,
+  },
+  'ag-marites': {
+    primaryTask:
+      'Search the live web daily for breaking and verified news occurring now or within the last 48 hours across World, National (Philippines), and Region 3 & Central Luzon, producing cited briefings and answering live follow-ups.',
+    skills: [
+      {
+        id: 'sk-marites-scout',
+        name: 'Daily 48-Hour Live News Scout',
+        openClawSkill: 'openclaw-news-scout',
+        purpose: 'Collect Top 5 fresh stories each for World, National PH, and Region 3 strictly within a 48-hour window.',
+      },
+      {
+        id: 'sk-marites-grounding',
+        name: 'Google Search Citation Grounding',
+        openClawSkill: 'office-researcher',
+        purpose: 'Verify every headline against live web sources with clickable URL citations and recency timestamps.',
+      },
+      {
+        id: 'sk-marites-brief',
+        name: 'Daily Asia/Manila Digest',
+        openClawSkill: 'openclaw-brief-synthesis',
+        purpose: 'Run automatically once per day (Asia/Manila) and answer Ask Marites live queries accurately.',
+      },
+    ],
+    integrations: [
+      'Gemini API',
+      'Google Search Grounding',
+      'Google News Live RSS',
+      'Vector KB (MEMORY.md)',
+      'Task Queue Engine',
+    ],
+    memoryFilePath: 'memory/claw-nws-01.md',
+    memoryRetention: 'Persistent daily 48-hour news brief archive (marites-daily-brief.json)',
+    memoryEntries: [
+      {
+        id: 'mem-marites-1',
+        title: '48-hour freshness invariant',
+        detail: 'Include only verified live or developing stories published within 48 hours of the current Asia/Manila timestamp.',
+        kind: 'decision',
+        recordedAt: DEFAULT_DATE,
+      },
+      {
+        id: 'mem-marites-2',
+        title: 'Regional scope priority',
+        detail: 'Cover World News, National (Philippines), and Region 3 / Central Luzon (Tarlac, Pampanga, Bulacan, Bataan, Zambales, Nueva Ecija).',
+        kind: 'context',
+        recordedAt: DEFAULT_DATE,
+      },
+    ],
+    autonomyLevel: 'Bounded-Autonomous',
+    approvalGate: 'Read-only live web search and daily internal brief updates; never fabricates headlines or sources.',
+    maxSelfCorrectRetries: 2,
+  },
+  'ag-mayweather': {
+    primaryTask:
+      'Deliver agentic live weather intelligence synced to the active location (default Tarlac City, Philippines, or GPS/IP override when enabled) using live Open-Meteo telemetry, multi-city function calling, and real-time advisory web search.',
+    skills: [
+      {
+        id: 'sk-mayweather-intel',
+        name: 'Agentic Weather Intelligence',
+        openClawSkill: 'openclaw-weather-intel',
+        purpose: 'Analyze current conditions, feels-like heat index, hourly rain probability, UV max, and 5-day outlooks.',
+      },
+      {
+        id: 'sk-mayweather-tools',
+        name: 'Multi-City Live Telemetry Tooling',
+        openClawSkill: 'openclaw-function-calling',
+        purpose: 'Autonomously invoke getLiveWeatherSnapshot to compare cities and inspect real-time metrics.',
+      },
+      {
+        id: 'sk-mayweather-alerts',
+        name: 'PAGASA & Storm Advisory Watch',
+        openClawSkill: 'openclaw-advisory-watch',
+        purpose: 'Search live web bulletins for typhoons, gale warnings, heat advisories, and safety precautions.',
+      },
+    ],
+    integrations: [
+      'Gemini API',
+      'Open-Meteo Live API',
+      'Google Search Grounding',
+      'Vector KB (MEMORY.md)',
+      'Task Queue Engine',
+    ],
+    memoryFilePath: 'memory/claw-wx-01.md',
+    memoryRetention: 'Persistent active weather brief snapshot (mayweather-brief.json)',
+    memoryEntries: [
+      {
+        id: 'mem-mayweather-1',
+        title: 'Location override policy',
+        detail: 'Default reference is Tarlac City, Philippines unless Turn On Location is ON (GPS/IP override) or another city is selected.',
+        kind: 'decision',
+        recordedAt: DEFAULT_DATE,
+      },
+      {
+        id: 'mem-mayweather-2',
+        title: 'Evidence-only telemetry rule',
+        detail: 'Cite exact Open-Meteo readings and verified web advisories; never invent storm signals or forecast values.',
+        kind: 'lesson',
+        recordedAt: DEFAULT_DATE,
+      },
+    ],
+    autonomyLevel: 'Bounded-Autonomous',
+    approvalGate: 'Read-only telemetry and web advisory lookups; displays transparent tool traces and source links.',
     maxSelfCorrectRetries: 2,
   },
 };

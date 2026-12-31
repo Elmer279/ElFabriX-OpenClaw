@@ -7052,11 +7052,11 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
 
     let preferred: string[];
     if (upper === 'GEMINI_API_KEY1') {
-      preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-marrow', 'ag-quill'];
+      preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-marrow', 'ag-quill', 'ag-marites', 'ag-mayweather'];
     } else if (upper === 'GEMINI_API_KEY2') {
-      preferred = ['ag-yoda', 'ag-harvester', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
+      preferred = ['ag-yoda', 'ag-marites', 'ag-harvester', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
     } else if (upper === 'GEMINI_API_KEY3') {
-      preferred = ['ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-review', 'ag-store-deploy'];
+      preferred = ['ag-mayweather', 'ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-review', 'ag-store-deploy'];
     } else if (
       upper.startsWith('GEMINI_') ||
       upper.startsWith('OPENAI_') ||
@@ -7066,14 +7066,14 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       upper.startsWith('NVIDIA_') ||
       upper.startsWith('FREELLMAPI_')
     ) {
-      preferred = ['ag-the-master', 'ag-yoda', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-vesper', 'ag-quill'];
+      preferred = ['ag-the-master', 'ag-yoda', 'ag-marites', 'ag-mayweather', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-vesper', 'ag-quill'];
     } else if (
       upper.startsWith('COHERE_') ||
       upper.startsWith('FIRECRAWL_') ||
       upper.startsWith('PERPLEXITY_') ||
       upper.startsWith('SERPER_')
     ) {
-      preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
+      preferred = ['ag-the-master', 'ag-marites', 'ag-mayweather', 'ag-harvester', 'ag-atlas', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
     } else if (upper.startsWith('AGNES_')) {
       preferred = ['ag-harvester', 'ag-atlas', 'ag-delta', 'ag-quill', 'ag-vesper'];
     } else if (upper.startsWith('BLAZE')) {
@@ -8009,7 +8009,9 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
               agentId === 'ag-scout-single' ||
               agentId === 'ag-scout-multi' ||
               agentId === 'ag-store-review' ||
-              agentId === 'ag-store-deploy'
+              agentId === 'ag-store-deploy' ||
+              agentId === 'ag-marites' ||
+              agentId === 'ag-mayweather'
             ? 'gemini-helium'
             : 'Gemini 2.5 Flash';
       return { provider: 'Google', model };
@@ -8068,6 +8070,8 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
     'ag-scout-multi': ['COHERE_API_KEY1', 'GEMINI_API_KEY2'],
     'ag-store-review': ['GEMINI_API_KEY3'],
     'ag-store-deploy': ['GEMINI_API_KEY3'],
+    'ag-marites': ['GEMINI_API_KEY2', 'GEMINI_API_KEY1', 'COHERE_API_KEY1'],
+    'ag-mayweather': ['GEMINI_API_KEY3', 'GEMINI_API_KEY1', 'GROQ_API_KEY'],
   };
 
   const syncAgentRegistryWithApiIntegrations = (overwriteAssignments = false): {

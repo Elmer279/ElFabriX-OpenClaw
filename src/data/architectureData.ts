@@ -107,7 +107,7 @@ export const PLATFORM_ARCHITECTURE_LAYERS: ArchitectureLayer[] = [
     capabilities: [
       {
         name: 'Agent Registry',
-        description: 'Central catalog of all 14+ core, discovery scout, and mobile release agents with diagnostics.',
+        description: 'Central catalog of all 19+ core, discovery scout, live news, weather, and mobile release agents with diagnostics.',
         stage: 'Connected',
         targetSection: 'agents',
         targetLabel: 'Open Agent Registry',
@@ -121,7 +121,7 @@ export const PLATFORM_ARCHITECTURE_LAYERS: ArchitectureLayer[] = [
       },
       {
         name: 'Sub-Agents',
-        description: 'Task-specific specialists (Single-Agent Scout, Multi-Agent Scout, Store Review, Store Deploy).',
+        description: 'Task-specific specialists (Marites, MayWeather, Yoda, Single-Agent Scout, Multi-Agent Scout, Store Review, Store Deploy).',
         stage: 'Active',
         targetSection: 'applications',
         targetLabel: 'Open Multi-Agent Studio',
