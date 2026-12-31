@@ -47,6 +47,7 @@ import type {
   AgentTask,
   AppSettings,
   DispatchNotice,
+  EnvKeyValueRow,
   NavSection,
   ScheduledRun,
 } from '../types';
@@ -59,6 +60,9 @@ interface OverviewViewProps {
   activity: ActivityEvent[];
   scheduledRuns: ScheduledRun[];
   dispatches: DispatchNotice[];
+  envRows?: EnvKeyValueRow[];
+  workflowCount?: number;
+  toolCount?: number;
   onNavigate: (section: NavSection) => void;
   onOpenDeployModal: () => void;
   onOpenTaskModal: () => void;
@@ -87,6 +91,9 @@ export function OverviewView({
   activity,
   scheduledRuns,
   dispatches,
+  envRows = [],
+  workflowCount = 0,
+  toolCount = 0,
   onNavigate,
   onOpenDeployModal,
   onOpenTaskModal,
@@ -192,6 +199,15 @@ export function OverviewView({
   const idleAgents = agents.filter((a) => a.status === 'Idle').length;
   const pausedAgents = agents.filter((a) => a.status === 'Paused').length;
   const degradedAgents = agents.filter((a) => a.status === 'Degraded').length;
+  const populatedEnvKeys = envRows.filter((r) => r.key.trim().length > 0);
+  const connectedEnvKeys = populatedEnvKeys.filter((r) => r.connected).length;
+  const agentIdSet = new Set(agents.map((a) => a.id));
+  const linkedAgentIds = new Set<string>();
+  populatedEnvKeys.forEach((row) =>
+    (row.assignedAgentIds ?? []).forEach((id) => {
+      if (agentIdSet.has(id)) linkedAgentIds.add(id);
+    })
+  );
   const queuedAndRetrying = tasks.filter(
     (t) => t.status === 'Queued' || t.status === 'Retrying'
   ).length;
@@ -329,7 +345,7 @@ export function OverviewView({
       label: 'Active Agents',
       value: activeAgents.toLocaleString(),
       statusTag: `${agents.length > 0 ? Math.round((activeAgents / agents.length) * 100) : 0}% of fleet`,
-      sub: 'verified registry count',
+      sub: `${linkedAgentIds.size}/${agents.length} linked to API keys`,
       cardClass: 'kpi-emerald',
       iconBg: 'bg-emerald-400/90 text-slate-950 shadow-lg shadow-emerald-500/30',
       icon: Activity,
@@ -1005,7 +1021,12 @@ export function OverviewView({
             <span>WebApps: {webAppCount}</span>
             <span>Mobile: {appProjectCount}</span>
             <span>Agents: {agents.length}</span>
-            <span>APIs: {integrationCount}</span>
+            <span>Workflows: {workflowCount}</span>
+            <span>Tools: {toolCount}</span>
+            <span>APIs: {populatedEnvKeys.length || integrationCount}</span>
+            {populatedEnvKeys.length > 0 && (
+              <span className="text-emerald-300">Connected: {connectedEnvKeys}</span>
+            )}
           </div>
         </div>
 

@@ -296,6 +296,11 @@ export function ElFabriXCommandDeck({
               <p className="text-[11px] sm:text-xs text-cyan-200/80 tracking-wide truncate">
                 AI Operations • Multi-Agent Monitoring • Voice Assistant • Unified Messaging
               </p>
+              <div className="mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-400/35 text-[10.5px] font-medium text-cyan-200">
+                <span className="w-1.5 h-1.5 rounded-full bg-cyan-300 shadow-[0_0_6px_#67e8f9]" />
+                Agentic Agent: <strong className="text-white">ElFabriX - The Master</strong>
+                <span className="font-mono text-cyan-300/80">· claw-cmd-01</span>
+              </div>
             </div>
           </div>
 

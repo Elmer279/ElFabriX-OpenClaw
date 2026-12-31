@@ -222,10 +222,10 @@ export function LaptopCommandCenterPanel({
         <div>
           <h3 className="text-sm font-semibold flex items-center gap-2">
             <Bot className="w-4 h-4 text-sky-400" />
-            OpenClaw AI Command Center
+            Yoda AI Command Center
           </h3>
           <p className={`text-xs ${mutedText(light)} mt-0.5`}>
-            Issue natural-language requests. OpenClaw interprets intent, maps strictly to allowlisted utilities, and never executes raw AI shell text.
+            Issue natural-language requests. Agentic Agent <strong className={light ? 'text-slate-900' : 'text-white'}>Yoda</strong> interprets intent, maps strictly to allowlisted utilities, and never executes raw AI shell text.
           </p>
         </div>
 
@@ -245,7 +245,7 @@ export function LaptopCommandCenterPanel({
             className="px-5 h-11 rounded-xl text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white disabled:opacity-45 inline-flex items-center justify-center gap-2 shrink-0"
           >
             {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            Ask OpenClaw
+            Ask Yoda
           </button>
         </form>
 
@@ -271,7 +271,7 @@ export function LaptopCommandCenterPanel({
       <div className="space-y-3">
         {results.length === 0 ? (
           <div className={`${cardClass(light)} p-8 text-center text-xs ${mutedText(light)}`}>
-            Run any example command above to inspect structured OpenClaw diagnosis, recommended actions, and verification steps.
+            Run any example command above to inspect structured Yoda diagnosis, recommended actions, and verification steps.
           </div>
         ) : (
           results.map((res) => (
@@ -416,7 +416,7 @@ export function LaptopTelegramPanel({
   onSaveSettings: (next: LaptopTelegramSettings) => void;
   onSendTest: (title: string, message: string) => Promise<void>;
 }) {
-  const [testMsg, setTestMsg] = useState('OpenClaw health check test alert from ElFabriX AI Laptop Manager.');
+  const [testMsg, setTestMsg] = useState('Yoda health check test alert from ElFabriX AI Laptop Manager.');
   const [sending, setSending] = useState(false);
 
   const toggles: Array<{ key: keyof LaptopTelegramSettings; label: string }> = [

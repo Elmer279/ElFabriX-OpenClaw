@@ -833,7 +833,7 @@ export function DiagnosticsUsagePanel({
       <div className="panel-surface rounded-2xl p-4">
         <h3 className="text-xs font-semibold text-white">Token Costs Policy</h3>
         <p className="text-xs text-slate-400 mt-1">
-          The dedicated Token Spend view has been removed from navigation per workspace preference. Usage volume, latency, and evaluation pass rates remain live across all 14 agents above.
+          The dedicated Token Spend view has been removed from navigation per workspace preference. Usage volume, latency, and evaluation pass rates remain live across all {agents.length} agent{agents.length === 1 ? '' : 's'} above.
         </p>
       </div>
     </div>

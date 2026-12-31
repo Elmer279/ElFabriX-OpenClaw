@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
-import { Bot, Pause, Play, Trash2, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Bot, Check, KeyRound, Pause, Pencil, Play, Trash2, X } from 'lucide-react';
 import type {
   AgentRecord,
   AgentRole,
   AgentTask,
+  EnvKeyValueRow,
   ModelProvider,
   TaskPriority,
   WorkflowPipeline,
@@ -19,7 +20,14 @@ const ROLES: AgentRole[] = [
 ];
 
 const PROVIDERS: Partial<Record<ModelProvider, string[]>> = {
+  Automatic: ['Auto (API Integrations)'],
   Google: ['gemini-helium', 'Gemini 2.5 Pro', 'Gemini 2.5 Flash'],
+  Groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+  Cohere: ['command-a-03-2025', 'command-r-plus-08-2024'],
+  'NVIDIA NIM': ['meta/llama-3.3-70b-instruct'],
+  Agnes: ['Agnes Chat'],
+  BlazeAPI: ['Blaze Default'],
+  FreeLLMAPI: ['Auto Free Tier'],
   Anthropic: ['Claude 3.7 Sonnet', 'Claude 3.5 Haiku'],
   OpenAI: ['GPT-4.1', 'GPT-4.1 Mini'],
   Meta: ['Llama 3.3 70B'],
@@ -42,14 +50,17 @@ const AVAILABLE_TOOLS = [
 
 export function DeployAgentModal({
   open,
+  existingAgents = [],
   onClose,
   onDeploy,
 }: {
   open: boolean;
+  existingAgents?: AgentRecord[];
   onClose: () => void;
   onDeploy: (agent: Omit<AgentRecord, 'id' | 'tasksCompleted' | 'successRate' | 'avgLatencySec' | 'monthlyTokensM' | 'monthlyCostUsd' | 'lastActive'>) => void;
 }) {
   const [name, setName] = useState('');
+  const [nameError, setNameError] = useState<string | null>(null);
   const [role, setRole] = useState<AgentRole>('Engineering');
   const [provider, setProvider] = useState<ModelProvider>('Google');
   const [model, setModel] = useState(PROVIDERS.Google?.[0] ?? 'Gemini 2.5 Flash');
@@ -74,6 +85,11 @@ export function DeployAgentModal({
     e.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) return;
+    if (existingAgents.some((a) => a.name.trim().toLowerCase() === trimmed.toLowerCase())) {
+      setNameError(`"${trimmed}" is already used. Every agent name must be unique.`);
+      return;
+    }
+    setNameError(null);
     const codename = `claw-${role.slice(0, 3).toLowerCase()}-${String(Math.floor(10 + Math.random() * 89))}`;
     onDeploy({
       name: trimmed,
@@ -126,10 +142,16 @@ export function DeployAgentModal({
                 type="text"
                 required
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (nameError) setNameError(null);
+                }}
                 placeholder="e.g. Orion"
                 className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
               />
+              {nameError && (
+                <p className="text-[11px] text-rose-300 mt-1">{nameError}</p>
+              )}
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">Role</label>
@@ -504,27 +526,94 @@ export function TriggerWorkflowModal({
 
 export function AgentInspectorDrawer({
   agent,
+  allAgents = [],
   workflows = [],
   tasks = [],
+  envRows = [],
   onClose,
   onToggleStatus,
   onRunTest,
+  onUpdateAgent,
+  onOpenApiIntegrations,
   onDelete,
 }: {
   agent: AgentRecord | null;
+  allAgents?: AgentRecord[];
   workflows?: WorkflowPipeline[];
   tasks?: AgentTask[];
+  envRows?: EnvKeyValueRow[];
   onClose: () => void;
   onToggleStatus: (id: string) => void;
   onRunTest: (id: string) => void;
+  onUpdateAgent?: (id: string, patch: Partial<AgentRecord>) => void;
+  onOpenApiIntegrations?: () => void;
   onDelete: (id: string) => void;
 }) {
+  const [editing, setEditing] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [draftRole, setDraftRole] = useState<AgentRole>('Orchestrator');
+  const [draftStatus, setDraftStatus] = useState<AgentRecord['status']>('Active');
+  const [draftProvider, setDraftProvider] = useState<ModelProvider>('Google');
+  const [draftModel, setDraftModel] = useState('');
+  const [draftOwner, setDraftOwner] = useState('');
+  const [draftConcurrency, setDraftConcurrency] = useState(4);
+  const [draftTemperature, setDraftTemperature] = useState(0.2);
+  const [draftMemoryScope, setDraftMemoryScope] = useState<AgentRecord['memoryScope']>('Workspace');
+  const [draftPrompt, setDraftPrompt] = useState('');
+
+  useEffect(() => {
+    setEditing(false);
+    setNameError(null);
+    if (!agent) return;
+    setDraftName(agent.name);
+    setDraftRole(agent.role);
+    setDraftStatus(agent.status);
+    setDraftProvider(agent.provider);
+    setDraftModel(agent.model);
+    setDraftOwner(agent.owner);
+    setDraftConcurrency(agent.concurrency);
+    setDraftTemperature(agent.temperature);
+    setDraftMemoryScope(agent.memoryScope);
+    setDraftPrompt(agent.systemPrompt);
+  }, [agent]);
+
   if (!agent) return null;
 
   const linkedWorkflows = workflows.filter((wf) =>
     wf.steps.some((step) => step.agentId === agent.id)
   );
   const linkedTasks = tasks.filter((t) => t.agentId === agent.id);
+  const linkedEnvKeys = envRows
+    .filter((row) => row.key.trim().length > 0 && (row.assignedAgentIds ?? []).includes(agent.id))
+    .sort((a, b) => a.no - b.no);
+
+  const handleSaveEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateAgent) return;
+    const nextName = draftName.trim() || agent.name;
+    const duplicate = allAgents.some(
+      (a) => a.id !== agent.id && a.name.trim().toLowerCase() === nextName.toLowerCase()
+    );
+    if (duplicate) {
+      setNameError(`"${nextName}" is already used. Every agent name must be unique.`);
+      return;
+    }
+    setNameError(null);
+    onUpdateAgent(agent.id, {
+      name: nextName,
+      role: draftRole,
+      status: draftStatus,
+      provider: draftProvider,
+      model: draftModel.trim() || agent.model,
+      owner: draftOwner.trim() || agent.owner,
+      concurrency: Math.max(1, Math.min(64, Math.round(draftConcurrency))),
+      temperature: Math.max(0, Math.min(1, draftTemperature)),
+      memoryScope: draftMemoryScope,
+      systemPrompt: draftPrompt.trim() || agent.systemPrompt,
+    });
+    setEditing(false);
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-xs">
@@ -538,127 +627,340 @@ export function AgentInspectorDrawer({
               {agent.role} · {agent.provider} · {agent.model}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close inspector"
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {onUpdateAgent && (
+              <button
+                type="button"
+                onClick={() => setEditing((v) => !v)}
+                aria-label={editing ? 'Cancel editing' : 'Edit agent'}
+                className={`p-2 rounded-lg text-xs inline-flex items-center gap-1 transition-colors ${
+                  editing
+                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                    : 'text-slate-400 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <Pencil className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close inspector"
+              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
-          <div className="grid grid-cols-2 gap-3">
-            <div className="p-3.5 rounded-xl bg-[#07122a] border border-white/[0.08]">
-              <p className="text-[11px] text-slate-400">Success Rate</p>
-              <p className="text-xl font-bold text-white tabular-nums mt-0.5">
-                {agent.successRate}%
-              </p>
-            </div>
-            <div className="p-3.5 rounded-xl bg-[#07122a] border border-white/[0.08]">
-              <p className="text-[11px] text-slate-400">Tasks Completed</p>
-              <p className="text-xl font-bold text-white tabular-nums mt-0.5">
-                {agent.tasksCompleted.toLocaleString()}
-              </p>
-            </div>
-            <div className="p-3.5 rounded-xl bg-[#07122a] border border-white/[0.08]">
-              <p className="text-[11px] text-slate-400">Avg Latency</p>
-              <p className="text-xl font-bold text-white tabular-nums mt-0.5">
-                {agent.avgLatencySec}s
-              </p>
-            </div>
-            <div className="p-3.5 rounded-xl bg-[#07122a] border border-white/[0.08]">
-              <p className="text-[11px] text-slate-400">Concurrency</p>
-              <p className="text-xl font-bold text-white tabular-nums mt-0.5">
-                {agent.concurrency}
-              </p>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-slate-300">Configuration</p>
-            <div className="divide-y divide-white/[0.06] rounded-xl bg-[#07122a] border border-white/[0.08] px-4 text-xs">
-              <div className="py-2.5 flex justify-between">
-                <span className="text-slate-400">Status</span>
-                <span className="font-semibold text-white">{agent.status}</span>
-              </div>
-              <div className="py-2.5 flex justify-between">
-                <span className="text-slate-400">Owner</span>
-                <span className="text-slate-100">{agent.owner}</span>
-              </div>
-              <div className="py-2.5 flex justify-between">
-                <span className="text-slate-400">Memory Scope</span>
-                <span className="text-slate-100">{agent.memoryScope}</span>
-              </div>
-              <div className="py-2.5 flex justify-between">
-                <span className="text-slate-400">Last Active</span>
-                <span className="text-slate-100">{agent.lastActive}</span>
-              </div>
-              <div className="py-2.5 flex justify-between">
-                <span className="text-slate-400">Temperature</span>
-                <span className="font-mono tabular-nums text-slate-100">{agent.temperature}</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-slate-300">
-              Synced Workflows ({linkedWorkflows.length})
-            </p>
-            {linkedWorkflows.length > 0 ? (
-              <div className="space-y-1.5">
-                {linkedWorkflows.map((wf) => (
-                  <div
-                    key={wf.id}
-                    className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/[0.08] text-xs flex items-center justify-between gap-2"
+          {editing ? (
+            <form onSubmit={handleSaveEdit} className="space-y-3.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={draftName}
+                    onChange={(e) => {
+                      setDraftName(e.target.value);
+                      if (nameError) setNameError(null);
+                    }}
+                    className="w-full px-3 py-1.5 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                  />
+                  {nameError && (
+                    <p className="text-[10.5px] text-rose-300 mt-1">{nameError}</p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Role</label>
+                  <select
+                    value={draftRole}
+                    onChange={(e) => setDraftRole(e.target.value as AgentRole)}
+                    className="w-full px-3 py-1.5 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
                   >
-                    <span className="text-slate-100 truncate">{wf.name}</span>
-                    <span className="text-[11px] text-sky-300 shrink-0">{wf.category}</span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-slate-400">Not assigned to a workflow pipeline yet.</p>
-            )}
-          </div>
-
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-slate-300">
-              Linked Tasks ({linkedTasks.length})
-            </p>
-            {linkedTasks.length > 0 ? (
-              <div className="space-y-1.5">
-                {linkedTasks.map((t) => (
-                  <div
-                    key={t.id}
-                    className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/[0.08] text-xs"
+                    {ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Status</label>
+                  <select
+                    value={draftStatus}
+                    onChange={(e) => setDraftStatus(e.target.value as AgentRecord['status'])}
+                    className="w-full px-3 py-1.5 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-slate-100 truncate">{t.title}</span>
-                      <span className="text-[11px] text-slate-300 shrink-0">{t.status}</span>
-                    </div>
-                  </div>
-                ))}
+                    <option value="Active">Active</option>
+                    <option value="Idle">Idle</option>
+                    <option value="Paused">Paused</option>
+                    <option value="Degraded">Degraded</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Owner</label>
+                  <input
+                    type="text"
+                    value={draftOwner}
+                    onChange={(e) => setDraftOwner(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Provider</label>
+                  <select
+                    value={draftProvider}
+                    onChange={(e) => {
+                      const next = e.target.value as ModelProvider;
+                      setDraftProvider(next);
+                      const options = PROVIDERS[next];
+                      if (options?.length) setDraftModel(options[0]);
+                    }}
+                    className="w-full px-3 py-1.5 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                  >
+                    {(Object.keys(PROVIDERS) as ModelProvider[]).map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Model</label>
+                  <input
+                    type="text"
+                    value={draftModel}
+                    onChange={(e) => setDraftModel(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Concurrency</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={64}
+                    value={draftConcurrency}
+                    onChange={(e) => setDraftConcurrency(Number(e.target.value))}
+                    className="w-full px-3 py-1.5 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white tabular-nums focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Memory Scope</label>
+                  <select
+                    value={draftMemoryScope}
+                    onChange={(e) => setDraftMemoryScope(e.target.value as AgentRecord['memoryScope'])}
+                    className="w-full px-3 py-1.5 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                  >
+                    <option value="Global">Global</option>
+                    <option value="Workspace">Workspace</option>
+                    <option value="Session">Session</option>
+                  </select>
+                </div>
               </div>
-            ) : (
-              <p className="text-xs text-slate-400">No active or queued tasks assigned.</p>
-            )}
-          </div>
+              <div>
+                <label className="flex items-center justify-between text-[11px] font-medium text-slate-300 mb-1">
+                  <span>Temperature</span>
+                  <span className="font-mono text-sky-300 tabular-nums">{draftTemperature.toFixed(2)}</span>
+                </label>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={draftTemperature}
+                  onChange={(e) => setDraftTemperature(Number(e.target.value))}
+                  className="w-full accent-sky-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">System Instructions</label>
+                <textarea
+                  rows={4}
+                  value={draftPrompt}
+                  onChange={(e) => setDraftPrompt(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400 resize-y"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditing(false)}
+                  className="px-3 py-1.5 rounded-lg text-xs text-slate-300 hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3.5 rounded-xl bg-[#07122a] border border-white/[0.08]">
+                  <p className="text-[11px] text-slate-400">Success Rate</p>
+                  <p className="text-xl font-bold text-white tabular-nums mt-0.5">
+                    {agent.successRate}%
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-[#07122a] border border-white/[0.08]">
+                  <p className="text-[11px] text-slate-400">Tasks Completed</p>
+                  <p className="text-xl font-bold text-white tabular-nums mt-0.5">
+                    {agent.tasksCompleted.toLocaleString()}
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-[#07122a] border border-white/[0.08]">
+                  <p className="text-[11px] text-slate-400">Avg Latency</p>
+                  <p className="text-xl font-bold text-white tabular-nums mt-0.5">
+                    {agent.avgLatencySec}s
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-[#07122a] border border-white/[0.08]">
+                  <p className="text-[11px] text-slate-400">Concurrency</p>
+                  <p className="text-xl font-bold text-white tabular-nums mt-0.5">
+                    {agent.concurrency}
+                  </p>
+                </div>
+              </div>
 
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-slate-300">Authorized Tools</p>
-            <p className="text-xs text-slate-200 leading-relaxed">
-              {agent.tools.length > 0 ? agent.tools.join(' · ') : 'No external tools assigned.'}
-            </p>
-          </div>
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-slate-300">Configuration</p>
+                <div className="divide-y divide-white/[0.06] rounded-xl bg-[#07122a] border border-white/[0.08] px-4 text-xs">
+                  <div className="py-2.5 flex justify-between">
+                    <span className="text-slate-400">Status</span>
+                    <span className="font-semibold text-white">{agent.status}</span>
+                  </div>
+                  <div className="py-2.5 flex justify-between">
+                    <span className="text-slate-400">Owner</span>
+                    <span className="text-slate-100">{agent.owner}</span>
+                  </div>
+                  <div className="py-2.5 flex justify-between">
+                    <span className="text-slate-400">Memory Scope</span>
+                    <span className="text-slate-100">{agent.memoryScope}</span>
+                  </div>
+                  <div className="py-2.5 flex justify-between">
+                    <span className="text-slate-400">Last Active</span>
+                    <span className="text-slate-100">{agent.lastActive}</span>
+                  </div>
+                  <div className="py-2.5 flex justify-between">
+                    <span className="text-slate-400">Temperature</span>
+                    <span className="font-mono tabular-nums text-slate-100">{agent.temperature}</span>
+                  </div>
+                </div>
+              </div>
 
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-slate-300">System Instructions</p>
-            <p className="text-xs text-slate-300 leading-relaxed p-3.5 rounded-xl bg-[#07122a] border border-white/[0.08]">
-              {agent.systemPrompt}
-            </p>
-          </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-300 inline-flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-amber-300" />
+                    Assigned API Keys ({linkedEnvKeys.length})
+                  </p>
+                  {onOpenApiIntegrations && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenApiIntegrations();
+                        onClose();
+                      }}
+                      className="text-[11px] text-sky-300 hover:text-sky-200 hover:underline"
+                    >
+                      Manage Keys
+                    </button>
+                  )}
+                </div>
+                {linkedEnvKeys.length > 0 ? (
+                  <div className="space-y-1.5">
+                    {linkedEnvKeys.map((row) => (
+                      <div
+                        key={row.no}
+                        className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/[0.08] text-xs flex items-center justify-between gap-2"
+                      >
+                        <span className="font-mono text-amber-200 truncate">
+                          #{row.no} {row.key}
+                        </span>
+                        <span className="flex items-center gap-1.5 shrink-0 text-[10px] font-semibold">
+                          <span className={row.hasValue ? 'text-emerald-300' : 'text-amber-200'}>
+                            {row.hasValue ? 'Configured' : 'Unset'}
+                          </span>
+                          {row.connected && (
+                            <span className="text-sky-300">· Connected</span>
+                          )}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400">No API keys assigned to this agent yet.</p>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-slate-300">
+                  Synced Workflows ({linkedWorkflows.length})
+                </p>
+                {linkedWorkflows.length > 0 ? (
+                  <div className="space-y-1.5">
+                    {linkedWorkflows.map((wf) => (
+                      <div
+                        key={wf.id}
+                        className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/[0.08] text-xs flex items-center justify-between gap-2"
+                      >
+                        <span className="text-slate-100 truncate">{wf.name}</span>
+                        <span className="text-[11px] text-sky-300 shrink-0">{wf.category}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400">Not assigned to a workflow pipeline yet.</p>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-slate-300">
+                  Linked Tasks ({linkedTasks.length})
+                </p>
+                {linkedTasks.length > 0 ? (
+                  <div className="space-y-1.5">
+                    {linkedTasks.map((t) => (
+                      <div
+                        key={t.id}
+                        className="px-3 py-2 rounded-lg bg-[#07122a] border border-white/[0.08] text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-100 truncate">{t.title}</span>
+                          <span className="text-[11px] text-slate-300 shrink-0">{t.status}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400">No active or queued tasks assigned.</p>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-slate-300">Authorized Tools</p>
+                <p className="text-xs text-slate-200 leading-relaxed">
+                  {agent.tools.length > 0 ? agent.tools.join(' · ') : 'No external tools assigned.'}
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-slate-300">System Instructions</p>
+                <p className="text-xs text-slate-300 leading-relaxed p-3.5 rounded-xl bg-[#07122a] border border-white/[0.08]">
+                  {agent.systemPrompt}
+                </p>
+              </div>
+            </>
+          )}
         </div>
 
         <div className="p-5 border-t border-white/[0.08] flex items-center justify-between gap-2">

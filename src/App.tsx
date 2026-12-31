@@ -61,6 +61,7 @@ import type {
   AppNotification,
   ApplicationStatus,
   AppSettings,
+  EnvKeyValueRow,
   ModelRoute,
   NavSection,
   OpenClawComplianceRun,
@@ -165,6 +166,8 @@ export default function App() {
   const [notifications, setNotifications] = useState<AppNotification[]>(
     fallback?.notifications ?? INITIAL_NOTIFICATIONS
   );
+  const [envRows, setEnvRows] = useState<EnvKeyValueRow[]>([]);
+  const [syncingRegistry, setSyncingRegistry] = useState(false);
 
   // Modals & inspector drawer
   const [deployOpen, setDeployOpen] = useState(false);
@@ -183,7 +186,21 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  const refreshEnvRows = useCallback(async () => {
+    try {
+      const res = await fetch('/api/api-integrations/env-rows');
+      if (!res.ok) return;
+      const data = (await res.json()) as { rows?: EnvKeyValueRow[] };
+      if (Array.isArray(data.rows)) {
+        setEnvRows(data.rows);
+      }
+    } catch {
+      // Keep existing envRows snapshot if temporarily unreachable
+    }
+  }, []);
+
   const hydrateFromApi = useCallback(async () => {
+    void refreshEnvRows();
     try {
       const res = await fetch('/api/state');
       if (!res.ok) return;
@@ -208,7 +225,7 @@ export default function App() {
     } catch {
       // Fall back silently to local state if API server is unreachable
     }
-  }, []);
+  }, [refreshEnvRows]);
 
   useEffect(() => {
     void hydrateFromApi();
@@ -263,15 +280,25 @@ export default function App() {
       | 'lastActive'
     >
   ) => {
+    const trimmedName = draft.name.trim();
+    if (agents.some((a) => a.name.trim().toLowerCase() === trimmedName.toLowerCase())) {
+      showToast(`Agent name "${trimmedName}" already exists. Names must be unique.`);
+      return;
+    }
     try {
       const res = await fetch('/api/agents', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(draft),
+        body: JSON.stringify({ ...draft, name: trimmedName }),
       });
       if (res.ok) {
         await hydrateFromApi();
-        showToast(`Deployed agent ${draft.name}`);
+        showToast(`Deployed agent ${trimmedName}`);
+        return;
+      }
+      if (res.status === 409) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        showToast(errData.error || `Agent name "${trimmedName}" already exists.`);
         return;
       }
     } catch {
@@ -347,9 +374,94 @@ export default function App() {
     appendActivity('Diagnostic run passed', `${target.name} · verified tool schema`, 'complete', target.name);
   };
 
+  const handleUpdateAgent = async (id: string, patch: Partial<AgentRecord>) => {
+    const target = agents.find((a) => a.id === id);
+    if (!target) return;
+    const nextName = patch.name?.trim() || target.name;
+    if (
+      patch.name !== undefined &&
+      agents.some((a) => a.id !== id && a.name.trim().toLowerCase() === nextName.toLowerCase())
+    ) {
+      showToast(`Agent name "${nextName}" already exists. Names must be unique.`);
+      return;
+    }
+    const nextRole = patch.role ?? target.role;
+
+    setAgents((prev) =>
+      prev.map((a) =>
+        a.id === id ? { ...a, ...patch, name: nextName, role: nextRole, lastActive: 'Just now' } : a
+      )
+    );
+    if (patch.name !== undefined || patch.role !== undefined) {
+      setTasks((prev) =>
+        prev.map((t) => (t.agentId === id ? { ...t, agentName: nextName } : t))
+      );
+      setWorkflows((prev) =>
+        prev.map((wf) => ({
+          ...wf,
+          steps: wf.steps.map((step) =>
+            step.agentId === id ? { ...step, agentName: nextName, role: nextRole } : step
+          ),
+        }))
+      );
+    }
+
+    try {
+      const res = await fetch(`/api/agents/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (res.ok) {
+        await hydrateFromApi();
+        showToast(`Updated ${nextName}`);
+        return;
+      }
+      showToast(`Could not update ${target.name}`);
+      await hydrateFromApi();
+    } catch {
+      appendActivity('Agent updated', `${nextName} · ${nextRole}`, 'route');
+      showToast(`Updated ${nextName} locally`);
+    }
+  };
+
+  const handleSyncRegistry = async () => {
+    setSyncingRegistry(true);
+    try {
+      const res = await fetch('/api/agents/sync-with-integrations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ overwriteAssignments: false }),
+      });
+      await Promise.all([hydrateFromApi(), refreshEnvRows()]);
+      if (res.ok) {
+        const data = (await res.json()) as {
+          updatedAgents?: number;
+          updatedRoutes?: number;
+        };
+        showToast(
+          `Synced Agent Registry with API Integrations (${data.updatedAgents ?? 0} agents, ${data.updatedRoutes ?? 0} routes updated)`
+        );
+      } else {
+        showToast('Synchronized agent registry & API keys');
+      }
+    } catch {
+      showToast('Could not synchronize agent registry');
+    } finally {
+      setSyncingRegistry(false);
+    }
+  };
+
   const handleDeleteAgent = async (id: string) => {
     const target = agents.find((a) => a.id === id);
     setAgents((prev) => prev.filter((a) => a.id !== id));
+    setEnvRows((prev) =>
+      prev.map((row) =>
+        row.assignedAgentIds?.includes(id)
+          ? { ...row, assignedAgentIds: row.assignedAgentIds.filter((agentId) => agentId !== id) }
+          : row
+      )
+    );
     if (target) showToast(`Removed ${target.name} from registry`);
 
     try {
@@ -533,12 +645,17 @@ export default function App() {
   };
 
   const handleExportSnapshot = () => {
+    const populatedKeys = envRows.filter((r) => r.key.trim().length > 0);
     downloadJson('elfabrix-openclaw-report.json', {
       exportedAt: new Date().toISOString(),
       workspace: settings.workspaceName,
       operator: settings.operatorName,
       agentsCount: agents.length,
       tasksCount: tasks.length,
+      workflowsCount: workflows.length,
+      toolsCount: tools.length,
+      envRowsCount: populatedKeys.length,
+      connectedKeysCount: populatedKeys.filter((r) => r.connected).length,
       agents,
       tasks,
       routes,
@@ -1024,7 +1141,10 @@ export default function App() {
                 onOpenWorkflowModal={() => setWorkflowModalOpen(true)}
                 onExportReport={handleExportSnapshot}
                 applicationCount={applications.length}
-                integrationCount={routes.length}
+                integrationCount={envRows.filter((r) => r.key.trim().length > 0).length || routes.length}
+                envRows={envRows}
+                workflowCount={workflows.length}
+                toolCount={tools.length}
                 webAppCount={applications.filter((a) => a.applicationType === 'webapp').length}
                 appProjectCount={applications.filter((a) => a.applicationType === 'mobile').length}
               />
@@ -1065,12 +1185,20 @@ export default function App() {
                 agents={agents}
                 tasks={tasks}
                 workflows={workflows}
+                envRows={envRows}
+                tools={tools}
                 onOpenDeploy={() => setDeployOpen(true)}
                 onInspect={(agent) => setInspectedAgentId(agent.id)}
                 onToggleStatus={handleToggleAgentStatus}
                 onRunTest={handleRunAgentTest}
                 onOpenWorkflows={() => setActiveSection('workflows')}
                 onOpenTasks={() => setActiveSection('tasks')}
+                onOpenApiIntegrations={() => {
+                  setSettingsTab('api-settings');
+                  setActiveSection('settings');
+                }}
+                onSyncRegistry={handleSyncRegistry}
+                syncingRegistry={syncingRegistry}
               />
             )}
 
@@ -1309,6 +1437,9 @@ export default function App() {
                   showToast('Operator profile synced from Google Sheet');
                 }}
                 onResetDefaults={handleResetDefaults}
+                onEnvRowsChanged={() => {
+                  void hydrateFromApi();
+                }}
               />
             )}
 
@@ -1349,6 +1480,7 @@ export default function App() {
       {/* Modals & Agent Inspector */}
       <DeployAgentModal
         open={deployOpen}
+        existingAgents={agents}
         onClose={() => setDeployOpen(false)}
         onDeploy={handleDeployAgent}
       />
@@ -1367,11 +1499,18 @@ export default function App() {
       />
       <AgentInspectorDrawer
         agent={inspectedAgent}
+        allAgents={agents}
         workflows={workflows}
         tasks={tasks}
+        envRows={envRows}
         onClose={() => setInspectedAgentId(null)}
         onToggleStatus={handleToggleAgentStatus}
         onRunTest={handleRunAgentTest}
+        onUpdateAgent={handleUpdateAgent}
+        onOpenApiIntegrations={() => {
+          setSettingsTab('api-settings');
+          setActiveSection('settings');
+        }}
         onDelete={handleDeleteAgent}
       />
 

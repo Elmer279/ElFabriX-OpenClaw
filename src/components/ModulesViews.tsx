@@ -41,6 +41,7 @@ import type {
   AgentRole,
   AgentTask,
   AppSettings,
+  EnvKeyValueRow,
   EvaluationMetric,
   ModelProvider,
   ModelRoute,
@@ -101,22 +102,32 @@ export function AgentRegistryView({
   agents,
   tasks = [],
   workflows = [],
+  envRows = [],
+  tools = [],
   onOpenDeploy,
   onInspect,
   onToggleStatus,
   onRunTest,
   onOpenWorkflows,
   onOpenTasks,
+  onOpenApiIntegrations,
+  onSyncRegistry,
+  syncingRegistry = false,
 }: {
   agents: AgentRecord[];
   tasks?: AgentTask[];
   workflows?: WorkflowPipeline[];
+  envRows?: EnvKeyValueRow[];
+  tools?: ToolPermission[];
   onOpenDeploy: () => void;
   onInspect: (agent: AgentRecord) => void;
   onToggleStatus: (id: string) => void;
   onRunTest?: (id: string) => void;
   onOpenWorkflows?: () => void;
   onOpenTasks?: () => void;
+  onOpenApiIntegrations?: () => void;
+  onSyncRegistry?: () => void;
+  syncingRegistry?: boolean;
 }) {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'All' | AgentRole>('All');
@@ -151,26 +162,72 @@ export function AgentRegistryView({
     return map;
   }, [tasks]);
 
+  const populatedEnvRows = useMemo(
+    () => envRows.filter((row) => row.key.trim().length > 0),
+    [envRows]
+  );
+
+  const keyStatsByAgent = useMemo(() => {
+    const map = new Map<string, { total: number; connected: number }>();
+    populatedEnvRows.forEach((row) => {
+      const assigned = new Set(row.assignedAgentIds ?? []);
+      assigned.forEach((agentId) => {
+        const current = map.get(agentId) ?? { total: 0, connected: 0 };
+        current.total += 1;
+        if (row.connected) current.connected += 1;
+        map.set(agentId, current);
+      });
+    });
+    return map;
+  }, [populatedEnvRows]);
+
+  const keysByAgent = useMemo(() => {
+    const map = new Map<string, EnvKeyValueRow[]>();
+    populatedEnvRows.forEach((row) => {
+      const assigned = new Set(row.assignedAgentIds ?? []);
+      assigned.forEach((agentId) => {
+        const list = map.get(agentId) ?? [];
+        list.push(row);
+        map.set(agentId, list);
+      });
+    });
+    return map;
+  }, [populatedEnvRows]);
+
+  const linkedKeysTotal = useMemo(
+    () =>
+      populatedEnvRows.filter(
+        (row) => (row.assignedAgentIds ?? []).some((id) => agents.some((a) => a.id === id))
+      ).length,
+    [populatedEnvRows, agents]
+  );
+
+  const connectedKeysTotal = useMemo(
+    () => populatedEnvRows.filter((row) => row.connected).length,
+    [populatedEnvRows]
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return agents.filter((a) => {
       if (roleFilter !== 'All' && a.role !== roleFilter) return false;
       if (statusFilter !== 'All' && a.status !== statusFilter) return false;
       if (providerFilter !== 'All' && a.provider !== providerFilter) return false;
-      if (
-        q &&
-        !a.name.toLowerCase().includes(q) &&
-        !a.model.toLowerCase().includes(q) &&
-        !a.codename.toLowerCase().includes(q) &&
-        !a.provider.toLowerCase().includes(q) &&
-        !a.owner.toLowerCase().includes(q) &&
-        !a.tools.some((tool) => tool.toLowerCase().includes(q))
-      ) {
-        return false;
+      if (q) {
+        const agentKeys = (keysByAgent.get(a.id) ?? []).map((r) => r.key.toLowerCase());
+        const match =
+          a.name.toLowerCase().includes(q) ||
+          a.model.toLowerCase().includes(q) ||
+          a.codename.toLowerCase().includes(q) ||
+          a.provider.toLowerCase().includes(q) ||
+          a.owner.toLowerCase().includes(q) ||
+          a.tools.some((tool) => tool.toLowerCase().includes(q)) ||
+          agentKeys.some((k) => k.includes(q));
+        if (!match) return false;
       }
       return true;
     });
-  }, [agents, search, roleFilter, statusFilter, providerFilter]);
+  }, [agents, search, roleFilter, statusFilter, providerFilter, keysByAgent]);
 
   const activeCount = useMemo(
     () => agents.filter((a) => a.status === 'Active').length,
@@ -189,35 +246,58 @@ export function AgentRegistryView({
     [agents]
   );
 
+  const uniqueNameCount = useMemo(
+    () => new Set(agents.map((a) => a.name.trim().toLowerCase())).size,
+    [agents]
+  );
+
   return (
     <div className="space-y-4">
       <SectionHeader
         title="Agent Registry"
-        subtitle="Synchronized core fleet, discovery scouts, and mobile review & release agents."
+        subtitle={`Synchronized unique fleet (${uniqueNameCount}/${agents.length} unique names), ${workflows.length} workflows, ${tools.length} tools, and ${populatedEnvRows.length} API keys.`}
         action={
           <>
+            {onSyncRegistry && (
+              <button
+                type="button"
+                disabled={syncingRegistry}
+                onClick={onSyncRegistry}
+                className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-cyan-400/35 text-cyan-200 hover:bg-cyan-500/15 disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingRegistry ? 'animate-spin' : ''}`} />
+                {syncingRegistry ? 'Syncing…' : 'Sync Fleet & Keys'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() =>
                 downloadCsv(
                   'elfabrix-agents.csv',
-                  agents.map((a) => ({
-                    Name: a.name,
-                    Codename: a.codename,
-                    Owner: a.owner,
-                    Role: a.role,
-                    Status: a.status,
-                    Provider: a.provider,
-                    Model: a.model,
-                    Concurrency: a.concurrency,
-                    Workflows: workflowCountByAgent.get(a.id) ?? 0,
-                    Tasks: taskCountByAgent.get(a.id) ?? 0,
-                    TasksCompleted: a.tasksCompleted,
-                    SuccessRate: a.successRate,
-                    AvgLatencySec: a.avgLatencySec,
-                    MemoryScope: a.memoryScope,
-                    LastActive: a.lastActive,
-                  }))
+                  agents.map((a) => {
+                    const stats = keyStatsByAgent.get(a.id) ?? { total: 0, connected: 0 };
+                    return {
+                      Name: a.name,
+                      Codename: a.codename,
+                      Owner: a.owner,
+                      Role: a.role,
+                      Status: a.status,
+                      Provider: a.provider,
+                      Model: a.model,
+                      Concurrency: a.concurrency,
+                      Workflows: workflowCountByAgent.get(a.id) ?? 0,
+                      Tasks: taskCountByAgent.get(a.id) ?? 0,
+                      AssignedApiKeys: stats.total,
+                      ApiKeyNames: (keysByAgent.get(a.id) ?? []).map((r) => r.key).join('; '),
+                      ConnectedKeys: stats.connected,
+                      Tools: a.tools.join('; '),
+                      TasksCompleted: a.tasksCompleted,
+                      SuccessRate: a.successRate,
+                      AvgLatencySec: a.avgLatencySec,
+                      MemoryScope: a.memoryScope,
+                      LastActive: a.lastActive,
+                    };
+                  })
                 )
               }
               className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5 whitespace-nowrap"
@@ -253,8 +333,14 @@ export function AgentRegistryView({
           <p className="text-2xl font-bold text-white mt-1 tabular-nums">{avgPassRate.toFixed(1)}%</p>
         </div>
         <div className="kpi-amber rounded-2xl p-4">
-          <p className="text-[11px] font-medium text-amber-200/80">Total Concurrency</p>
-          <p className="text-2xl font-bold text-white mt-1 tabular-nums">{totalConcurrency}</p>
+          <p className="text-[11px] font-medium text-amber-200/80">API Keys Linked</p>
+          <p className="text-2xl font-bold text-white mt-1 tabular-nums">
+            {linkedKeysTotal}{' '}
+            <span className="text-base font-medium text-amber-200/75">/ {populatedEnvRows.length}</span>
+          </p>
+          <p className="text-[10.5px] text-amber-200/75 mt-0.5 tabular-nums">
+            {connectedKeysTotal} connected · {totalConcurrency} slots
+          </p>
         </div>
       </div>
 
@@ -323,6 +409,7 @@ export function AgentRegistryView({
                 <th className="px-5 py-3">Agent</th>
                 <th className="px-4 py-3">Role</th>
                 <th className="px-4 py-3">Model</th>
+                <th className="px-4 py-3">API Integrations</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3">Synced Load</th>
                 <th className="px-4 py-3 text-right">Concurrency</th>
@@ -335,7 +422,7 @@ export function AgentRegistryView({
             <tbody className="divide-y divide-white/[0.06]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-5 py-10 text-center text-slate-400">
+                  <td colSpan={11} className="px-5 py-10 text-center text-slate-400">
                     No agents match your current filter.
                   </td>
                 </tr>
@@ -343,6 +430,8 @@ export function AgentRegistryView({
                 filtered.map((agent) => {
                   const wfCount = workflowCountByAgent.get(agent.id) ?? 0;
                   const tskCount = taskCountByAgent.get(agent.id) ?? 0;
+                  const keyStats = keyStatsByAgent.get(agent.id) ?? { total: 0, connected: 0 };
+                  const linkedKeys = keysByAgent.get(agent.id) ?? [];
                   return (
                     <tr
                       key={agent.id}
@@ -365,7 +454,50 @@ export function AgentRegistryView({
                       <td className="px-4 py-3 text-slate-200 whitespace-nowrap">{agent.role}</td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <div className="text-slate-200">{agent.model}</div>
-                        <div className="text-[11px] text-slate-400">{agent.provider}</div>
+                        <div className="text-[11px] text-sky-300/90">{agent.provider}</div>
+                      </td>
+                      <td
+                        className="px-4 py-3"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {linkedKeys.length === 0 ? (
+                          <button
+                            type="button"
+                            onClick={onOpenApiIntegrations}
+                            className="text-[11px] text-slate-500 hover:text-sky-300"
+                          >
+                            Unassigned
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={onOpenApiIntegrations}
+                            className="text-left group space-y-0.5"
+                            title={linkedKeys.map((k) => k.key).join(', ')}
+                          >
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] font-mono">
+                              {linkedKeys.slice(0, 2).map((k) => (
+                                <span
+                                  key={k.no}
+                                  className={
+                                    k.connected
+                                      ? 'text-sky-300 group-hover:text-sky-200'
+                                      : k.hasValue
+                                        ? 'text-emerald-300 group-hover:text-emerald-200'
+                                        : 'text-amber-300 group-hover:text-amber-200'
+                                  }
+                                >
+                                  {k.key}
+                                </span>
+                              ))}
+                            </div>
+                            {linkedKeys.length > 2 && (
+                              <div className="text-[10px] text-slate-400">
+                                +{linkedKeys.length - 2} more ({keyStats.connected} connected)
+                              </div>
+                            )}
+                          </button>
+                        )}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <span className={`font-semibold ${STATUS_TEXT_COLOR[agent.status]}`}>
@@ -1715,6 +1847,7 @@ export function SettingsView({
   onSave,
   onProfileSynced,
   onResetDefaults,
+  onEnvRowsChanged,
 }: {
   settings: AppSettings;
   agents?: AgentRecord[];
@@ -1726,6 +1859,7 @@ export function SettingsView({
   onSave: (next: AppSettings) => void | Promise<void>;
   onProfileSynced?: (next: AppSettings) => void;
   onResetDefaults: () => void;
+  onEnvRowsChanged?: () => void;
 }) {
   const [internalTab, setInternalTab] = useState<SettingsTab>('api-settings');
   const activeTab = controlledTab ?? internalTab;
@@ -2079,6 +2213,7 @@ export function SettingsView({
           <ApiIntegrationsPanel
             agents={agents}
             refreshToken={integrationsRefreshToken}
+            onEnvRowsChanged={onEnvRowsChanged}
           />
         </div>
       )}

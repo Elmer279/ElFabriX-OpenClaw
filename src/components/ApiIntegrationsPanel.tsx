@@ -26,6 +26,7 @@ import { AddApiIntegrationTable } from './AddApiIntegrationTable';
 interface ApiIntegrationsPanelProps {
   agents?: AgentRecord[];
   refreshToken?: number;
+  onEnvRowsChanged?: () => void;
 }
 
 type KeyStatusFilter = 'all' | 'configured' | 'unset';
@@ -37,29 +38,31 @@ function suggestAgentsForEnvKey(key: string, agents: AgentRecord[]): string[] {
 
   let preferred: string[];
   if (upper === 'GEMINI_API_KEY1') {
-    preferred = ['ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-marrow', 'ag-quill'];
+    preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-marrow', 'ag-quill'];
   } else if (upper === 'GEMINI_API_KEY2') {
-    preferred = ['ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
+    preferred = ['ag-yoda', 'ag-harvester', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
   } else if (upper === 'GEMINI_API_KEY3') {
     preferred = ['ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-review', 'ag-store-deploy'];
-  } else if (upper.startsWith('GEMINI_') || upper.startsWith('OPENAI_') || upper.startsWith('ANTHROPIC_')) {
-    preferred = ['ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-vesper', 'ag-quill'];
-  } else if (upper.startsWith('COHERE_') || upper.startsWith('FIRECRAWL_') || upper.startsWith('PERPLEXITY_')) {
-    preferred = ['ag-atlas', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
+  } else if (upper.startsWith('GEMINI_') || upper.startsWith('OPENAI_') || upper.startsWith('ANTHROPIC_') || upper.startsWith('GROQ_') || upper.startsWith('NVDIA_') || upper.startsWith('NVIDIA_') || upper.startsWith('FREELLMAPI_')) {
+    preferred = ['ag-the-master', 'ag-yoda', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-vesper', 'ag-quill'];
+  } else if (upper.startsWith('COHERE_') || upper.startsWith('FIRECRAWL_') || upper.startsWith('PERPLEXITY_') || upper.startsWith('SERPER_')) {
+    preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
   } else if (upper.startsWith('AGNES_')) {
-    preferred = ['ag-atlas', 'ag-delta', 'ag-quill', 'ag-vesper'];
+    preferred = ['ag-harvester', 'ag-atlas', 'ag-delta', 'ag-quill', 'ag-vesper'];
   } else if (upper.startsWith('BLAZE')) {
     preferred = ['ag-kestrel', 'ag-marrow', 'ag-sable', 'ag-lumen'];
   } else if (upper.startsWith('SUPABASE_')) {
-    preferred = ['ag-atlas', 'ag-kestrel', 'ag-marrow', 'ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-deploy'];
+    preferred = ['ag-the-master', 'ag-atlas', 'ag-kestrel', 'ag-marrow', 'ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-deploy'];
   } else if (upper.startsWith('TELEGRAM_')) {
-    preferred = ['ag-atlas', 'ag-sable', 'ag-lumen'];
+    preferred = ['ag-the-master', 'ag-yoda', 'ag-atlas', 'ag-sable', 'ag-lumen'];
   } else if (upper.startsWith('GITHUB_') || upper.startsWith('HOSTINGER_')) {
-    preferred = ['ag-kestrel', 'ag-marrow', 'ag-store-deploy'];
+    preferred = ['ag-yoda', 'ag-kestrel', 'ag-marrow', 'ag-store-deploy'];
   } else if (upper.startsWith('STRIPE_') || upper.startsWith('RESEND_')) {
-    preferred = ['ag-atlas', 'ag-sable', 'ag-lumen'];
+    preferred = ['ag-the-master', 'ag-atlas', 'ag-sable', 'ag-lumen'];
+  } else if (upper.startsWith('GOOGLE_CLOUD_')) {
+    preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-delta'];
   } else {
-    preferred = ['ag-atlas', 'ag-delta'];
+    preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-delta'];
   }
 
   const picked = pick(preferred);
@@ -69,6 +72,7 @@ function suggestAgentsForEnvKey(key: string, agents: AgentRecord[]): string[] {
 export function ApiIntegrationsPanel({
   agents = [],
   refreshToken = 0,
+  onEnvRowsChanged,
 }: ApiIntegrationsPanelProps) {
   const [envRows, setEnvRows] = useState<EnvKeyValueRow[]>([]);
   const [envSheetConfig, setEnvSheetConfig] = useState<EnvSheetConfig>({
@@ -111,7 +115,9 @@ export function ApiIntegrationsPanel({
         supabaseConfigured?: boolean;
         supabaseHost?: string;
       };
-      if (Array.isArray(data.rows)) setEnvRows(data.rows);
+      if (Array.isArray(data.rows)) {
+        setEnvRows(data.rows);
+      }
       if (data.sheetConfig) setEnvSheetConfig(data.sheetConfig);
       if (typeof data.supabaseConfigured === 'boolean') {
         setSupabaseConfigured(data.supabaseConfigured);
@@ -191,6 +197,7 @@ export function ApiIntegrationsPanel({
         setEnvRows((prev) =>
           prev.map((r) => (r.no === rowNo ? { ...r, ...data.row } : r))
         );
+        onEnvRowsChanged?.();
       }
     } catch {
       setEnvRows((prev) =>
@@ -226,7 +233,10 @@ export function ApiIntegrationsPanel({
         return;
       }
       const data = (await res.json()) as { rows?: EnvKeyValueRow[]; updatedCount?: number };
-      if (Array.isArray(data.rows)) setEnvRows(data.rows);
+      if (Array.isArray(data.rows)) {
+        setEnvRows(data.rows);
+        onEnvRowsChanged?.();
+      }
       setSavedNotice(
         `Automatically selected matching agents for ${data.updatedCount ?? addedRows.length} API(s).`
       );
@@ -267,7 +277,10 @@ export function ApiIntegrationsPanel({
         setError(data.error || 'Could not fetch Google Sheet.');
         return;
       }
-      if (Array.isArray(data.rows)) setEnvRows(data.rows);
+      if (Array.isArray(data.rows)) {
+        setEnvRows(data.rows);
+        onEnvRowsChanged?.();
+      }
       if (data.sheetConfig) setEnvSheetConfig(data.sheetConfig);
       setSavedNotice(data.message || 'Fetched and synchronized rows from Google Sheet.');
     } catch {
@@ -294,7 +307,10 @@ export function ApiIntegrationsPanel({
         setError('Supabase sync failed.');
         return;
       }
-      if (Array.isArray(data.rows)) setEnvRows(data.rows);
+      if (Array.isArray(data.rows)) {
+        setEnvRows(data.rows);
+        onEnvRowsChanged?.();
+      }
       if (data.sheetConfig) setEnvSheetConfig(data.sheetConfig);
       if (data.supabaseSync?.message) {
         setSavedNotice(data.supabaseSync.message);
@@ -316,6 +332,7 @@ export function ApiIntegrationsPanel({
       if (res.ok) {
         setEnvRows((prev) => prev.filter((item) => item.no !== row.no));
         if (editingAgentsNo === row.no) setEditingAgentsNo(null);
+        onEnvRowsChanged?.();
       } else {
         setError(`Could not remove ${row.key}.`);
       }
@@ -348,6 +365,7 @@ export function ApiIntegrationsPanel({
       };
       if (Array.isArray(data.rows)) {
         setEnvRows(data.rows);
+        onEnvRowsChanged?.();
       }
       if (!res.ok || data.connected === false) {
         if (data.error) setError(data.error);
@@ -536,6 +554,7 @@ export function ApiIntegrationsPanel({
           onSaved={(notice) => {
             setSavedNotice(notice);
             void loadEnvRows();
+            onEnvRowsChanged?.();
           }}
         />
       )}

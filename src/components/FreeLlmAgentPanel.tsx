@@ -4,8 +4,11 @@ import {
   Bot,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   ExternalLink,
+  FileSpreadsheet,
   Globe,
   KeyRound,
   Loader2,
@@ -16,8 +19,11 @@ import {
 } from 'lucide-react';
 import type {
   AgentRecord,
+  FreeLlmAgenticStep,
   FreeLlmDiscoveryRecord,
+  FreeLlmResolvedModel,
   FreeLlmScanResult,
+  FreeLlmSheetSyncResult,
 } from '../types';
 
 interface FreeLlmAgentPanelProps {
@@ -43,6 +49,23 @@ export function FreeLlmAgentPanel({
   const [sources, setSources] = useState<Array<{ title: string; url: string }>>([]);
   const [lastScannedAt, setLastScannedAt] = useState<string | undefined>();
   const [lastQuery, setLastQuery] = useState<string | undefined>();
+  const [harvesterMeta, setHarvesterMeta] = useState<{
+    id: string;
+    name: string;
+    codename: string;
+    role: string;
+  }>({ id: 'ag-harvester', name: 'The Reaper', codename: 'claw-api-01', role: 'Research' });
+  const [resolvedModel, setResolvedModel] = useState<FreeLlmResolvedModel | null>(null);
+  const [sheetSync, setSheetSync] = useState<FreeLlmSheetSyncResult | null>(null);
+  const [agenticSteps, setAgenticSteps] = useState<FreeLlmAgenticStep[]>([]);
+  const [writeWebhookUrl, setWriteWebhookUrl] = useState('');
+  const [writeWebhookConfigured, setWriteWebhookConfigured] = useState(false);
+  const [showSheetSetup, setShowSheetSetup] = useState(false);
+  const [savingWebhook, setSavingWebhook] = useState(false);
+  const [savingSheet, setSavingSheet] = useState(false);
+  const [copiedTsv, setCopiedTsv] = useState(false);
+  const [copiedScript, setCopiedScript] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [registeringId, setRegisteringId] = useState<string | null>(null);
@@ -52,29 +75,49 @@ export function FreeLlmAgentPanel({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>(() =>
-    agents.slice(0, 2).map((a) => a.id)
-  );
+  const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>(() => {
+    const harvester = agents.find((a) => a.id === 'ag-harvester');
+    if (harvester) return [harvester.id];
+    return agents.slice(0, 1).map((a) => a.id);
+  });
+
+  useEffect(() => {
+    if (agents.some((a) => a.id === 'ag-harvester')) {
+      setSelectedAgentIds((prev) =>
+        prev.includes('ag-harvester') ? prev : ['ag-harvester', ...prev]
+      );
+    }
+  }, [agents]);
+
+  const applyServerPayload = useCallback((data: FreeLlmScanResult) => {
+    if (Array.isArray(data.discoveries)) setDiscoveries(data.discoveries);
+    if (Array.isArray(data.sources)) setSources(data.sources);
+    setLastScannedAt(data.scannedAt);
+    setLastQuery(data.query);
+    if (data.agent) setHarvesterMeta(data.agent);
+    if (data.resolvedModel) setResolvedModel(data.resolvedModel);
+    if (data.sheetSync) setSheetSync(data.sheetSync);
+    if (Array.isArray(data.agenticSteps)) setAgenticSteps(data.agenticSteps);
+    if (typeof data.writeWebhookConfigured === 'boolean') {
+      setWriteWebhookConfigured(data.writeWebhookConfigured);
+    }
+    if (typeof data.writeWebhookUrl === 'string') {
+      setWriteWebhookUrl(data.writeWebhookUrl);
+    }
+  }, []);
 
   const loadDiscoveries = useCallback(async () => {
     try {
       const res = await fetch('/api/free-llm-agent');
       if (!res.ok) return;
       const data = (await res.json()) as FreeLlmScanResult;
-      if (Array.isArray(data.discoveries)) {
-        setDiscoveries(data.discoveries);
-      }
-      if (Array.isArray(data.sources)) {
-        setSources(data.sources);
-      }
-      setLastScannedAt(data.scannedAt);
-      setLastQuery(data.query);
+      applyServerPayload(data);
     } catch {
       // Keep UI responsive
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyServerPayload]);
 
   useEffect(() => {
     void loadDiscoveries();
@@ -99,29 +142,89 @@ export function FreeLlmAgentPanel({
       });
       const data = (await res.json()) as FreeLlmScanResult & { error?: string };
       if (!res.ok || !Array.isArray(data.discoveries)) {
-        setError(data.error || 'Could not complete live web discovery.');
+        setError(data.error || 'Could not complete Free LLM API discovery.');
         return;
       }
-      setDiscoveries(data.discoveries);
-      setSources(Array.isArray(data.sources) ? data.sources : []);
-      setLastScannedAt(data.scannedAt);
-      setLastQuery(data.query);
+      applyServerPayload(data);
 
       const added = typeof data.autoRegisteredCount === 'number' ? data.autoRegisteredCount : 0;
-      if (autoRegister) {
-        setStatusMessage(
-          `Found ${data.discoveries.length} free LLM APIs and auto-registered ${added} new integration${added === 1 ? '' : 's'} into API Integrations.`
-        );
-        onIntegrationsChanged?.();
-      } else {
-        setStatusMessage(
-          `Found ${data.discoveries.length} free LLM APIs. Click Add API on any entry to register it.`
-        );
-      }
+      const modelLabel = data.resolvedModel
+        ? `${data.resolvedModel.provider} (${data.resolvedModel.keyName})`
+        : 'API Integrations';
+      const sheetNote = data.sheetSync?.written
+        ? data.sheetSync.appendedCount > 0
+          ? ` Appended ${data.sheetSync.appendedCount} new row(s) to Google Sheet (existing rows preserved).`
+          : ' Google Sheet already up to date (0 rows overwritten).'
+        : data.sheetSync && data.sheetSync.appendedCount > 0
+          ? ` Staged ${data.sheetSync.appendedCount} new row(s) starting at empty Row ${data.sheetSync.targetStartRow}.`
+          : '';
+      setStatusMessage(
+        `${data.agent?.name ?? harvesterMeta.name} finished via ${modelLabel}: ${data.discoveries.length} APIs found, ${added} registered.${sheetNote}`
+      );
+      onIntegrationsChanged?.();
     } catch {
       setError('Could not reach the Free LLM Discovery Agent service.');
     } finally {
       setScanning(false);
+    }
+  };
+
+  const handleSaveToSheet = async () => {
+    setSavingSheet(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const res = await fetch('/api/free-llm-agent/save-to-sheet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ assignedAgentIds: selectedAgentIds }),
+      });
+      const data = (await res.json()) as { sheetSync?: FreeLlmSheetSyncResult; error?: string };
+      if (!res.ok || !data.sheetSync) {
+        setError(data.error || 'Could not prepare Google Sheet append.');
+        return;
+      }
+      setSheetSync(data.sheetSync);
+      setStatusMessage(data.sheetSync.message);
+      onIntegrationsChanged?.();
+    } catch {
+      setError('Could not reach the Google Sheet sync endpoint.');
+    } finally {
+      setSavingSheet(false);
+    }
+  };
+
+  const handleSaveWebhook = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingWebhook(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/free-llm-agent/sheet-webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ writeWebhookUrl: writeWebhookUrl.trim() }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        writeWebhookConfigured?: boolean;
+        writeWebhookUrl?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setError(data.error || 'Could not save Google Apps Script URL.');
+        return;
+      }
+      setWriteWebhookConfigured(Boolean(data.writeWebhookConfigured));
+      setWriteWebhookUrl(data.writeWebhookUrl || '');
+      setStatusMessage(
+        data.writeWebhookConfigured
+          ? 'Connected append-only Google Sheet writer. Existing rows will never be overwritten.'
+          : 'Cleared Google Sheet writer URL.'
+      );
+    } catch {
+      setError('Could not reach server to save writer URL.');
+    } finally {
+      setSavingWebhook(false);
     }
   };
 
@@ -141,6 +244,7 @@ export function FreeLlmAgentPanel({
       const data = (await res.json()) as {
         discovery?: FreeLlmDiscoveryRecord;
         alreadyExisted?: boolean;
+        sheetSync?: FreeLlmSheetSyncResult;
         error?: string;
       };
       if (!res.ok || !data.discovery) {
@@ -150,10 +254,11 @@ export function FreeLlmAgentPanel({
       setDiscoveries((prev) =>
         prev.map((row) => (row.id === discovery.id ? data.discovery! : row))
       );
+      if (data.sheetSync) setSheetSync(data.sheetSync);
       setStatusMessage(
         data.alreadyExisted
           ? `${discovery.name} is already registered in API Integrations.`
-          : `Added ${discovery.name} to API Integrations and ran its health check.`
+          : `Added ${discovery.name} to API Integrations${data.sheetSync?.appendedCount ? ` and queued empty Row ${data.sheetSync.targetStartRow}.` : '.'}`
       );
       onIntegrationsChanged?.();
     } catch {
@@ -176,6 +281,7 @@ export function FreeLlmAgentPanel({
       const data = (await res.json()) as {
         addedCount?: number;
         discoveries?: FreeLlmDiscoveryRecord[];
+        sheetSync?: FreeLlmSheetSyncResult;
         error?: string;
       };
       if (!res.ok || !Array.isArray(data.discoveries)) {
@@ -183,6 +289,7 @@ export function FreeLlmAgentPanel({
         return;
       }
       setDiscoveries(data.discoveries);
+      if (data.sheetSync) setSheetSync(data.sheetSync);
       const added = data.addedCount ?? 0;
       setStatusMessage(
         added > 0
@@ -210,6 +317,21 @@ export function FreeLlmAgentPanel({
     navigator.clipboard?.writeText(envName).catch(() => undefined);
     setCopiedKey(envName);
     window.setTimeout(() => setCopiedKey(null), 1600);
+  };
+
+  const copyPlannedRowsTsv = () => {
+    if (!sheetSync?.plannedRows?.length) return;
+    const tsv = sheetSync.plannedRows.map((r) => `${r.no}\t${r.key}\t${r.value}`).join('\n');
+    navigator.clipboard?.writeText(tsv).catch(() => undefined);
+    setCopiedTsv(true);
+    window.setTimeout(() => setCopiedTsv(false), 1800);
+  };
+
+  const copyAppsScript = () => {
+    if (!sheetSync?.appsScriptSnippet) return;
+    navigator.clipboard?.writeText(sheetSync.appsScriptSnippet).catch(() => undefined);
+    setCopiedScript(true);
+    window.setTimeout(() => setCopiedScript(false), 1800);
   };
 
   const registeredCount = discoveries.filter((d) => d.registrationStatus === 'registered').length;
@@ -241,18 +363,60 @@ export function FreeLlmAgentPanel({
             )}
           </div>
           <p className="text-xs text-slate-400">
-            Searches the live web for free-tier Large Language Model APIs, checks their public docs pages, and automatically registers them into{' '}
-            <span className="text-sky-300 font-medium">API Integrations</span>. Open each provider&apos;s key portal to accept their terms, then paste your key in{' '}
-            <span className="text-sky-300 font-medium">Settings → Secrets</span>.
+            Powered by agentic worker{' '}
+            <span className="text-cyan-300 font-semibold">{harvesterMeta.name}</span>{' '}
+            (<span className="font-mono text-slate-300">{harvesterMeta.codename}</span>). Resolves an active model automatically from{' '}
+            <span className="text-sky-300 font-medium">API Integrations</span>, searches &amp; scrapes free-tier LLM docs, and appends only new entries into empty rows of{' '}
+            <span className="text-emerald-300 font-medium">&ldquo;Environment OpenClaw - LLM&rdquo;</span>.
           </p>
         </div>
 
-        {lastScannedAt && (
-          <div className="text-[11px] font-mono text-slate-400 shrink-0">
-            Last scan: {lastScannedAt}
-          </div>
-        )}
+        <div className="flex flex-col items-start lg:items-end gap-1 shrink-0 text-[11px]">
+          {resolvedModel && (
+            <div className="font-mono text-sky-200">
+              Model: {resolvedModel.provider} · {resolvedModel.model}{' '}
+              <span className="text-slate-400">({resolvedModel.keyName})</span>
+            </div>
+          )}
+          {lastScannedAt && (
+            <div className="font-mono text-slate-400">Last scan: {lastScannedAt}</div>
+          )}
+        </div>
       </div>
+
+      {/* Agentic Execution Loop Summary */}
+      {agenticSteps.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {agenticSteps.map((step, idx) => (
+            <div
+              key={step.id}
+              className="rounded-xl bg-[#061229]/90 border border-white/10 px-3 py-2.5 space-y-1"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-white">
+                  {idx + 1}. {step.label}
+                </span>
+                <span
+                  className={`text-[10px] font-mono ${
+                    step.status === 'completed'
+                      ? 'text-emerald-300'
+                      : step.status === 'needs-setup'
+                        ? 'text-amber-300'
+                        : 'text-slate-400'
+                  }`}
+                >
+                  {step.status === 'completed'
+                    ? 'Done'
+                    : step.status === 'needs-setup'
+                      ? 'Staged'
+                      : 'Skipped'}
+                </span>
+              </div>
+              <p className="text-[10.5px] text-slate-400 leading-snug">{step.detail}</p>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Search & Auto-Register Controls */}
       <form onSubmit={handleScan} className="space-y-3">
@@ -275,12 +439,12 @@ export function FreeLlmAgentPanel({
             {scanning ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                Searching &amp; Scraping…
+                {harvesterMeta.name} Running…
               </>
             ) : (
               <>
                 <Globe className="w-3.5 h-3.5" />
-                Search &amp; Scrape Web
+                Run {harvesterMeta.name} Scan
               </>
             )}
           </button>
@@ -314,7 +478,7 @@ export function FreeLlmAgentPanel({
               onChange={(e) => setAutoRegister(e.target.checked)}
               className="accent-sky-400"
             />
-            <span>Auto-register discovered free LLM APIs into API Integrations</span>
+            <span>Auto-register &amp; append new APIs into empty rows of Google Sheet</span>
           </label>
 
           {agents.length > 0 && (
@@ -323,7 +487,7 @@ export function FreeLlmAgentPanel({
                 <Bot className="w-3 h-3 text-sky-300" />
                 Assign to:
               </span>
-              {agents.slice(0, 6).map((agent) => {
+              {agents.slice(0, 7).map((agent) => {
                 const active = selectedAgentIds.includes(agent.id);
                 return (
                   <button
@@ -350,6 +514,118 @@ export function FreeLlmAgentPanel({
           )}
         </div>
       </form>
+
+      {/* Google Sheet Append-Only Protection Bar */}
+      <div className="rounded-xl bg-[#061229]/90 border border-emerald-400/25 p-3.5 space-y-3">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <FileSpreadsheet className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold text-white">
+                  Google Sheet: &ldquo;{sheetSync?.spreadsheetTitle || 'Environment OpenClaw - LLM'}&rdquo;
+                </span>
+                <span className="font-mono text-[10.5px] text-emerald-300">
+                  Tab: {sheetSync?.tabName || 'LLM'}
+                </span>
+                <span className="text-[10.5px] text-slate-400">
+                  · Append-only (existing rows protected)
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                {sheetSync
+                  ? sheetSync.message
+                  : 'New scraped API rows are written strictly into blank rows (No. 16+) — rows that already contain data are never modified.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {discoveries.length > 0 && (
+              <button
+                type="button"
+                disabled={savingSheet}
+                onClick={() => void handleSaveToSheet()}
+                className="px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50 inline-flex items-center gap-1.5"
+              >
+                {savingSheet ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <FileSpreadsheet className="w-3 h-3" />
+                )}
+                Save to Sheet
+              </button>
+            )}
+            {sheetSync?.plannedRows && sheetSync.plannedRows.length > 0 && (
+              <button
+                type="button"
+                onClick={copyPlannedRowsTsv}
+                className="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5"
+              >
+                {copiedTsv ? (
+                  <Check className="w-3 h-3 text-emerald-300" />
+                ) : (
+                  <Copy className="w-3 h-3" />
+                )}
+                {copiedTsv ? 'Copied' : `Copy ${sheetSync.plannedRows.length} Row(s)`}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowSheetSetup((v) => !v)}
+              className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-sky-300 hover:text-sky-200 inline-flex items-center gap-1"
+            >
+              <span>{writeWebhookConfigured ? 'Writer Connected' : 'Direct Write Setup'}</span>
+              {showSheetSetup ? (
+                <ChevronUp className="w-3 h-3" />
+              ) : (
+                <ChevronDown className="w-3 h-3" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {showSheetSetup && (
+          <div className="pt-3 border-t border-white/[0.08] space-y-3">
+            <form onSubmit={handleSaveWebhook} className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="url"
+                value={writeWebhookUrl}
+                onChange={(e) => setWriteWebhookUrl(e.target.value)}
+                placeholder="https://script.google.com/macros/s/.../exec (append-only Web App URL)"
+                className="flex-1 h-9 px-3 rounded-lg bg-[#050c1d] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+              />
+              <button
+                type="submit"
+                disabled={savingWebhook}
+                className="h-9 px-3.5 rounded-lg text-xs font-semibold bg-sky-500/20 border border-sky-400/40 text-sky-200 hover:bg-sky-500/30 disabled:opacity-50 shrink-0"
+              >
+                {savingWebhook ? 'Saving…' : 'Save Writer URL'}
+              </button>
+            </form>
+            {sheetSync?.appsScriptSnippet && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[10.5px] text-slate-400">
+                  <span>
+                    Paste into <span className="text-slate-200">Extensions → Apps Script</span> on &ldquo;Environment OpenClaw - LLM&rdquo;, deploy as Web App, and paste the URL above:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={copyAppsScript}
+                    className="text-sky-300 hover:text-sky-200 inline-flex items-center gap-1 shrink-0"
+                  >
+                    {copiedScript ? <Check className="w-3 h-3 text-emerald-300" /> : <Copy className="w-3 h-3" />}
+                    {copiedScript ? 'Copied' : 'Copy Script'}
+                  </button>
+                </div>
+                <pre className="rounded-lg bg-[#040a18] border border-white/10 p-2.5 text-[10px] font-mono text-slate-300 overflow-x-auto max-h-40">
+                  {sheetSync.appsScriptSnippet}
+                </pre>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {statusMessage && (
         <div
@@ -381,7 +657,7 @@ export function FreeLlmAgentPanel({
         <div className="rounded-xl bg-[#07122a]/70 border border-white/[0.08] px-5 py-8 text-center space-y-1.5">
           <p className="text-sm font-semibold text-white">No free LLM APIs scanned yet</p>
           <p className="text-xs text-slate-400">
-            Click <span className="text-sky-300 font-semibold">Search &amp; Scrape Web</span> to discover active free-tier LLM APIs across providers, verify their live documentation pages, and add them automatically.
+            Click <span className="text-sky-300 font-semibold">Run {harvesterMeta.name} Scan</span> to resolve a model from API Integrations, scrape live free-tier LLM docs, register them, and append only to empty rows in Google Sheet.
           </p>
         </div>
       ) : (
@@ -474,7 +750,7 @@ export function FreeLlmAgentPanel({
                         <button
                           type="button"
                           onClick={() => copyEnvName(item.envVarName)}
-                          title="Copy secret variable name"
+                          title="Copy key name"
                           className="text-slate-400 hover:text-white p-0.5"
                         >
                           {copiedKey === item.envVarName ? (

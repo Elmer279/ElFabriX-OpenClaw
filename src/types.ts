@@ -49,6 +49,10 @@ export type ModelProvider =
   | 'Automatic'
   | 'FreeLLMAPI'
   | 'Groq'
+  | 'Cohere'
+  | 'NVIDIA NIM'
+  | 'Agnes'
+  | 'BlazeAPI'
   | 'Gemini'
   | 'Mistral'
   | 'OpenRouter'
@@ -364,12 +368,59 @@ export interface FreeLlmDiscoveryRecord {
   registrationStatus?: 'registered' | 'pending';
 }
 
+export interface FreeLlmResolvedModel {
+  provider: string;
+  model: string;
+  keyName: string;
+  source: 'api-integrations' | 'server-env' | 'web-scraper';
+  serperEnabled: boolean;
+}
+
+export interface FreeLlmSheetRowPlan {
+  sheetRow: number;
+  no: number;
+  key: string;
+  value: string;
+}
+
+export interface FreeLlmSheetSyncResult {
+  attempted: boolean;
+  written: boolean;
+  mode: 'sheets-api' | 'apps-script' | 'manual-required' | 'up-to-date';
+  spreadsheetTitle: string;
+  tabName: string;
+  skippedExistingCount: number;
+  appendedCount: number;
+  targetStartRow?: number;
+  plannedRows: FreeLlmSheetRowPlan[];
+  message: string;
+  appsScriptSnippet?: string;
+}
+
+export interface FreeLlmAgenticStep {
+  id: string;
+  label: string;
+  status: 'completed' | 'skipped' | 'needs-setup';
+  detail: string;
+}
+
 export interface FreeLlmScanResult {
   scannedAt?: string;
   query?: string;
   discoveries: FreeLlmDiscoveryRecord[];
   sources: Array<{ title: string; url: string }>;
   autoRegisteredCount?: number;
+  agent?: {
+    id: string;
+    name: string;
+    codename: string;
+    role: string;
+  };
+  resolvedModel?: FreeLlmResolvedModel;
+  sheetSync?: FreeLlmSheetSyncResult;
+  agenticSteps?: FreeLlmAgenticStep[];
+  writeWebhookConfigured?: boolean;
+  writeWebhookUrl?: string;
 }
 
 export type PersonalAccountStatus = 'Connected' | 'Not Connected';
@@ -383,6 +434,7 @@ export interface PersonalAccountRecord {
   hasPassword?: boolean;
   accountType: string;
   platform?: string;
+  platformName?: string;
   status: PersonalAccountStatus;
   createdAt: string;
 }
@@ -420,5 +472,6 @@ export interface EnvSheetConfig {
   lastSupabaseSyncedAt?: string;
   lastSupabaseMessage?: string;
   supabaseSynced?: boolean;
+  writeWebhookUrl?: string;
 }
 

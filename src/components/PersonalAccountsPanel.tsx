@@ -212,6 +212,7 @@ const ELFABRIX_PRESET_ACCOUNTS: Array<{
   username: string;
   accountType: string;
   platform: string;
+  platformName: string;
 }> = [
   {
     name: 'ElFabriX-OpenClaw GitHub Repository',
@@ -219,6 +220,7 @@ const ELFABRIX_PRESET_ACCOUNTS: Array<{
     username: ELFABRIX_REPO_SLUG,
     accountType: 'Code & DevOps',
     platform: 'GitHub',
+    platformName: 'ElFabriX-OpenClaw Repository',
   },
   {
     name: 'ElFabriX Firebase Firestore & Auth',
@@ -226,6 +228,7 @@ const ELFABRIX_PRESET_ACCOUNTS: Array<{
     username: ELFABRIX_PROJECT_ID,
     accountType: 'Database & Backend',
     platform: 'Firebase',
+    platformName: 'ElFabriX Firestore & Auth',
   },
   {
     name: 'ElFabriX Google Cloud OAuth & APIs',
@@ -233,6 +236,7 @@ const ELFABRIX_PRESET_ACCOUNTS: Array<{
     username: firebaseConfig.oAuthClientId,
     accountType: 'Cloud Infrastructure',
     platform: 'Google Cloud',
+    platformName: 'ElFabriX OAuth & APIs',
   },
   {
     name: 'ElFabriX Supabase Project',
@@ -240,6 +244,7 @@ const ELFABRIX_PRESET_ACCOUNTS: Array<{
     username: `${ELFABRIX_SUPABASE_REF}.supabase.co`,
     accountType: 'Database & Backend',
     platform: 'Supabase',
+    platformName: 'ElFabriX Supabase Project',
   },
   {
     name: 'Environment OpenClaw - LLM (Google Sheet)',
@@ -247,6 +252,7 @@ const ELFABRIX_PRESET_ACCOUNTS: Array<{
     username: 'Environment OpenClaw - LLM',
     accountType: 'Productivity & Cloud',
     platform: 'Google Sheets',
+    platformName: 'Environment OpenClaw - LLM',
   },
 ];
 
@@ -341,6 +347,7 @@ export function PersonalAccountsPanel() {
   const [error, setError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
+  const [platformName, setPlatformName] = useState('');
   const [url, setUrl] = useState('');
   const [username, setUsername] = useState('');
   const [sheetConfig, setSheetConfig] = useState<AccountsSheetConfig>({
@@ -414,7 +421,10 @@ export function PersonalAccountsPanel() {
     void loadReferenceConfig(false);
   }, [loadSecretStatuses, loadReferenceConfig]);
 
-  const autoPlatform = useMemo(() => inferPlatform(username, url), [username, url]);
+  const autoPlatform = useMemo(
+    () => inferPlatform(platformName || username, url),
+    [platformName, username, url]
+  );
   const autoAccountType = useMemo(() => inferAccountType(autoPlatform, url), [autoPlatform, url]);
 
   const missingPresetCount = useMemo(() => {
@@ -548,6 +558,7 @@ export function PersonalAccountsPanel() {
             username: preset.username,
             accountType: preset.accountType,
             platform: preset.platform,
+            platformName: preset.platformName,
           }),
         });
         if (!res.ok) throw new Error(`Could not save ${preset.name}.`);
@@ -567,16 +578,18 @@ export function PersonalAccountsPanel() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedPlatformName = platformName.trim();
     const trimmedUsername = username.trim();
     const trimmedUrl = url.trim();
-    if ((!trimmedUsername && !trimmedUrl) || saving) return;
+    if ((!trimmedPlatformName && !trimmedUsername && !trimmedUrl) || saving) return;
 
     if (trimmedUrl && !safeHttpHref(trimmedUrl)) {
       setError('Please enter a valid http(s) Link.');
       return;
     }
 
-    const generatedPlatform = inferPlatform(trimmedUsername, trimmedUrl) || 'Web Platform';
+    const generatedPlatform =
+      inferPlatform(trimmedPlatformName || trimmedUsername, trimmedUrl) || 'Web Platform';
 
     setSaving(true);
     setError(null);
@@ -587,8 +600,9 @@ export function PersonalAccountsPanel() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: generatedPlatform,
+          name: trimmedPlatformName || generatedPlatform,
           platform: generatedPlatform,
+          platformName: trimmedPlatformName,
           url: trimmedUrl,
           username: trimmedUsername,
           accountType: autoAccountType,
@@ -600,7 +614,10 @@ export function PersonalAccountsPanel() {
       }
       const record = (await res.json()) as PersonalAccountRecord;
       setAccounts((prev) => [record, ...prev]);
-      setSavedNotice(`Saved "${record.platform || record.name}" — Status: ${record.status}.`);
+      setSavedNotice(
+        `Saved "${record.platformName || record.platform || record.name}" — Status: ${record.status}.`
+      );
+      setPlatformName('');
       setUsername('');
       setUrl('');
     } catch (err) {
@@ -656,7 +673,7 @@ export function PersonalAccountsPanel() {
           <p className="text-[11.5px] text-slate-400 mt-0.5">
             Synchronized from Google Sheet{' '}
             <span className="text-slate-200 font-medium">&ldquo;{sheetConfig.title}&rdquo;</span>{' '}
-            (<span className="font-mono text-sky-300">{sheetConfig.tabName}</span>) — id | platform | username | link | status.
+            (<span className="font-mono text-sky-300">{sheetConfig.tabName}</span>) — id | platform | Name of Platform | username | link | status.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -770,24 +787,37 @@ export function PersonalAccountsPanel() {
       )}
 
       <form onSubmit={handleSave} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-        <div className="md:col-span-3">
+        <div className="md:col-span-2">
           <div className="flex items-center justify-between gap-1.5 mb-1">
             <label className="block text-xs font-medium text-slate-300">Platform</label>
             <span className="inline-flex items-center gap-1 text-[10px] font-medium text-sky-300">
               <Sparkles className="w-2.5 h-2.5" />
-              Auto-generated
+              Auto
             </span>
           </div>
           <input
             type="text"
             readOnly
             value={autoPlatform}
-            placeholder="Generated from Link or Username"
+            placeholder="Auto-detected"
             className="w-full px-3 py-2 rounded-lg bg-[#050c1d] border border-sky-400/25 text-xs text-sky-200 placeholder:text-slate-500 focus:outline-none cursor-default"
           />
         </div>
 
         <div className="md:col-span-3">
+          <label className="block text-xs font-medium text-slate-300 mb-1">Name of Platform</label>
+          <input
+            type="text"
+            maxLength={120}
+            autoComplete="off"
+            value={platformName}
+            onChange={(e) => setPlatformName(e.target.value)}
+            placeholder="Page, group, or account name"
+            className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+          />
+        </div>
+
+        <div className="md:col-span-2">
           <label className="block text-xs font-medium text-slate-300 mb-1">Username</label>
           <input
             type="text"
@@ -795,12 +825,12 @@ export function PersonalAccountsPanel() {
             autoComplete="off"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            placeholder="Account username or email"
+            placeholder="Username or email"
             className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
           />
         </div>
 
-        <div className="md:col-span-4">
+        <div className="md:col-span-3">
           <label className="block text-xs font-medium text-slate-300 mb-1">Link</label>
           <input
             type="text"
@@ -819,7 +849,7 @@ export function PersonalAccountsPanel() {
           </span>
           <button
             type="submit"
-            disabled={saving || (!username.trim() && !url.trim())}
+            disabled={saving || (!platformName.trim() && !username.trim() && !url.trim())}
             className="w-full px-4 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-sky-500 text-white hover:brightness-110 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
           >
             {saving ? (
@@ -833,11 +863,12 @@ export function PersonalAccountsPanel() {
       </form>
 
       <div className="overflow-x-auto rounded-xl border border-white/[0.08] bg-[#061229]/70">
-        <table className="w-full text-left border-collapse min-w-[640px]">
+        <table className="w-full text-left border-collapse min-w-[780px]">
           <thead>
             <tr className="border-b border-white/[0.08] bg-[#071633] text-[11px] font-semibold tracking-wider text-slate-300">
               <th className="py-2.5 px-3.5 w-14">id</th>
               <th className="py-2.5 px-3.5">platform</th>
+              <th className="py-2.5 px-3.5">Name of Platform</th>
               <th className="py-2.5 px-3.5">username</th>
               <th className="py-2.5 px-3.5">link</th>
               <th className="py-2.5 px-3.5 text-right w-52">status</th>
@@ -846,7 +877,7 @@ export function PersonalAccountsPanel() {
           <tbody className="divide-y divide-white/[0.06] text-xs">
             {loading ? (
               <tr>
-                <td colSpan={5} className="py-6 px-4 text-center text-slate-400">
+                <td colSpan={6} className="py-6 px-4 text-center text-slate-400">
                   <span className="inline-flex items-center gap-2">
                     <Loader2 className="w-4 h-4 animate-spin text-sky-300" />
                     Loading saved accounts…
@@ -855,8 +886,8 @@ export function PersonalAccountsPanel() {
               </tr>
             ) : accounts.length === 0 ? (
               <tr>
-                <td colSpan={5} className="py-6 px-4 text-center text-slate-400">
-                  No accounts added yet. Enter a <span className="text-slate-200 font-medium">username</span> or <span className="text-slate-200 font-medium">link</span> above and click <span className="text-sky-300 font-semibold">Add</span>.
+                <td colSpan={6} className="py-6 px-4 text-center text-slate-400">
+                  No accounts added yet. Enter a <span className="text-slate-200 font-medium">Name of Platform</span>, <span className="text-slate-200 font-medium">username</span>, or <span className="text-slate-200 font-medium">link</span> above and click <span className="text-sky-300 font-semibold">Add</span>.
                 </td>
               </tr>
             ) : (
@@ -864,6 +895,8 @@ export function PersonalAccountsPanel() {
                 const href = safeHttpHref(acc.url);
                 const isConnected = acc.status === 'Connected';
                 const platformLabel = acc.platform || inferPlatform(acc.name, acc.url) || acc.name;
+                const displayPlatformName =
+                  acc.platformName || (acc.name && acc.name !== platformLabel ? acc.name : '');
                 return (
                   <tr key={acc.id} className="hover:bg-white/[0.025] transition-colors">
                     <td className="py-3 px-3.5 font-mono text-slate-400 tabular-nums">
@@ -872,10 +905,16 @@ export function PersonalAccountsPanel() {
                     <td className="py-3 px-3.5 font-semibold text-white whitespace-nowrap">
                       {platformLabel}
                     </td>
-                    <td className="py-3 px-3.5 text-slate-200 max-w-[220px] truncate" title={acc.username || ''}>
+                    <td
+                      className="py-3 px-3.5 text-slate-100 max-w-[240px] truncate"
+                      title={displayPlatformName || ''}
+                    >
+                      {displayPlatformName || <span className="text-slate-500">—</span>}
+                    </td>
+                    <td className="py-3 px-3.5 text-slate-200 max-w-[200px] truncate" title={acc.username || ''}>
                       {acc.username || <span className="text-slate-500">—</span>}
                     </td>
-                    <td className="py-3 px-3.5 max-w-[260px]">
+                    <td className="py-3 px-3.5 max-w-[250px]">
                       {href ? (
                         <a
                           href={href}

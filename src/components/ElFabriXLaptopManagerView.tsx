@@ -554,8 +554,13 @@ export function ElFabriXLaptopManagerView({
           </button>
           <h1 className="text-2xl font-bold tracking-tight">ElFabriX AI Laptop Manager</h1>
           <p className={`text-xs ${light ? 'text-slate-600' : 'text-slate-300'}`}>
-            Intelligent Laptop Monitoring, Management &amp; Repair · OpenClaw AI Agent · Windows Laptop · Python / PowerShell / Windows Utilities
+            Intelligent Laptop Monitoring, Management &amp; Repair · Agentic Agent: <strong className={light ? 'text-slate-900' : 'text-white'}>Yoda</strong> · Windows Laptop · Python / PowerShell / Windows Utilities
           </p>
+          <div className="pt-0.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/35 text-[10.5px] font-medium text-emerald-300">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            Agentic Agent: <strong className={light ? 'text-emerald-900' : 'text-white'}>Yoda</strong>
+            <span className="font-mono opacity-80">· claw-diag-01</span>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">

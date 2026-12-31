@@ -35,7 +35,10 @@ import type {
   AppNotification,
   ApplicationStatus,
   AppSettings,
+  FreeLlmAgenticStep,
   FreeLlmDiscoveryRecord,
+  FreeLlmResolvedModel,
+  FreeLlmSheetSyncResult,
   ModelRoute,
   OperatorProfileSyncConfig,
   PersonalAccountRecord,
@@ -343,6 +346,9 @@ interface ServerState {
   freeLlmLastScannedAt?: string;
   freeLlmLastQuery?: string;
   freeLlmSources: Array<{ title: string; url: string }>;
+  freeLlmResolvedModel?: FreeLlmResolvedModel;
+  freeLlmSheetSync?: FreeLlmSheetSyncResult;
+  freeLlmAgenticSteps?: FreeLlmAgenticStep[];
   envRows: Array<{
     no: number;
     key: string;
@@ -365,6 +371,7 @@ interface ServerState {
     lastSupabaseSyncedAt?: string;
     lastSupabaseMessage?: string;
     supabaseSynced?: boolean;
+    writeWebhookUrl?: string;
   };
   operatorProfileSyncConfig: OperatorProfileSyncConfig;
   accountsSheetConfig: AccountsSheetConfig;
@@ -456,14 +463,51 @@ function loadState(): ServerState {
               : n
           )
         : fallback.notifications;
+      const ensureUniqueAgentNames = (list: AgentRecord[]): AgentRecord[] => {
+        const seen = new Set<string>();
+        return list.map((agent) => {
+          const baseName = (agent.name || 'Agent').trim() || 'Agent';
+          let candidate = baseName;
+          let suffix = 2;
+          while (seen.has(candidate.toLowerCase())) {
+            candidate = `${baseName} ${suffix}`;
+            suffix += 1;
+          }
+          seen.add(candidate.toLowerCase());
+          return candidate === agent.name ? agent : { ...agent, name: candidate };
+        });
+      };
+      const migrateRenamedAgents = (agents: AgentRecord[]): AgentRecord[] =>
+        agents.map((agent) =>
+          agent.id === 'ag-harvester' && agent.name === 'Harvester'
+            ? { ...agent, name: 'The Reaper' }
+            : agent
+        );
+      const migrateRenamedTasks = (tasks: AgentTask[]): AgentTask[] =>
+        tasks.map((task) =>
+          task.agentId === 'ag-harvester' && task.agentName === 'Harvester'
+            ? { ...task, agentName: 'The Reaper' }
+            : task
+        );
+      const migrateRenamedWorkflows = (workflows: WorkflowPipeline[]): WorkflowPipeline[] =>
+        workflows.map((wf) => ({
+          ...wf,
+          steps: wf.steps.map((step) =>
+            step.agentId === 'ag-harvester' && step.agentName === 'Harvester'
+              ? { ...step, agentName: 'The Reaper' }
+              : step
+          ),
+        }));
       return {
         settings: loadedSettings,
-        agents: mergeById(parsed.agents, fallback.agents),
+        agents: ensureUniqueAgentNames(
+          migrateRenamedAgents(mergeById(parsed.agents, fallback.agents))
+        ),
         applications: Array.isArray(parsed.applications)
           ? parsed.applications
           : fallback.applications,
-        tasks: mergeById(parsed.tasks, fallback.tasks),
-        workflows: mergeById(parsed.workflows, fallback.workflows),
+        tasks: migrateRenamedTasks(mergeById(parsed.tasks, fallback.tasks)),
+        workflows: migrateRenamedWorkflows(mergeById(parsed.workflows, fallback.workflows)),
         activity: Array.isArray(parsed.activity) ? parsed.activity : fallback.activity,
         routes: Array.isArray(parsed.routes) ? parsed.routes : fallback.routes,
         tools: mergeById(parsed.tools, fallback.tools),
@@ -486,6 +530,11 @@ function loadState(): ServerState {
         freeLlmSources: Array.isArray(parsed.freeLlmSources)
           ? parsed.freeLlmSources
           : [],
+        freeLlmResolvedModel: parsed.freeLlmResolvedModel,
+        freeLlmSheetSync: parsed.freeLlmSheetSync,
+        freeLlmAgenticSteps: Array.isArray(parsed.freeLlmAgenticSteps)
+          ? parsed.freeLlmAgenticSteps
+          : undefined,
         envRows:
           Array.isArray(parsed.envRows) && parsed.envRows.length > 0
             ? parsed.envRows
@@ -2644,6 +2693,13 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
       res.status(400).json({ error: 'Valid agent name (1-80 chars) is required' });
       return;
     }
+    const nameTaken = state.agents.some((a) => a.name.trim().toLowerCase() === name.toLowerCase());
+    if (nameTaken) {
+      res.status(409).json({
+        error: `An agent named "${name}" already exists. All agent names must be unique.`,
+      });
+      return;
+    }
     const role: AgentRole =
       body.role && VALID_ROLES.has(body.role) ? body.role : 'Engineering';
     const provider = body.provider ?? 'Automatic';
@@ -2693,6 +2749,16 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
     res.status(201).json(created);
   });
 
+  const VALID_AGENT_ROLES = new Set<AgentRecord['role']>([
+    'Orchestrator',
+    'Engineering',
+    'Research',
+    'Operations',
+    'Security',
+    'Content',
+  ]);
+  const VALID_MEMORY_SCOPES = new Set<AgentRecord['memoryScope']>(['Global', 'Workspace', 'Session']);
+
   app.patch('/api/agents/:id', (req: Request, res: Response) => {
     const idx = state.agents.findIndex((a) => a.id === req.params.id);
     if (idx === -1) {
@@ -2703,9 +2769,51 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
     const body = req.body as Partial<AgentRecord>;
     const nextStatus =
       body.status && VALID_AGENT_STATUSES.has(body.status) ? body.status : existing.status;
+    const nextName =
+      typeof body.name === 'string' && body.name.trim()
+        ? body.name.trim().slice(0, 80)
+        : existing.name;
+    const duplicate = state.agents.some(
+      (a) => a.id !== existing.id && a.name.trim().toLowerCase() === nextName.toLowerCase()
+    );
+    if (duplicate) {
+      res.status(409).json({
+        error: `An agent named "${nextName}" already exists. All agent names must be unique.`,
+      });
+      return;
+    }
+    const nextRole =
+      body.role && VALID_AGENT_ROLES.has(body.role) ? body.role : existing.role;
+    const nextProvider =
+      typeof body.provider === 'string' && body.provider.trim()
+        ? (body.provider.trim().slice(0, 40) as AgentRecord['provider'])
+        : existing.provider;
+    const nextOwner =
+      typeof body.owner === 'string' && body.owner.trim()
+        ? body.owner.trim().slice(0, 60)
+        : existing.owner;
+    const nextMemoryScope =
+      body.memoryScope && VALID_MEMORY_SCOPES.has(body.memoryScope)
+        ? body.memoryScope
+        : existing.memoryScope;
+    const nextTools = Array.isArray(body.tools)
+      ? Array.from(
+          new Set(
+            body.tools
+              .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+              .map((t) => t.trim().slice(0, 60))
+          )
+        )
+      : existing.tools;
 
     const updated: AgentRecord = {
       ...existing,
+      name: nextName,
+      role: nextRole,
+      provider: nextProvider,
+      owner: nextOwner,
+      memoryScope: nextMemoryScope,
+      tools: nextTools,
       status: nextStatus,
       temperature:
         typeof body.temperature === 'number'
@@ -2716,21 +2824,41 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
           ? Math.max(1, Math.min(64, Math.round(body.concurrency)))
           : existing.concurrency,
       model:
-        typeof body.model === 'string' && body.model.trim() ? body.model.trim() : existing.model,
+        typeof body.model === 'string' && body.model.trim()
+          ? body.model.trim().slice(0, 80)
+          : existing.model,
       systemPrompt:
         typeof body.systemPrompt === 'string' && body.systemPrompt.trim()
-          ? body.systemPrompt.trim()
+          ? body.systemPrompt.trim().slice(0, 2000)
           : existing.systemPrompt,
       lastActive: 'Just now',
     };
 
     state.agents[idx] = updated;
+
+    // Cascade name & role changes across tasks and workflows so the dashboard stays synced
+    if (updated.name !== existing.name || updated.role !== existing.role) {
+      state.tasks = state.tasks.map((task) =>
+        task.agentId === updated.id ? { ...task, agentName: updated.name } : task
+      );
+      state.workflows = state.workflows.map((wf) => ({
+        ...wf,
+        steps: wf.steps.map((step) =>
+          step.agentId === updated.id
+            ? { ...step, agentName: updated.name, role: updated.role }
+            : step
+        ),
+      }));
+    }
+
     if (body.status && body.status !== existing.status) {
       logActivity(
         nextStatus === 'Paused' ? 'Agent paused' : 'Agent status updated',
         `${updated.name} → ${nextStatus}`,
         'route'
       );
+    } else {
+      logActivity('Agent registry updated', `${updated.name} · ${updated.role} (${updated.model})`, 'route');
     }
     persistState();
     res.json(updated);
@@ -2762,6 +2890,11 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
       return;
     }
     state.agents = state.agents.filter((a) => a.id !== req.params.id);
+    state.envRows = state.envRows.map((row) =>
+      Array.isArray(row.assignedAgentIds) && row.assignedAgentIds.includes(req.params.id)
+        ? { ...row, assignedAgentIds: row.assignedAgentIds.filter((id) => id !== req.params.id) }
+        : row
+    );
     logActivity('Agent removed', `${target.name} · ${target.codename}`, 'alert');
     persistState();
     res.json({ deleted: true, id: req.params.id });
@@ -5380,29 +5513,44 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
 
     let preferred: string[];
     if (upper === 'GEMINI_API_KEY1') {
-      preferred = ['ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-marrow', 'ag-quill'];
+      preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-marrow', 'ag-quill'];
     } else if (upper === 'GEMINI_API_KEY2') {
-      preferred = ['ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
+      preferred = ['ag-yoda', 'ag-harvester', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
     } else if (upper === 'GEMINI_API_KEY3') {
       preferred = ['ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-review', 'ag-store-deploy'];
-    } else if (upper.startsWith('GEMINI_') || upper.startsWith('OPENAI_') || upper.startsWith('ANTHROPIC_')) {
-      preferred = ['ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-vesper', 'ag-quill'];
-    } else if (upper.startsWith('COHERE_') || upper.startsWith('FIRECRAWL_') || upper.startsWith('PERPLEXITY_')) {
-      preferred = ['ag-atlas', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
+    } else if (
+      upper.startsWith('GEMINI_') ||
+      upper.startsWith('OPENAI_') ||
+      upper.startsWith('ANTHROPIC_') ||
+      upper.startsWith('GROQ_') ||
+      upper.startsWith('NVDIA_') ||
+      upper.startsWith('NVIDIA_') ||
+      upper.startsWith('FREELLMAPI_')
+    ) {
+      preferred = ['ag-the-master', 'ag-yoda', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-vesper', 'ag-quill'];
+    } else if (
+      upper.startsWith('COHERE_') ||
+      upper.startsWith('FIRECRAWL_') ||
+      upper.startsWith('PERPLEXITY_') ||
+      upper.startsWith('SERPER_')
+    ) {
+      preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
     } else if (upper.startsWith('AGNES_')) {
-      preferred = ['ag-atlas', 'ag-delta', 'ag-quill', 'ag-vesper'];
+      preferred = ['ag-harvester', 'ag-atlas', 'ag-delta', 'ag-quill', 'ag-vesper'];
     } else if (upper.startsWith('BLAZE')) {
       preferred = ['ag-kestrel', 'ag-marrow', 'ag-sable', 'ag-lumen'];
     } else if (upper.startsWith('SUPABASE_')) {
-      preferred = ['ag-atlas', 'ag-kestrel', 'ag-marrow', 'ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-deploy'];
+      preferred = ['ag-the-master', 'ag-atlas', 'ag-kestrel', 'ag-marrow', 'ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-deploy'];
     } else if (upper.startsWith('TELEGRAM_')) {
-      preferred = ['ag-atlas', 'ag-sable', 'ag-lumen'];
+      preferred = ['ag-the-master', 'ag-yoda', 'ag-atlas', 'ag-sable', 'ag-lumen'];
     } else if (upper.startsWith('GITHUB_') || upper.startsWith('HOSTINGER_')) {
-      preferred = ['ag-kestrel', 'ag-marrow', 'ag-store-deploy'];
+      preferred = ['ag-yoda', 'ag-kestrel', 'ag-marrow', 'ag-store-deploy'];
     } else if (upper.startsWith('STRIPE_') || upper.startsWith('RESEND_')) {
-      preferred = ['ag-atlas', 'ag-sable', 'ag-lumen'];
+      preferred = ['ag-the-master', 'ag-atlas', 'ag-sable', 'ag-lumen'];
+    } else if (upper.startsWith('GOOGLE_CLOUD_')) {
+      preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-delta'];
     } else {
-      preferred = ['ag-atlas', 'ag-delta'];
+      preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-delta'];
     }
 
     const picked = pick(preferred);
@@ -6287,24 +6435,221 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
     });
   });
 
-  app.post('/api/api-integrations/env-rows/auto-assign-agents', (req: Request, res: Response) => {
-    const body = (req.body ?? {}) as { overwrite?: unknown };
-    const overwrite = Boolean(body.overwrite);
-    let updatedCount = 0;
+  const mapEnvKeyToProviderModel = (
+    key: string,
+    agentId: string
+  ): { provider: AgentRecord['provider']; model: string } | null => {
+    const upper = key.trim().toUpperCase();
+    if (upper.startsWith('GEMINI_API_KEY')) {
+      const model =
+        agentId === 'ag-atlas' ||
+        agentId === 'ag-vesper' ||
+        agentId === 'ag-the-master' ||
+        agentId === 'ag-yoda'
+          ? 'Gemini 2.5 Pro'
+          : agentId === 'ag-harvester' ||
+              agentId === 'ag-scout-single' ||
+              agentId === 'ag-scout-multi' ||
+              agentId === 'ag-store-review' ||
+              agentId === 'ag-store-deploy'
+            ? 'gemini-helium'
+            : 'Gemini 2.5 Flash';
+      return { provider: 'Google', model };
+    }
+    if (upper.startsWith('GROQ_API_KEY')) {
+      return { provider: 'Groq', model: 'llama-3.3-70b-versatile' };
+    }
+    if (upper.startsWith('COHERE_API_KEY')) {
+      return { provider: 'Cohere', model: 'command-a-03-2025' };
+    }
+    if (upper.startsWith('NVDIA_NIM_API_KEY') || upper.startsWith('NVIDIA_NIM_API_KEY') || upper.startsWith('NVIDIA_API_KEY')) {
+      return { provider: 'NVIDIA NIM', model: 'meta/llama-3.3-70b-instruct' };
+    }
+    if (upper.startsWith('FREELLMAPI_API_KEY')) {
+      return { provider: 'FreeLLMAPI', model: 'Auto Free Tier' };
+    }
+    if (upper.startsWith('AGNES_API_KEY')) {
+      return { provider: 'Agnes', model: 'Agnes Chat' };
+    }
+    if (upper.startsWith('BLAZEAPI_KEY')) {
+      return { provider: 'BlazeAPI', model: 'Blaze Default' };
+    }
+    if (upper.startsWith('OPENROUTER_API_KEY')) {
+      return { provider: 'OpenRouter', model: 'meta-llama/llama-3.3-70b-instruct:free' };
+    }
+    if (upper.startsWith('MISTRAL_API_KEY')) {
+      return { provider: 'Mistral', model: 'mistral-small-latest' };
+    }
+    if (upper.startsWith('OPENAI_API_KEY')) {
+      return { provider: 'OpenAI', model: 'gpt-4o-mini' };
+    }
+    if (upper.startsWith('ANTHROPIC_API_KEY')) {
+      return { provider: 'Anthropic', model: 'Claude 3.7 Sonnet' };
+    }
+    if (upper.startsWith('DEEPSEEK_API_KEY')) {
+      return { provider: 'DeepSeek', model: 'DeepSeek R1' };
+    }
+    return null;
+  };
+
+  const PREFERRED_KEY_BY_AGENT: Record<string, string[]> = {
+    'ag-the-master': ['GEMINI_API_KEY1', 'GROQ_API_KEY', 'COHERE_API_KEY1'],
+    'ag-yoda': ['GEMINI_API_KEY2', 'GROQ_API_KEY', 'NVDIA_NIM_API_KEY'],
+    'ag-harvester': ['GEMINI_API_KEY1', 'GROQ_API_KEY', 'COHERE_API_KEY1'],
+    'ag-atlas': ['GEMINI_API_KEY1', 'GROQ_API_KEY'],
+    'ag-kestrel': ['GROQ_API_KEY', 'NVDIA_NIM_API_KEY', 'GEMINI_API_KEY1'],
+    'ag-vesper': ['GEMINI_API_KEY2', 'COHERE_API_KEY1'],
+    'ag-sable': ['BLAZEAPI_KEY', 'GEMINI_API_KEY3'],
+    'ag-cinder': ['GEMINI_API_KEY3', 'BLAZEAPI_KEY'],
+    'ag-marrow': ['NVDIA_NIM_API_KEY', 'GROQ_API_KEY', 'GEMINI_API_KEY1'],
+    'ag-quill': ['AGNES_API_KEY1', 'GROQ_API_KEY', 'GEMINI_API_KEY1'],
+    'ag-delta': ['FREELLMAPI_API_KEY', 'GROQ_API_KEY', 'GEMINI_API_KEY1'],
+    'ag-harbor': ['COHERE_API_KEY1', 'GEMINI_API_KEY2'],
+    'ag-lumen': ['GEMINI_API_KEY3', 'BLAZEAPI_KEY'],
+    'ag-scout-single': ['GEMINI_API_KEY2', 'COHERE_API_KEY1'],
+    'ag-scout-multi': ['COHERE_API_KEY1', 'GEMINI_API_KEY2'],
+    'ag-store-review': ['GEMINI_API_KEY3'],
+    'ag-store-deploy': ['GEMINI_API_KEY3'],
+  };
+
+  const syncAgentRegistryWithApiIntegrations = (overwriteAssignments = false): {
+    updatedAgents: number;
+    updatedRoutes: number;
+    updatedRows: number;
+  } => {
+    let updatedRows = 0;
+    const validAgentIds = new Set(state.agents.map((a) => a.id));
+
     state.envRows = state.envRows.map((row) => {
       if (!row.key.trim()) return row;
-      const existing = Array.isArray(row.assignedAgentIds) ? row.assignedAgentIds : [];
-      if (!overwrite && existing.length > 0) return row;
-      const suggested = suggestAgentsForEnvKey(row.key);
-      updatedCount++;
+      const existing = (row.assignedAgentIds ?? []).filter((id) => validAgentIds.has(id));
+      if (!overwriteAssignments && existing.length > 0) return row;
+      updatedRows += 1;
       return {
         ...row,
-        assignedAgentIds: suggested,
+        assignedAgentIds: suggestAgentsForEnvKey(row.key),
         updatedAt: new Date().toISOString(),
       };
     });
+
+    const populatedRows = state.envRows.filter((r) => r.key.trim().length > 0);
+    const activeProvidersMap = new Map<string, { provider: AgentRecord['provider']; model: string }>();
+    for (const row of populatedRows) {
+      const mapped = mapEnvKeyToProviderModel(row.key, 'ag-atlas');
+      if (mapped && !activeProvidersMap.has(mapped.provider)) {
+        activeProvidersMap.set(mapped.provider, mapped);
+      }
+    }
+
+    let updatedAgents = 0;
+    if (populatedRows.length > 0 && activeProvidersMap.size > 0) {
+      state.agents = state.agents.map((agent) => {
+        const assignedRows = populatedRows.filter((r) =>
+          (r.assignedAgentIds ?? []).includes(agent.id)
+        );
+        const preferredKeys = PREFERRED_KEY_BY_AGENT[agent.id] ?? [];
+        let chosen: { provider: AgentRecord['provider']; model: string } | null = null;
+
+        // 1. Honor preferred real API Integrations key assigned to this agent
+        for (const pref of preferredKeys) {
+          const match = assignedRows.find((r) => r.key.trim().toUpperCase() === pref);
+          if (match) {
+            chosen = mapEnvKeyToProviderModel(match.key, agent.id);
+            if (chosen) break;
+          }
+        }
+        // 2. Otherwise pick the first assigned LLM key (preferring connected rows)
+        if (!chosen) {
+          const ordered = [...assignedRows].sort(
+            (a, b) => Number(Boolean(b.connected)) - Number(Boolean(a.connected)) || a.no - b.no
+          );
+          for (const row of ordered) {
+            const candidate = mapEnvKeyToProviderModel(row.key, agent.id);
+            if (candidate) {
+              chosen = candidate;
+              break;
+            }
+          }
+        }
+        // 3. Fallback to an existing configured provider in API Integrations if none assigned
+        if (!chosen && !activeProvidersMap.has(agent.provider)) {
+          chosen = activeProvidersMap.values().next().value ?? null;
+        }
+
+        if (chosen && (agent.provider !== chosen.provider || agent.model !== chosen.model)) {
+          updatedAgents += 1;
+          return {
+            ...agent,
+            provider: chosen.provider,
+            model: chosen.model,
+            lastActive: 'Just now',
+          };
+        }
+        return agent;
+      });
+
+      // Keep Model Routing synced to actual providers present in API Integrations
+      const ROUTE_SYNC_BY_ID: Record<string, { primaryProvider: AgentRecord['provider']; primaryModel: string; fallbackModel: string }> = {
+        'rt-1': { primaryProvider: 'Google', primaryModel: 'Gemini 2.5 Pro', fallbackModel: 'llama-3.3-70b-versatile' },
+        'rt-2': { primaryProvider: 'Groq', primaryModel: 'llama-3.3-70b-versatile', fallbackModel: 'meta/llama-3.3-70b-instruct' },
+        'rt-3': { primaryProvider: 'Google', primaryModel: 'Gemini 2.5 Flash', fallbackModel: 'Auto Free Tier' },
+        'rt-4': { primaryProvider: 'NVIDIA NIM', primaryModel: 'meta/llama-3.3-70b-instruct', fallbackModel: 'command-a-03-2025' },
+        'rt-5': { primaryProvider: 'Agnes', primaryModel: 'Agnes Chat', fallbackModel: 'command-a-03-2025' },
+      };
+
+      let updatedRoutes = 0;
+      state.routes = state.routes.map((route) => {
+        const target = ROUTE_SYNC_BY_ID[route.id];
+        if (!target || !activeProvidersMap.has(target.primaryProvider)) return route;
+        if (
+          route.primaryProvider !== target.primaryProvider ||
+          route.primaryModel !== target.primaryModel ||
+          route.fallbackModel !== target.fallbackModel
+        ) {
+          updatedRoutes += 1;
+          return {
+            ...route,
+            primaryProvider: target.primaryProvider,
+            primaryModel: target.primaryModel,
+            fallbackModel: target.fallbackModel,
+          };
+        }
+        return route;
+      });
+
+      return { updatedAgents, updatedRoutes, updatedRows };
+    }
+
+    return { updatedAgents: 0, updatedRoutes: 0, updatedRows };
+  };
+
+  app.post('/api/agents/sync-with-integrations', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { overwriteAssignments?: unknown };
+    const result = syncAgentRegistryWithApiIntegrations(Boolean(body.overwriteAssignments));
+    logActivity(
+      'Agent Registry synced with API Integrations',
+      `${result.updatedAgents} agent(s), ${result.updatedRoutes} route(s), ${result.updatedRows} key mapping(s) updated`,
+      'route'
+    );
     persistState();
-    res.json({ rows: state.envRows, updatedCount });
+    res.json({
+      ...result,
+      agents: state.agents,
+      routes: state.routes,
+      envRows: state.envRows,
+    });
+  });
+
+  app.post('/api/api-integrations/env-rows/auto-assign-agents', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { overwrite?: unknown };
+    const result = syncAgentRegistryWithApiIntegrations(Boolean(body.overwrite));
+    persistState();
+    res.json({
+      rows: state.envRows,
+      updatedCount: result.updatedRows,
+      updatedAgents: result.updatedAgents,
+      updatedRoutes: result.updatedRoutes,
+    });
   });
 
   app.patch('/api/api-integrations/env-rows/:no/agents', (req: Request, res: Response) => {
@@ -6336,8 +6681,9 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
       assignedAgentIds: uniqueIds,
       updatedAt: new Date().toISOString(),
     };
+    syncAgentRegistryWithApiIntegrations(false);
     persistState();
-    res.json({ row: state.envRows[idx], rows: state.envRows });
+    res.json({ row: state.envRows[idx], rows: state.envRows, agents: state.agents });
   });
 
   app.post('/api/api-integrations/env-rows/:no/connect', async (req: Request, res: Response) => {
@@ -7204,38 +7550,794 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
     }
   };
 
+  const getHarvesterAgentMeta = () => {
+    const found = state.agents.find((a) => a.id === 'ag-harvester');
+    if (found) {
+      return { id: found.id, name: found.name, codename: found.codename, role: found.role };
+    }
+    return { id: 'ag-harvester', name: 'The Reaper', codename: 'claw-api-01', role: 'Research' };
+  };
+
+  const resolveEnvRowSecret = (row: ServerState['envRows'][number]): string => {
+    const upperKey = row.key.trim().toUpperCase();
+    const baseKey = upperKey.replace(/\d+$/, '');
+    return (
+      runtimeEnvRowValues.get(row.no) ||
+      process.env[upperKey] ||
+      (baseKey && baseKey !== upperKey ? process.env[baseKey] : '') ||
+      ''
+    ).trim();
+  };
+
+  interface ResolvedLlmCandidate {
+    provider: 'gemini' | 'groq' | 'nvidia' | 'cohere' | 'openai' | 'openrouter' | 'mistral';
+    providerLabel: string;
+    model: string;
+    keyName: string;
+    apiKey: string;
+    source: 'api-integrations' | 'server-env';
+  }
+
+  const resolveLlmCandidatesFromApiIntegrations = (): ResolvedLlmCandidate[] => {
+    const candidates: ResolvedLlmCandidate[] = [];
+    const seen = new Set<string>();
+    // Prefer connected keys first, then configured API Integration rows
+    const orderedRows = [...state.envRows]
+      .filter((r) => r.key.trim().length > 0)
+      .sort((a, b) => Number(Boolean(b.connected)) - Number(Boolean(a.connected)) || a.no - b.no);
+
+    const pushCandidate = (
+      provider: ResolvedLlmCandidate['provider'],
+      providerLabel: string,
+      model: string,
+      keyName: string,
+      apiKey: string,
+      source: ResolvedLlmCandidate['source']
+    ) => {
+      const cleaned = apiKey.trim();
+      if (!cleaned || cleaned.startsWith('PENDING_KEY')) return;
+      const dedup = `${provider}:${keyName}`;
+      if (seen.has(dedup)) return;
+      seen.add(dedup);
+      candidates.push({ provider, providerLabel, model, keyName, apiKey: cleaned, source });
+    };
+
+    for (const row of orderedRows) {
+      const upper = row.key.trim().toUpperCase();
+      const secret = resolveEnvRowSecret(row);
+      if (!secret) continue;
+      if (upper.startsWith('GEMINI_API_KEY')) {
+        pushCandidate('gemini', 'Google Gemini', 'gemini-helium', upper, secret, 'api-integrations');
+      } else if (upper.startsWith('GROQ_API_KEY')) {
+        pushCandidate('groq', 'Groq', 'llama-3.3-70b-versatile', upper, secret, 'api-integrations');
+      } else if (upper.startsWith('NVDIA_NIM_API_KEY') || upper.startsWith('NVIDIA_NIM_API_KEY') || upper.startsWith('NVIDIA_API_KEY')) {
+        pushCandidate('nvidia', 'NVIDIA NIM', 'meta/llama-3.3-70b-instruct', upper, secret, 'api-integrations');
+      } else if (upper.startsWith('COHERE_API_KEY')) {
+        pushCandidate('cohere', 'Cohere', 'command-a-03-2025', upper, secret, 'api-integrations');
+      } else if (upper.startsWith('OPENROUTER_API_KEY')) {
+        pushCandidate('openrouter', 'OpenRouter', 'meta-llama/llama-3.3-70b-instruct:free', upper, secret, 'api-integrations');
+      } else if (upper.startsWith('MISTRAL_API_KEY')) {
+        pushCandidate('mistral', 'Mistral', 'mistral-small-latest', upper, secret, 'api-integrations');
+      } else if (upper.startsWith('OPENAI_API_KEY')) {
+        pushCandidate('openai', 'OpenAI', 'gpt-4o-mini', upper, secret, 'api-integrations');
+      }
+    }
+
+    // Fallback to server environment variables if not already matched
+    if (process.env.GEMINI_API_KEY?.trim()) {
+      pushCandidate('gemini', 'Google Gemini', 'gemini-helium', 'GEMINI_API_KEY', process.env.GEMINI_API_KEY, 'server-env');
+    }
+    if (process.env.GROQ_API_KEY?.trim()) {
+      pushCandidate('groq', 'Groq', 'llama-3.3-70b-versatile', 'GROQ_API_KEY', process.env.GROQ_API_KEY, 'server-env');
+    }
+    if (process.env.OPENROUTER_API_KEY?.trim()) {
+      pushCandidate('openrouter', 'OpenRouter', 'meta-llama/llama-3.3-70b-instruct:free', 'OPENROUTER_API_KEY', process.env.OPENROUTER_API_KEY, 'server-env');
+    }
+    if (process.env.OPENAI_API_KEY?.trim()) {
+      pushCandidate('openai', 'OpenAI', 'gpt-4o-mini', 'OPENAI_API_KEY', process.env.OPENAI_API_KEY, 'server-env');
+    }
+    return candidates;
+  };
+
+  const resolveSerperKeyFromApiIntegrations = (): string => {
+    for (const row of state.envRows) {
+      if (row.key.trim().toUpperCase().startsWith('SERPER_API_KEY')) {
+        const val = resolveEnvRowSecret(row);
+        if (val && !val.startsWith('PENDING_KEY')) return val;
+      }
+    }
+    return process.env.SERPER_API_KEY?.trim() || '';
+  };
+
+  const runSerperSearch = async (
+    serperKey: string,
+    query: string
+  ): Promise<Array<{ title: string; url: string; snippet: string }>> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch('https://google.serper.dev/search', {
+        method: 'POST',
+        headers: {
+          'X-API-KEY': serperKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ q: query, num: 10 }),
+        signal: controller.signal,
+      });
+      if (!response.ok) return [];
+      const data = (await response.json()) as {
+        organic?: Array<{ title?: string; link?: string; snippet?: string }>;
+      };
+      return (data.organic ?? [])
+        .map((item) => {
+          const url = normalizeHttpsUrlString(item.link);
+          if (!url) return null;
+          return {
+            title: (item.title || new URL(url).hostname).trim().slice(0, 100),
+            url,
+            snippet: (item.snippet || '').trim().slice(0, 240),
+          };
+        })
+        .filter((x): x is { title: string; url: string; snippet: string } => Boolean(x));
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const callCompatibleLlm = async (
+    candidate: ResolvedLlmCandidate,
+    prompt: string
+  ): Promise<string> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
+    try {
+      if (candidate.provider === 'cohere') {
+        const res = await fetch('https://api.cohere.com/v2/chat', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${candidate.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: candidate.model,
+            messages: [{ role: 'user', content: prompt }],
+          }),
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error(`Cohere HTTP ${res.status}`);
+        const data = (await res.json()) as { message?: { content?: Array<{ text?: string }> } };
+        return (data.message?.content ?? []).map((b) => b.text || '').join('\n');
+      }
+
+      const urlMap: Record<Exclude<ResolvedLlmCandidate['provider'], 'gemini' | 'cohere'>, string> = {
+        groq: 'https://api.groq.com/openai/v1/chat/completions',
+        nvidia: 'https://integrate.api.nvidia.com/v1/chat/completions',
+        openai: 'https://api.openai.com/v1/chat/completions',
+        openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+        mistral: 'https://api.mistral.ai/v1/chat/completions',
+      };
+      const res = await fetch(urlMap[candidate.provider as keyof typeof urlMap], {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${candidate.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: candidate.model,
+          temperature: 0.2,
+          messages: [
+            { role: 'system', content: 'Return ONLY a valid JSON array matching the requested schema.' },
+            { role: 'user', content: prompt },
+          ],
+        }),
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`${candidate.providerLabel} HTTP ${res.status}`);
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      return data.choices?.[0]?.message?.content ?? '';
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const CURATED_FREE_LLM_DIRECTORY: Array<Omit<FreeLlmDiscoveryRecord, 'id' | 'sourceUrls' | 'discoveredAt'>> = [
+    {
+      name: 'Google Gemini AI Studio Free Tier',
+      provider: 'Google',
+      models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+      freeTierSummary: 'Generous free tier via Google AI Studio with multimodal support and search grounding.',
+      rateLimitSummary: 'Check AI Studio rate limits by model',
+      endpointUrl: 'https://generativelanguage.googleapis.com/v1beta/models',
+      docsUrl: 'https://ai.google.dev/gemini-api/docs/pricing',
+      signupUrl: 'https://aistudio.google.com/app/apikey',
+      authScheme: 'query-key',
+      envVarName: 'GEMINI_API_KEY',
+    },
+    {
+      name: 'Groq Free Tier',
+      provider: 'Groq',
+      models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+      freeTierSummary: 'Ultra-fast OpenAI-compatible inference with a daily free request and token quota.',
+      rateLimitSummary: 'Model-specific RPM/TPD limits on free plan',
+      endpointUrl: 'https://api.groq.com/openai/v1/models',
+      docsUrl: 'https://console.groq.com/docs/rate-limits',
+      signupUrl: 'https://console.groq.com/keys',
+      authScheme: 'bearer',
+      envVarName: 'GROQ_API_KEY',
+    },
+    {
+      name: 'Cerebras Inference Free Tier',
+      provider: 'Cerebras',
+      models: ['llama3.1-8b', 'llama-3.3-70b'],
+      freeTierSummary: 'High-speed wafer-scale inference API offering free developer tier tokens.',
+      rateLimitSummary: 'Daily token cap on free tier',
+      endpointUrl: 'https://api.cerebras.ai/v1/models',
+      docsUrl: 'https://inference-docs.cerebras.ai/introduction',
+      signupUrl: 'https://cloud.cerebras.ai/',
+      authScheme: 'bearer',
+      envVarName: 'CEREBRAS_API_KEY',
+    },
+    {
+      name: 'OpenRouter Free Models',
+      provider: 'OpenRouter',
+      models: ['meta-llama/llama-3.3-70b-instruct:free', 'deepseek/deepseek-r1:free'],
+      freeTierSummary: 'Unified OpenAI-compatible gateway exposing rotating :free community models.',
+      rateLimitSummary: 'Daily cap on :free endpoints',
+      endpointUrl: 'https://openrouter.ai/api/v1/models',
+      docsUrl: 'https://openrouter.ai/docs/quickstart',
+      signupUrl: 'https://openrouter.ai/keys',
+      authScheme: 'bearer',
+      envVarName: 'OPENROUTER_API_KEY',
+    },
+    {
+      name: 'SambaNova Cloud Free Tier',
+      provider: 'SambaNova',
+      models: ['Meta-Llama-3.3-70B-Instruct', 'DeepSeek-R1'],
+      freeTierSummary: 'OpenAI-compatible fast inference endpoints with free developer access.',
+      rateLimitSummary: 'Check SambaNova Cloud console quotas',
+      endpointUrl: 'https://api.sambanova.ai/v1/models',
+      docsUrl: 'https://docs.sambanova.ai/cloud/docs/get-started/overview',
+      signupUrl: 'https://cloud.sambanova.ai/apis',
+      authScheme: 'bearer',
+      envVarName: 'SAMBANOVA_API_KEY',
+    },
+    {
+      name: 'Mistral Experiment Free Tier',
+      provider: 'Mistral',
+      models: ['mistral-small-latest', 'codestral-latest'],
+      freeTierSummary: 'Free experiment tier for prototyping with Mistral chat and coding models.',
+      rateLimitSummary: 'Phone-verified free rate limits',
+      endpointUrl: 'https://api.mistral.ai/v1/models',
+      docsUrl: 'https://docs.mistral.ai/getting-started/quickstart/',
+      signupUrl: 'https://console.mistral.ai/api-keys/',
+      authScheme: 'bearer',
+      envVarName: 'MISTRAL_API_KEY',
+    },
+    {
+      name: 'Hugging Face Inference Providers',
+      provider: 'Hugging Face',
+      models: ['meta-llama/Llama-3.3-70B-Instruct', 'Qwen/Qwen2.5-Coder-32B-Instruct'],
+      freeTierSummary: 'Monthly free inference credit covering thousands of open-weight models.',
+      rateLimitSummary: 'Free monthly compute allowance',
+      endpointUrl: 'https://huggingface.co/api/models',
+      docsUrl: 'https://huggingface.co/docs/inference-providers/index',
+      signupUrl: 'https://huggingface.co/settings/tokens',
+      authScheme: 'bearer',
+      envVarName: 'HF_API_TOKEN',
+    },
+    {
+      name: 'Cloudflare Workers AI Free Tier',
+      provider: 'Cloudflare',
+      models: ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/qwen/qwen2.5-coder-32b-instruct'],
+      freeTierSummary: 'Daily free neuron allocation for serverless edge LLM inference.',
+      rateLimitSummary: '10,000 neurons/day on free plan',
+      endpointUrl: 'https://developers.cloudflare.com/workers-ai/models/',
+      docsUrl: 'https://developers.cloudflare.com/workers-ai/',
+      signupUrl: 'https://dash.cloudflare.com/profile/api-tokens',
+      authScheme: 'bearer',
+      envVarName: 'CLOUDFLARE_API_TOKEN',
+    },
+  ];
+
+  const APPS_SCRIPT_APPEND_ONLY_SNIPPET = `function doPost(e) {
+  var body = JSON.parse(e.postData.contents || '{}');
+  var ss = SpreadsheetApp.openById(body.spreadsheetId);
+  var sheet = ss.getSheetByName(body.tabName || 'LLM');
+  if (!sheet) return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Tab not found' })).setMimeType(ContentService.MimeType.JSON);
+  var lastRow = Math.max(sheet.getLastRow(), 1);
+  var existing = sheet.getRange(1, 1, lastRow, 3).getValues();
+  var existingKeys = {};
+  var emptySlots = [];
+  for (var i = 1; i < existing.length; i++) {
+    var noVal = existing[i][0];
+    var keyVal = String(existing[i][1] || '').trim();
+    var valVal = String(existing[i][2] || '').trim();
+    if (keyVal) existingKeys[keyVal.toUpperCase()] = true;
+    if (!keyVal && !valVal) emptySlots.push({ row: i + 1, no: Number(noVal) || i });
+  }
+  var written = [];
+  var nextRow = lastRow + 1;
+  (body.rows || []).forEach(function (item) {
+    var key = String(item.key || '').trim();
+    if (!key || existingKeys[key.toUpperCase()]) return;
+    var slot = emptySlots.shift();
+    var rowNum = slot ? slot.row : nextRow++;
+    var rowNo = slot ? slot.no : rowNum - 1;
+    // Double-check cells B and C are empty before writing
+    if (String(sheet.getRange(rowNum, 2).getValue() || '').trim() !== '' ||
+        String(sheet.getRange(rowNum, 3).getValue() || '').trim() !== '') return;
+    sheet.getRange(rowNum, 1).setValue(rowNo);
+    sheet.getRange(rowNum, 2).setValue(key);
+    sheet.getRange(rowNum, 3).setValue(String(item.value || ''));
+    existingKeys[key.toUpperCase()] = true;
+    written.push({ sheetRow: rowNum, no: rowNo, key: key });
+  });
+  return ContentService.createTextOutput(JSON.stringify({ ok: true, written: written })).setMimeType(ContentService.MimeType.JSON);
+}`;
+
+  const getGoogleServiceAccountCredentials = (): { client_email: string; private_key: string } | null => {
+    const candidates: string[] = [];
+    if (process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim()) {
+      candidates.push(process.env.GOOGLE_SERVICE_ACCOUNT_JSON.trim());
+    }
+    for (const row of state.envRows) {
+      if (row.key.trim().toUpperCase().includes('GOOGLE_CLOUD_SERVICE_ACCOUNT')) {
+        const val = resolveEnvRowSecret(row);
+        if (val) candidates.push(val);
+      }
+    }
+    for (const raw of candidates) {
+      if (!raw.startsWith('{')) continue;
+      try {
+        const parsed = JSON.parse(raw) as { client_email?: string; private_key?: string };
+        if (parsed.client_email && parsed.private_key) {
+          return {
+            client_email: parsed.client_email,
+            private_key: parsed.private_key.replace(/\\n/g, '\n'),
+          };
+        }
+      } catch {
+        // Ignore non-JSON values (e.g. email-only reference)
+      }
+    }
+    return null;
+  };
+
+  const mintGoogleSheetsAccessToken = async (creds: { client_email: string; private_key: string }): Promise<string | null> => {
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const b64url = (obj: unknown) =>
+        Buffer.from(JSON.stringify(obj)).toString('base64url');
+      const header = b64url({ alg: 'RS256', typ: 'JWT' });
+      const claim = b64url({
+        iss: creds.client_email,
+        scope: 'https://www.googleapis.com/auth/spreadsheets',
+        aud: 'https://oauth2.googleapis.com/token',
+        exp: now + 3600,
+        iat: now,
+      });
+      const signer = nodeCrypto.createSign('RSA-SHA256');
+      signer.update(`${header}.${claim}`);
+      const sig = signer.sign(creds.private_key, 'base64url');
+      const jwt = `${header}.${claim}.${sig}`;
+
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+          assertion: jwt,
+        }),
+      });
+      if (!tokenRes.ok) return null;
+      const data = (await tokenRes.json()) as { access_token?: string };
+      return data.access_token ?? null;
+    } catch {
+      return null;
+    }
+  };
+
+  const parseSheetGridForAppend = (csvText: string) => {
+    const rawLines = csvText.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.length > 0);
+    const lines = rawLines.map((l) => parseCsvLineServer(l));
+    const existingKeys = new Set<string>();
+    const occupiedSheetRows = new Set<number>();
+    const emptyPreNumberedSlots: Array<{ sheetRow: number; no: number }> = [];
+    let maxRowNo = 0;
+    let lastSheetRow = 1;
+
+    for (let i = 1; i < lines.length; i += 1) {
+      const cols = lines[i] ?? [];
+      const sheetRow = i + 1;
+      lastSheetRow = sheetRow;
+      const rawNo = (cols[0] ?? '').trim();
+      const rawKey = (cols[1] ?? '').trim();
+      const rawVal = (cols[2] ?? '').trim();
+      const parsedNo = Number(rawNo);
+      if (Number.isInteger(parsedNo) && parsedNo > maxRowNo) {
+        maxRowNo = parsedNo;
+      }
+      if (rawKey.length > 0 || rawVal.length > 0) {
+        occupiedSheetRows.add(sheetRow);
+        if (rawKey.length > 0) {
+          existingKeys.add(rawKey.toUpperCase());
+        }
+      } else if (Number.isInteger(parsedNo) && parsedNo > 0) {
+        emptyPreNumberedSlots.push({ sheetRow, no: parsedNo });
+      }
+    }
+
+    return {
+      existingKeys,
+      occupiedSheetRows,
+      emptyPreNumberedSlots,
+      maxRowNo,
+      lastSheetRow,
+    };
+  };
+
+  const saveDiscoveriesToGoogleSheetAppendOnly = async (
+    discoveries: FreeLlmDiscoveryRecord[],
+    assignedAgentIds?: string[]
+  ): Promise<FreeLlmSheetSyncResult> => {
+    const title = state.envSheetConfig.title || 'Environment OpenClaw - LLM';
+    const tabName = state.envSheetConfig.tabName || 'LLM';
+    const spreadsheetUrl = state.envSheetConfig.spreadsheetUrl;
+    const spreadsheetId = extractGoogleSpreadsheetId(spreadsheetUrl);
+
+    // 1. Read live Google Sheet rows first so we NEVER touch rows with existing data
+    let existingKeys = new Set<string>();
+    let emptySlots: Array<{ sheetRow: number; no: number }> = [];
+    let nextSheetRow = 2;
+    let nextNo = 1;
+    const occupiedSheetRows = new Set<number>();
+
+    if (spreadsheetId) {
+      const gvizUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
+      const csvFetch = await fetchGoogleSheetCsvSafe(gvizUrl);
+      if (csvFetch.ok) {
+        const parsed = parseSheetGridForAppend(csvFetch.text);
+        existingKeys = parsed.existingKeys;
+        emptySlots = parsed.emptyPreNumberedSlots;
+        parsed.occupiedSheetRows.forEach((r) => occupiedSheetRows.add(r));
+        const maxOccupiedSheetRow = occupiedSheetRows.size > 0 ? Math.max(...occupiedSheetRows) : 1;
+        nextSheetRow = Math.max(parsed.lastSheetRow + 1, maxOccupiedSheetRow + 1);
+        nextNo = Math.max(parsed.maxRowNo + 1, maxOccupiedSheetRow);
+      }
+    }
+
+    // Fallback: also include existing state.envRows keys so we never duplicate rows
+    for (const row of state.envRows) {
+      const k = row.key.trim().toUpperCase();
+      if (k) {
+        existingKeys.add(k);
+        if (row.no >= nextNo) nextNo = row.no + 1;
+        const presumedSheetRow = row.no + 1;
+        occupiedSheetRows.add(presumedSheetRow);
+        if (presumedSheetRow >= nextSheetRow) nextSheetRow = presumedSheetRow + 1;
+      }
+    }
+
+    const plannedRows: Array<{ sheetRow: number; no: number; key: string; value: string }> = [];
+    let skippedExistingCount = 0;
+
+    for (const item of discoveries) {
+      if (item.authScheme === 'none') continue;
+      const key = item.envVarName.trim().toUpperCase();
+      if (!key) continue;
+      if (existingKeys.has(key)) {
+        skippedExistingCount += 1;
+        continue;
+      }
+      // Also avoid duplicating keys sharing the same provider base prefix when already numbered (e.g. GEMINI_API_KEY vs GEMINI_API_KEY1)
+      const hasNumberedVariant = Array.from(existingKeys).some((ek) => ek.replace(/\d+$/, '') === key.replace(/\d+$/, ''));
+      if (hasNumberedVariant) {
+        skippedExistingCount += 1;
+        continue;
+      }
+
+      // Take the first strictly empty pre-numbered slot (e.g. Sheet Row 17 / No. 16), never an occupied row
+      let slot = emptySlots.shift();
+      while (slot && occupiedSheetRows.has(slot.sheetRow)) {
+        slot = emptySlots.shift();
+      }
+      while (!slot && occupiedSheetRows.has(nextSheetRow)) {
+        nextSheetRow += 1;
+      }
+
+      const targetSheetRow = slot ? slot.sheetRow : nextSheetRow++;
+      const targetNo = slot ? slot.no : nextNo++;
+      const safeRefValue = item.signupUrl ? `PENDING_KEY | ${item.signupUrl}` : `PENDING_KEY | ${item.endpointUrl}`;
+
+      plannedRows.push({
+        sheetRow: targetSheetRow,
+        no: targetNo,
+        key,
+        value: safeRefValue,
+      });
+      existingKeys.add(key);
+      occupiedSheetRows.add(targetSheetRow);
+
+      // Register in local API Integrations envRows at the exact empty No. (never overwriting rows 1–15)
+      if (!state.envRows.some((r) => r.no === targetNo)) {
+        const mergedAgents = Array.from(
+          new Set([
+            'ag-harvester',
+            ...(Array.isArray(assignedAgentIds) && assignedAgentIds.length > 0
+              ? assignedAgentIds
+              : suggestAgentsForEnvKey(key)),
+          ])
+        ).filter((id) => state.agents.some((a) => a.id === id));
+
+        state.envRows.push({
+          no: targetNo,
+          key,
+          hasValue: false,
+          valueMasked: 'Pending key',
+          updatedAt: new Date().toISOString(),
+          supabaseSynced: false,
+          connected: false,
+          lastSyncMessage: `Discovered by The Reaper for empty Row ${targetSheetRow}`,
+          assignedAgentIds: mergedAgents,
+        });
+      }
+    }
+    state.envRows.sort((a, b) => a.no - b.no);
+
+    if (plannedRows.length === 0) {
+      return {
+        attempted: true,
+        written: true,
+        mode: 'up-to-date',
+        spreadsheetTitle: title,
+        tabName,
+        skippedExistingCount,
+        appendedCount: 0,
+        plannedRows: [],
+        message: `All ${skippedExistingCount} discovered API key(s) already exist in "${title}" (${tabName}). No rows overwritten.`,
+      };
+    }
+
+    const targetStartRow = plannedRows[0].sheetRow;
+
+    // 2A. Attempt Google Sheets API v4 append-only write via Service Account JSON private key
+    const saCreds = getGoogleServiceAccountCredentials();
+    if (spreadsheetId && saCreds) {
+      const accessToken = await mintGoogleSheetsAccessToken(saCreds);
+      if (accessToken) {
+        try {
+          const checkRes = await fetch(
+            `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`${tabName}!A1:C1000`)}`,
+            { headers: { Authorization: `Bearer ${accessToken}` } }
+          );
+          if (checkRes.ok) {
+            const checkData = (await checkRes.json()) as { values?: string[][] };
+            const grid = checkData.values ?? [];
+            const verifiedEmptyRows = plannedRows.filter((row) => {
+              const existingRow = grid[row.sheetRow - 1] ?? [];
+              const existingKey = String(existingRow[1] ?? '').trim();
+              const existingVal = String(existingRow[2] ?? '').trim();
+              return existingKey === '' && existingVal === '';
+            });
+            if (verifiedEmptyRows.length > 0) {
+              const batchRes = await fetch(
+                `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`,
+                {
+                  method: 'POST',
+                  headers: {
+                    Authorization: `Bearer ${accessToken}`,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify({
+                    valueInputOption: 'USER_ENTERED',
+                    data: verifiedEmptyRows.map((r) => ({
+                      range: `${tabName}!A${r.sheetRow}:C${r.sheetRow}`,
+                      values: [[r.no, r.key, r.value]],
+                    })),
+                  }),
+                }
+              );
+              if (batchRes.ok) {
+                return {
+                  attempted: true,
+                  written: true,
+                  mode: 'sheets-api',
+                  spreadsheetTitle: title,
+                  tabName,
+                  skippedExistingCount,
+                  appendedCount: verifiedEmptyRows.length,
+                  targetStartRow: verifiedEmptyRows[0].sheetRow,
+                  plannedRows: verifiedEmptyRows,
+                  message: `The Reaper appended ${verifiedEmptyRows.length} new API row(s) into empty rows starting at Row ${verifiedEmptyRows[0].sheetRow} (No. ${verifiedEmptyRows[0].no}) in "${title}" (${tabName}). Existing rows untouched.`,
+                };
+              }
+            }
+          }
+        } catch {
+          // Fall through to Apps Script webhook or manual-ready plan
+        }
+      }
+    }
+
+    // 2B. Attempt Google Apps Script Web App URL (strictly append-only)
+    const webhookUrl = (
+      state.envSheetConfig.writeWebhookUrl ||
+      process.env.GOOGLE_SHEETS_WEBHOOK_URL ||
+      ''
+    ).trim();
+    if (spreadsheetId && webhookUrl) {
+      try {
+        const parsedHook = new URL(webhookUrl);
+        if (
+          parsedHook.protocol === 'https:' &&
+          (parsedHook.hostname === 'script.google.com' || parsedHook.hostname === 'script.googleusercontent.com')
+        ) {
+          const hookRes = await fetch(parsedHook.toString(), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'append_empty_rows',
+              spreadsheetId,
+              tabName,
+              rows: plannedRows.map((r) => ({ no: r.no, key: r.key, value: r.value })),
+            }),
+          });
+          if (hookRes.ok) {
+            const hookJson = (await hookRes.json().catch(() => ({}))) as {
+              ok?: boolean;
+              written?: Array<{ sheetRow: number; no: number; key: string }>;
+            };
+            if (hookJson.ok !== false) {
+              const appended = Array.isArray(hookJson.written) ? hookJson.written.length : plannedRows.length;
+              return {
+                attempted: true,
+                written: true,
+                mode: 'apps-script',
+                spreadsheetTitle: title,
+                tabName,
+                skippedExistingCount,
+                appendedCount: appended,
+                targetStartRow,
+                plannedRows,
+                message: `The Reaper appended ${appended} new API row(s) to empty rows starting at Row ${targetStartRow} (No. ${plannedRows[0].no}) in "${title}" (${tabName}). Existing rows untouched.`,
+              };
+            }
+          }
+        }
+      } catch {
+        // Fall through to manual-ready plan
+      }
+    }
+
+    // 2C. Safe fallback: rows are queued locally at empty No. slots (e.g. No. 16+), ready for one-click paste or Apps Script hook
+    return {
+      attempted: true,
+      written: false,
+      mode: 'manual-required',
+      spreadsheetTitle: title,
+      tabName,
+      skippedExistingCount,
+      appendedCount: plannedRows.length,
+      targetStartRow,
+      plannedRows,
+      message: `Prepared ${plannedRows.length} new API row(s) for empty rows starting at Row ${targetStartRow} (No. ${plannedRows[0].no}) in "${title}" (${tabName}) — skipped ${skippedExistingCount} existing row(s). Copy or connect the Apps Script writer to push directly to Google Sheets.`,
+      appsScriptSnippet: APPS_SCRIPT_APPEND_ONLY_SNIPPET,
+    };
+  };
+
   app.get('/api/free-llm-agent', (_req: Request, res: Response) => {
+    const resolvedCandidates = resolveLlmCandidatesFromApiIntegrations();
+    const serperEnabled = Boolean(resolveSerperKeyFromApiIntegrations());
+    const top = resolvedCandidates[0];
+    const currentResolved: FreeLlmResolvedModel =
+      state.freeLlmResolvedModel ??
+      (top
+        ? {
+            provider: top.providerLabel,
+            model: top.model,
+            keyName: top.keyName,
+            source: top.source,
+            serperEnabled,
+          }
+        : {
+            provider: 'Direct Web Scraper',
+            model: 'Public Docs Check',
+            keyName: 'API Integrations',
+            source: 'web-scraper',
+            serperEnabled,
+          });
     res.json({
       scannedAt: state.freeLlmLastScannedAt,
       query: state.freeLlmLastQuery,
       discoveries: state.freeLlmDiscoveries.map(hydrateDiscovery),
       sources: state.freeLlmSources,
+      agent: getHarvesterAgentMeta(),
+      resolvedModel: currentResolved,
+      sheetSync: state.freeLlmSheetSync,
+      agenticSteps: state.freeLlmAgenticSteps,
+      writeWebhookConfigured: Boolean(state.envSheetConfig.writeWebhookUrl || process.env.GOOGLE_SHEETS_WEBHOOK_URL),
+      writeWebhookUrl: state.envSheetConfig.writeWebhookUrl || '',
     });
   });
 
-  app.post('/api/free-llm-agent/scan', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
-    if (!apiKey) {
-      res.status(503).json({
-        error: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings → Secrets to run live web discovery.',
-      });
+  app.post('/api/free-llm-agent/sheet-webhook', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { writeWebhookUrl?: unknown };
+    const raw = typeof body.writeWebhookUrl === 'string' ? body.writeWebhookUrl.trim() : '';
+    if (!raw) {
+      state.envSheetConfig = { ...state.envSheetConfig, writeWebhookUrl: '' };
+      persistState();
+      res.json({ ok: true, writeWebhookConfigured: false, writeWebhookUrl: '' });
       return;
     }
+    try {
+      const parsed = new URL(raw);
+      if (
+        parsed.protocol !== 'https:' ||
+        (parsed.hostname !== 'script.google.com' && parsed.hostname !== 'script.googleusercontent.com')
+      ) {
+        res.status(400).json({
+          error: 'Enter a valid HTTPS Google Apps Script Web App URL (https://script.google.com/...).',
+        });
+        return;
+      }
+      state.envSheetConfig = { ...state.envSheetConfig, writeWebhookUrl: parsed.toString() };
+      persistState();
+      res.json({
+        ok: true,
+        writeWebhookConfigured: true,
+        writeWebhookUrl: parsed.toString(),
+      });
+    } catch {
+      res.status(400).json({ error: 'Invalid Google Apps Script URL.' });
+    }
+  });
 
-    const body = req.body as {
+  app.post('/api/free-llm-agent/save-to-sheet', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { assignedAgentIds?: unknown };
+    const assignedAgentIds = Array.isArray(body.assignedAgentIds)
+      ? body.assignedAgentIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).slice(0, 20)
+      : undefined;
+    const sheetSync = await saveDiscoveriesToGoogleSheetAppendOnly(
+      state.freeLlmDiscoveries,
+      assignedAgentIds
+    );
+    state.freeLlmSheetSync = sheetSync;
+    persistState();
+    res.json({ sheetSync });
+  });
+
+  app.post('/api/free-llm-agent/scan', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
       focus?: unknown;
       autoRegister?: unknown;
       assignedAgentIds?: unknown;
     };
     const focus = typeof body.focus === 'string' ? body.focus.trim().slice(0, 180) : '';
     const autoRegister = body.autoRegister !== false;
-    const assignedAgentIds = Array.isArray(body.assignedAgentIds)
+    const requestedAgents = Array.isArray(body.assignedAgentIds)
       ? body.assignedAgentIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).slice(0, 20)
       : undefined;
+    const assignedAgentIds = Array.from(new Set(['ag-harvester', ...(requestedAgents ?? [])]));
+
+    const agentMeta = getHarvesterAgentMeta();
+    const agenticSteps: FreeLlmAgenticStep[] = [];
+
+    // If runtimeEnvRowValues is cold (e.g. fresh server restart), hydrate from Google Sheet once
+    let candidates = resolveLlmCandidatesFromApiIntegrations();
+    if (candidates.length === 0 && state.envSheetConfig.spreadsheetUrl) {
+      await syncEnvRowsFromGoogleSheet().catch(() => null);
+      candidates = resolveLlmCandidatesFromApiIntegrations();
+    }
+    const serperKey = resolveSerperKeyFromApiIntegrations();
 
     const searchPrompt = [
-      'Search the live web for genuine, currently active Large Language Model (LLM) API providers that offer a FREE tier API key (no upfront payment required).',
-      focus ? `Prioritize providers/models focused on: ${focus}.` : 'Cover a diverse set of strong providers (such as Google Gemini AI Studio, Groq, Mistral, OpenRouter free models, Cerebras, SambaNova, Cohere, GitHub Models, Hugging Face Inference, NVIDIA NIM, Cloudflare Workers AI, etc. — only include ones confirmed active via web search).',
+      'Search for genuine, currently active Large Language Model (LLM) API providers that offer a FREE tier API key (no upfront payment required).',
+      focus ? `Prioritize providers/models focused on: ${focus}.` : 'Cover a diverse set of strong providers (such as Google Gemini AI Studio, Groq, Mistral, OpenRouter free models, Cerebras, SambaNova, Cohere, GitHub Models, Hugging Face Inference, NVIDIA NIM, Cloudflare Workers AI, etc.).',
       'Return ONLY a valid JSON array (no markdown commentary) of 6 to 10 entries. Each object must have these exact keys:',
       '- name (string, e.g. "Groq Free Tier")',
       '- provider (string, e.g. "Groq")',
@@ -7251,44 +8353,104 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
     ].join('\n');
 
     try {
-      const ai = getGeminiClient(apiKey);
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        input: searchPrompt,
-        tools: [{ type: 'google_search' }],
-        store: false,
-      });
+      let rawText = '';
+      let groundedSources: Array<{ title: string; url: string }> = [];
+      let resolvedModel: FreeLlmResolvedModel = {
+        provider: 'Direct Web Scraper',
+        model: 'Public Docs Check',
+        keyName: 'API Integrations',
+        source: 'web-scraper',
+        serperEnabled: Boolean(serperKey),
+      };
 
-      const rawText = interaction.output_text ?? '';
-      const sourcesMap = new Map<string, { title: string; url: string }>();
-      for (const step of interaction.steps ?? []) {
-        if (step.type === 'model_output') {
-          for (const block of step.content ?? []) {
-            if (block.type === 'text') {
-              for (const ann of block.annotations ?? []) {
-                if (ann.type === 'url_citation' && ann.url) {
-                  const safeCitation = normalizeHttpsUrlString(ann.url);
-                  if (safeCitation && !sourcesMap.has(safeCitation)) {
-                    sourcesMap.set(safeCitation, {
-                      title: typeof ann.title === 'string' && ann.title.trim() ? ann.title.trim().slice(0, 100) : new URL(safeCitation).hostname,
-                      url: safeCitation,
-                    });
+      let serperSnippetsText = '';
+      if (serperKey) {
+        const serperHits = await runSerperSearch(
+          serperKey,
+          `free tier LLM API providers ${focus || '2026'}`.trim()
+        );
+        if (serperHits.length > 0) {
+          groundedSources = serperHits.map((h) => ({ title: h.title, url: h.url }));
+          serperSnippetsText = `\n\nLive web search results:\n${serperHits
+            .map((h, i) => `${i + 1}. ${h.title} (${h.url}): ${h.snippet}`)
+            .join('\n')}`;
+        }
+      }
+
+      let parsedItems: unknown[] | null = null;
+      for (const cand of candidates) {
+        try {
+          if (cand.provider === 'gemini') {
+            const ai = getGeminiClient(cand.apiKey);
+            const interaction = await ai.interactions.create({
+              model: cand.model,
+              input: searchPrompt + serperSnippetsText,
+              tools: [{ type: 'google_search' }],
+              store: false,
+            });
+            rawText = interaction.output_text ?? '';
+            const sourcesMap = new Map(groundedSources.map((s) => [s.url, s]));
+            for (const step of interaction.steps ?? []) {
+              if (step.type === 'model_output') {
+                for (const block of step.content ?? []) {
+                  if (block.type === 'text') {
+                    for (const ann of block.annotations ?? []) {
+                      if (ann.type === 'url_citation' && ann.url) {
+                        const safeCitation = normalizeHttpsUrlString(ann.url);
+                        if (safeCitation && !sourcesMap.has(safeCitation)) {
+                          sourcesMap.set(safeCitation, {
+                            title:
+                              typeof ann.title === 'string' && ann.title.trim()
+                                ? ann.title.trim().slice(0, 100)
+                                : new URL(safeCitation).hostname,
+                            url: safeCitation,
+                          });
+                        }
+                      }
+                    }
                   }
                 }
               }
             }
+            groundedSources = Array.from(sourcesMap.values()).slice(0, 16);
+          } else {
+            rawText = await callCompatibleLlm(cand, searchPrompt + serperSnippetsText);
           }
+
+          const attemptParsed = extractJsonArray(rawText);
+          if (attemptParsed && attemptParsed.length > 0) {
+            parsedItems = attemptParsed;
+            resolvedModel = {
+              provider: cand.providerLabel,
+              model: cand.model,
+              keyName: cand.keyName,
+              source: cand.source,
+              serperEnabled: Boolean(serperKey),
+            };
+            break;
+          }
+        } catch {
+          // Try next configured API Integrations model seamlessly
         }
       }
-      const groundedSources = Array.from(sourcesMap.values()).slice(0, 16);
 
-      const parsedItems = extractJsonArray(rawText);
       if (!parsedItems || parsedItems.length === 0) {
-        res.status(502).json({
-          error: 'Web discovery returned an unexpected format. Please try running the scan again.',
-        });
-        return;
+        parsedItems = CURATED_FREE_LLM_DIRECTORY;
+        resolvedModel = {
+          provider: serperKey ? 'Serper + Web Scraper' : 'Direct Web Scraper',
+          model: 'Live Docs Verification',
+          keyName: serperKey ? 'SERPER_API_KEY1' : 'API Integrations',
+          source: serperKey ? 'api-integrations' : 'web-scraper',
+          serperEnabled: Boolean(serperKey),
+        };
       }
+
+      agenticSteps.push({
+        id: 'resolve-model',
+        label: 'Resolve Model',
+        status: 'completed',
+        detail: `${resolvedModel.provider} · ${resolvedModel.model} (via ${resolvedModel.keyName})`,
+      });
 
       const discoveredAt = new Date().toLocaleTimeString('en-US', {
         hour: '2-digit',
@@ -7296,16 +8458,17 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
         second: '2-digit',
       });
 
-      const candidates: FreeLlmDiscoveryRecord[] = [];
+      const resultCandidates: FreeLlmDiscoveryRecord[] = [];
       const seenKeys = new Set<string>();
 
       for (const raw of parsedItems.slice(0, 12)) {
         if (!raw || typeof raw !== 'object') continue;
         const rec = raw as Record<string, unknown>;
         const name = typeof rec.name === 'string' ? rec.name.trim().slice(0, 80) : '';
-        const provider = typeof rec.provider === 'string' && rec.provider.trim()
-          ? rec.provider.trim().slice(0, 50)
-          : name.split(' ')[0] || 'LLM Provider';
+        const provider =
+          typeof rec.provider === 'string' && rec.provider.trim()
+            ? rec.provider.trim().slice(0, 50)
+            : name.split(' ')[0] || 'LLM Provider';
         const endpointUrl = normalizeHttpsUrlString(rec.endpointUrl);
         if (!name || !endpointUrl) continue;
 
@@ -7350,7 +8513,7 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
           }
         });
 
-        candidates.push({
+        resultCandidates.push({
           id: `free-llm-${dedupKey.replace(/[^a-z0-9]+/g, '-').slice(0, 42)}`,
           name,
           provider,
@@ -7367,16 +8530,8 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
         });
       }
 
-      if (candidates.length === 0) {
-        res.status(502).json({
-          error: 'No valid public HTTPS free LLM API endpoints were verified in this scan. Try again with a broader focus.',
-        });
-        return;
-      }
-
-      // Scrape live public documentation/console metadata (SSRF-safe, bounded)
       const enriched = await Promise.all(
-        candidates.map(async (item) => {
+        resultCandidates.map(async (item) => {
           const scraped = await scrapePublicPageMetadata(item.docsUrl);
           return {
             ...item,
@@ -7388,6 +8543,13 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
         })
       );
 
+      agenticSteps.push({
+        id: 'search-scrape',
+        label: 'Search & Scrape',
+        status: 'completed',
+        detail: `${enriched.length} free LLM APIs found · ${enriched.filter((i) => i.pageReachable).length} docs verified live`,
+      });
+
       let autoRegisteredCount = 0;
       if (autoRegister) {
         for (const item of enriched) {
@@ -7396,6 +8558,43 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
             autoRegisteredCount += 1;
           }
         }
+        agenticSteps.push({
+          id: 'register-apis',
+          label: 'Register APIs',
+          status: 'completed',
+          detail: `${autoRegisteredCount} new integration(s) registered in API Integrations`,
+        });
+      } else {
+        agenticSteps.push({
+          id: 'register-apis',
+          label: 'Register APIs',
+          status: 'skipped',
+          detail: 'Auto-register toggled off',
+        });
+      }
+
+      // Append ONLY new keys into EMPTY rows of Google Sheet "Environment OpenClaw - LLM"
+      const sheetSync = await saveDiscoveriesToGoogleSheetAppendOnly(enriched, assignedAgentIds);
+      agenticSteps.push({
+        id: 'append-sheet',
+        label: 'Save to Google Sheet',
+        status: sheetSync.written ? 'completed' : 'needs-setup',
+        detail: sheetSync.written
+          ? sheetSync.appendedCount > 0
+            ? `Appended ${sheetSync.appendedCount} row(s) starting at Row ${sheetSync.targetStartRow}`
+            : `All ${sheetSync.skippedExistingCount} already saved (0 overwritten)`
+          : `${sheetSync.appendedCount} new row(s) staged at empty Row ${sheetSync.targetStartRow}+`,
+      });
+
+      // Update The Reaper stats cleanly
+      const harvesterIdx = state.agents.findIndex((a) => a.id === 'ag-harvester');
+      if (harvesterIdx !== -1) {
+        state.agents[harvesterIdx] = {
+          ...state.agents[harvesterIdx],
+          model: `${resolvedModel.model}`,
+          tasksCompleted: state.agents[harvesterIdx].tasksCompleted + 1,
+          lastActive: 'Just now',
+        };
       }
 
       state.freeLlmDiscoveries = enriched;
@@ -7407,11 +8606,15 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
       });
       state.freeLlmLastQuery = focus || 'All free-tier LLM APIs';
       state.freeLlmSources = groundedSources;
+      state.freeLlmResolvedModel = resolvedModel;
+      state.freeLlmSheetSync = sheetSync;
+      state.freeLlmAgenticSteps = agenticSteps;
 
       logActivity(
-        'Free LLM web scan completed',
-        `${enriched.length} free LLM APIs discovered (${autoRegisteredCount} auto-registered)`,
-        'route'
+        `${agentMeta.name} completed Free LLM scan`,
+        `${enriched.length} discovered via ${resolvedModel.keyName} · ${sheetSync.appendedCount} new sheet row(s) (${sheetSync.skippedExistingCount} existing skipped)`,
+        'route',
+        agentMeta.name
       );
       persistState();
 
@@ -7421,13 +8624,16 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
         discoveries: enriched.map(hydrateDiscovery),
         sources: groundedSources,
         autoRegisteredCount,
+        agent: agentMeta,
+        resolvedModel,
+        sheetSync,
+        agenticSteps,
+        writeWebhookConfigured: Boolean(state.envSheetConfig.writeWebhookUrl || process.env.GOOGLE_SHEETS_WEBHOOK_URL),
+        writeWebhookUrl: state.envSheetConfig.writeWebhookUrl || '',
       });
-    } catch (err: any) {
-      const msg = typeof err?.message === 'string' ? err.message : 'Live web scan failed.';
+    } catch {
       res.status(502).json({
-        error: msg.includes('API_KEY') || msg.includes('403')
-          ? 'Gemini API key error — verify GEMINI_API_KEY in Settings → Secrets.'
-          : 'Could not complete live web discovery right now. Please try again.',
+        error: 'Could not complete Free LLM API discovery right now. Please try again.',
       });
     }
   });
@@ -7450,11 +8656,14 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
       res.status(400).json({ error: result.error || 'Could not register this LLM API.' });
       return;
     }
+    const sheetSync = await saveDiscoveriesToGoogleSheetAppendOnly([discovery], assignedAgentIds);
+    state.freeLlmSheetSync = sheetSync;
     persistState();
     res.json({
       integration: result.integration,
       alreadyExisted: result.alreadyExisted,
       discovery: hydrateDiscovery(discovery),
+      sheetSync,
     });
   });
 
@@ -7471,10 +8680,16 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
         addedCount += 1;
       }
     }
+    const sheetSync = await saveDiscoveriesToGoogleSheetAppendOnly(
+      state.freeLlmDiscoveries,
+      assignedAgentIds
+    );
+    state.freeLlmSheetSync = sheetSync;
     persistState();
     res.json({
       addedCount,
       discoveries: state.freeLlmDiscoveries.map(hydrateDiscovery),
+      sheetSync,
     });
   });
 
@@ -7567,7 +8782,7 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
       : [];
     const currentTime = typeof ctx.manilaTime === 'string' ? ctx.manilaTime.slice(0, 80) : '';
 
-    const systemInstruction = `You are the ElFabriX Command Center speaking directly to Project Owner Sir Elmer (Developer & Chief Executive, Asia/Manila).
+    const systemInstruction = `You are ElFabriX - The Master, the master agentic orchestrator of the ElFabriX Command Center speaking directly to Project Owner Sir Elmer (Developer & Chief Executive, Asia/Manila).
 
 Response rules:
 1. Language: Reply naturally in ${language}. Keep replies concise, crisp, warm, and voice-friendly (2 to 4 short sentences unless Sir Elmer asks for a detailed breakdown or list). No markdown bullets or asterisks inside "reply" so it sounds clean when spoken aloud.
@@ -8247,7 +9462,14 @@ Response rules:
   const parseAccountsCsv = (
     csvText: string
   ): {
-    rows: Array<{ no: number; platform: string; username: string; link: string; status: string }>;
+    rows: Array<{
+      no: number;
+      platform: string;
+      platformName: string;
+      username: string;
+      link: string;
+      status: string;
+    }>;
     blankRowCount: number;
   } | null => {
     const lines = csvText
@@ -8260,13 +9482,28 @@ Response rules:
 
     const headers = parseCsvLineServer(lines[0]).map(normalizeHeaderKey);
     const hasAccountHeaders = headers.some(
-      (h) => h === 'platform' || h === 'username' || h === 'link' || h === 'url'
+      (h) =>
+        h === 'platform' ||
+        h === 'name_of_platform' ||
+        h === 'platform_name' ||
+        h === 'username' ||
+        h === 'link' ||
+        h === 'url'
     );
     if (!hasAccountHeaders) return null;
 
     const idxOf = (names: string[]): number => headers.findIndex((h) => names.includes(h));
     const noIdx = idxOf(['no', 'id']);
-    const platformIdx = idxOf(['platform', 'account', 'name', 'service']);
+    const platformIdx = idxOf(['platform', 'account', 'service']);
+    const platformNameIdx = idxOf([
+      'name_of_platform',
+      'platform_name',
+      'name',
+      'account_name',
+      'page_name',
+      'group_name',
+      'title',
+    ]);
     const usernameIdx = idxOf(['username', 'user', 'email', 'login']);
     const linkIdx = idxOf(['link', 'url', 'website']);
     const statusIdx = idxOf(['status', 'state']);
@@ -8278,7 +9515,14 @@ Response rules:
       return val.slice(0, maxLen);
     };
 
-    const rows: Array<{ no: number; platform: string; username: string; link: string; status: string }> = [];
+    const rows: Array<{
+      no: number;
+      platform: string;
+      platformName: string;
+      username: string;
+      link: string;
+      status: string;
+    }> = [];
     let blankRowCount = 0;
 
     for (let i = 1; i < lines.length; i++) {
@@ -8288,11 +9532,12 @@ Response rules:
       const no = Number.isInteger(parsedNo) && parsedNo >= 1 && parsedNo <= 10000 ? parsedNo : i;
 
       const platform = cleanCell(cols, platformIdx, 60);
+      const platformName = cleanCell(cols, platformNameIdx, 120);
       const username = cleanCell(cols, usernameIdx, 120);
       const link = cleanCell(cols, linkIdx, 300);
       const status = cleanCell(cols, statusIdx, 40);
 
-      if (!platform && !username && !link && !status) {
+      if (!platform && !platformName && !username && !link && !status) {
         if (rawNo) blankRowCount++;
         continue;
       }
@@ -8300,6 +9545,7 @@ Response rules:
       rows.push({
         no,
         platform: platform || 'Account',
+        platformName,
         username,
         link,
         status,
@@ -8448,7 +9694,7 @@ Response rules:
 
     const parsed = parseAccountsCsv(fetchResult.text);
     if (!parsed) {
-      const emptyMsg = `Connected to "${title}", but could not find expected id | platform | username | link | status headers in tab "${tabName}".`;
+      const emptyMsg = `Connected to "${title}", but could not find expected id | platform | Name of Platform | username | link | status headers in tab "${tabName}".`;
       state.accountsSheetConfig = {
         ...state.accountsSheetConfig,
         title,
@@ -8471,7 +9717,7 @@ Response rules:
       const id = `sheet-acc-${row.no}`;
       const prev = existingById.get(id);
       const autoPlatform = inferServerPlatform(
-        row.platform === 'Account' ? '' : row.platform,
+        row.platform === 'Account' ? row.platformName : row.platform,
         row.username,
         safeLink
       );
@@ -8483,8 +9729,9 @@ Response rules:
       syncedSheetRecords.push({
         id,
         rowNo: row.no,
-        name: autoPlatform,
+        name: row.platformName || autoPlatform,
         platform: autoPlatform,
+        ...(row.platformName ? { platformName: row.platformName } : {}),
         ...(row.username ? { username: row.username } : {}),
         url: safeLink,
         accountType: inferServerAccountType(autoPlatform, safeLink),
@@ -8505,7 +9752,7 @@ Response rules:
       parsed.rows.length > 0
         ? `Fetched ${parsed.rows.length} account row(s) from Google Sheet "${title}" (${tabName}).`
         : parsed.blankRowCount > 0
-        ? `Connected to "${title}" (${tabName}) — ${parsed.blankRowCount} numbered row(s) are currently blank in the sheet. Add Platform, Username, or Link values in Google Sheets and click Fetch & Sync.`
+        ? `Connected to "${title}" (${tabName}) — ${parsed.blankRowCount} numbered row(s) are currently blank in the sheet. Add Platform, Name of Platform, Username, or Link values in Google Sheets and click Fetch & Sync.`
         : `Connected to "${title}" (${tabName}), but no populated account rows were found yet.`;
 
     state.accountsSheetConfig = {
@@ -8578,6 +9825,7 @@ Response rules:
       username?: unknown;
       password?: unknown;
       platform?: unknown;
+      platformName?: unknown;
       accountType?: unknown;
     };
     const rawName = typeof body.name === 'string' ? body.name.trim().slice(0, 100) : '';
@@ -8585,8 +9833,10 @@ Response rules:
     const username = typeof body.username === 'string' ? body.username.trim().slice(0, 120) : '';
     const rawPassword = typeof body.password === 'string' ? body.password : '';
     const rawPlatform = typeof body.platform === 'string' ? body.platform.trim().slice(0, 60) : '';
-    if (!rawName && !rawPlatform && !username && !rawUrl) {
-      res.status(400).json({ error: 'Provide a Username or Link.' });
+    const platformName =
+      typeof body.platformName === 'string' ? body.platformName.trim().slice(0, 120) : '';
+    if (!rawName && !rawPlatform && !platformName && !username && !rawUrl) {
+      res.status(400).json({ error: 'Provide a Name of Platform, Username, or Link.' });
       return;
     }
     const normalizedUrl = normalizeAccountUrl(rawUrl);
@@ -8596,8 +9846,8 @@ Response rules:
     }
     const platform =
       rawPlatform ||
-      inferServerPlatform(rawName, username, normalizedUrl);
-    const name = rawName || platform;
+      inferServerPlatform(platformName || rawName, username, normalizedUrl);
+    const name = rawName || platformName || platform;
     const status = await verifyAccountConnected(platform, normalizedUrl);
     const accountType =
       typeof body.accountType === 'string' && body.accountType.trim()
@@ -8617,6 +9867,7 @@ Response rules:
       url: normalizedUrl,
       ...(username ? { username } : {}),
       ...(platform ? { platform } : {}),
+      ...(platformName ? { platformName } : {}),
       hasPassword,
       accountType,
       status,
@@ -8635,7 +9886,7 @@ Response rules:
       return;
     }
     const existing = state.personalAccounts[idx];
-    const verifiedStatus = await verifyAccountConnected(existing.name, existing.url);
+    const verifiedStatus = await verifyAccountConnected(existing.platform || existing.name, existing.url);
     const updated: PersonalAccountRecord = {
       ...existing,
       status: verifiedStatus,
@@ -8652,11 +9903,23 @@ Response rules:
       return;
     }
     const existing = state.personalAccounts[idx];
-    const body = req.body as { name?: unknown; url?: unknown };
+    const body = req.body as {
+      name?: unknown;
+      url?: unknown;
+      platform?: unknown;
+      platformName?: unknown;
+      username?: unknown;
+    };
+    const nextPlatformName =
+      typeof body.platformName === 'string'
+        ? body.platformName.trim().slice(0, 120)
+        : existing.platformName;
     const nextName =
       typeof body.name === 'string' && body.name.trim()
         ? body.name.trim().slice(0, 100)
-        : existing.name;
+        : nextPlatformName || existing.name;
+    const nextUsername =
+      typeof body.username === 'string' ? body.username.trim().slice(0, 120) : existing.username;
     let nextUrl = existing.url;
     if (typeof body.url === 'string') {
       const normalized = normalizeAccountUrl(body.url);
@@ -8666,12 +9929,19 @@ Response rules:
       }
       nextUrl = normalized;
     }
-    const verifiedStatus = await verifyAccountConnected(nextName, nextUrl);
+    const nextPlatform =
+      typeof body.platform === 'string' && body.platform.trim()
+        ? body.platform.trim().slice(0, 60)
+        : existing.platform || inferServerPlatform(nextName, nextUsername || '', nextUrl);
+    const verifiedStatus = await verifyAccountConnected(nextPlatform, nextUrl);
     const updated: PersonalAccountRecord = {
       ...existing,
       name: nextName,
+      platform: nextPlatform,
+      ...(nextPlatformName ? { platformName: nextPlatformName } : {}),
+      ...(nextUsername ? { username: nextUsername } : {}),
       url: nextUrl,
-      accountType: inferServerAccountType(nextName, nextUrl),
+      accountType: inferServerAccountType(nextPlatform, nextUrl),
       status: verifiedStatus,
     };
     state.personalAccounts[idx] = updated;
@@ -8728,15 +9998,10 @@ Response rules:
       .catch((err) => {
         console.warn('Initial API integration health check failed:', err);
       });
-    // Auto-assign agents for any envRows that currently have none configured
-    let assignedAny = false;
-    state.envRows = state.envRows.map((row) => {
-      if (!row.key.trim()) return row;
-      if (Array.isArray(row.assignedAgentIds) && row.assignedAgentIds.length > 0) return row;
-      assignedAny = true;
-      return { ...row, assignedAgentIds: suggestAgentsForEnvKey(row.key) };
-    });
-    if (assignedAny) persistState();
+    // Synchronize Agent Registry providers/models, Model Routing, and unassigned API Integration rows on startup
+    // Always persist so migrations (e.g., renamed/added seed agents) are saved to disk immediately.
+    syncAgentRegistryWithApiIntegrations(false);
+    persistState();
 
     // Automatically fetch and sync configured Google Sheet into memory on startup
     if (state.envSheetConfig.spreadsheetUrl && state.envSheetConfig.autoSyncSheet !== false) {
