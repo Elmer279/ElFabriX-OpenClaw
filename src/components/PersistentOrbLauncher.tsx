@@ -25,7 +25,9 @@ import {
   loadSavedVoiceLanguage,
   loadSavedVoiceName,
   pickRecorderMimeType,
+  playOrbAudioBlob,
   transcribeOrbAudioBlob,
+  unlockOrbAudio,
 } from '../utils/orbVoice';
 
 interface PersistentOrbLauncherProps {
@@ -76,6 +78,8 @@ export function PersistentOrbLauncher({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, phase, liveTranscript]);
 
+  const activeAudioStopRef = useRef<(() => void) | null>(null);
+
   const stopAudioPlayback = () => {
     if (audioPlayerRef.current) {
       audioPlayerRef.current.pause();
@@ -84,6 +88,10 @@ export function PersistentOrbLauncher({
     if (audioUrlRef.current) {
       URL.revokeObjectURL(audioUrlRef.current);
       audioUrlRef.current = null;
+    }
+    if (activeAudioStopRef.current) {
+      activeAudioStopRef.current();
+      activeAudioStopRef.current = null;
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
@@ -162,6 +170,7 @@ export function PersistentOrbLauncher({
   const speakReply = async (text: string, forceSpeak = false) => {
     const clean = text.trim();
     if (!clean || (!forceSpeak && isMuted)) return;
+    if (forceSpeak) unlockOrbAudio();
     stopAudioPlayback();
     setPhase('speaking');
     try {
@@ -170,21 +179,26 @@ export function PersistentOrbLauncher({
         speakWithBrowserFallback(clean);
         return;
       }
-      const url = URL.createObjectURL(result.blob);
-      audioUrlRef.current = url;
-      const audio = new Audio(url);
-      audio.playbackRate = loadSavedSpeechRate();
-      audioPlayerRef.current = audio;
-      audio.onended = () => {
-        if (audioUrlRef.current === url) {
-          URL.revokeObjectURL(url);
-          audioUrlRef.current = null;
+      const playback = await playOrbAudioBlob(result.blob, loadSavedSpeechRate(), {
+        onEnded: () => {
+          activeAudioStopRef.current = null;
+          setPhase((p) => (p === 'speaking' ? 'idle' : p));
+        },
+        onError: () => {
+          activeAudioStopRef.current = null;
+          speakWithBrowserFallback(clean);
+        },
+      });
+      if (!playback.started) {
+        if (playback.blockedByAutoplay) {
+          setError('Browser blocked audio autoplay — tap the speaker icon on the reply to play.');
+          setPhase((p) => (p === 'speaking' ? 'idle' : p));
+          return;
         }
-        audioPlayerRef.current = null;
-        setPhase((p) => (p === 'speaking' ? 'idle' : p));
-      };
-      audio.onerror = () => speakWithBrowserFallback(clean);
-      await audio.play();
+        speakWithBrowserFallback(clean);
+        return;
+      }
+      activeAudioStopRef.current = playback.stop;
     } catch {
       speakWithBrowserFallback(clean);
     }
@@ -193,6 +207,7 @@ export function PersistentOrbLauncher({
   const sendMessage = async (rawText: string, viaVoice = false) => {
     const text = rawText.trim();
     if (!text) return;
+    unlockOrbAudio();
     setError(null);
     setLiveTranscript('');
     setPrompt('');
@@ -448,32 +463,42 @@ export function PersistentOrbLauncher({
       onOpenTelegramChat?.();
       return;
     }
+    unlockOrbAudio();
     setError(null);
     setPhase('thinking');
     try {
       const res = await fetch('/api/laptop-manager/telegram/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: 'ElFabriX Chatbox', message: text }),
+        body: JSON.stringify({ title: 'ElFabriX Chatbox', message: text, autoReply: true }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
         message?: string;
+        reply?: string | null;
       };
       if (!res.ok || !data.ok) {
         throw new Error(data.error || `HTTP ${res.status}`);
       }
+      const replyText = data.reply || data.message || 'Delivered to your paired Telegram chat.';
       setMessages((prev) => [
         ...prev,
         { role: 'user', text: `[Telegram] ${text}` },
-        { role: 'orb', text: data.message || 'Delivered to your paired Telegram chat.' },
+        {
+          role: 'orb',
+          text: replyText,
+        },
       ]);
       setPrompt('');
+      if (data.reply && !isMuted) {
+        await speakReply(data.reply);
+        return;
+      }
     } catch (err: any) {
       setError(err?.message || 'Telegram send failed.');
     } finally {
-      setPhase('idle');
+      setPhase((p) => (p === 'speaking' ? p : 'idle'));
     }
   };
 

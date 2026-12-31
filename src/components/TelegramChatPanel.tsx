@@ -7,11 +7,13 @@ import {
   RefreshCw,
   Send,
   Settings2,
+  Sparkles,
 } from 'lucide-react';
 
 interface TelegramChatItem {
   id: string;
   direction: 'inbound' | 'outbound' | 'system';
+  role?: 'user' | 'assistant' | 'system';
   sender: string;
   text: string;
   timestamp: string;
@@ -22,6 +24,8 @@ interface TelegramMessagesPayload {
   configured: boolean;
   botConfigured: boolean;
   chatConfigured: boolean;
+  geminiConfigured?: boolean;
+  autoReplyEnabled?: boolean;
   botReachable: boolean;
   botUsername: string;
   chatIdSource: 'env' | 'pairing' | 'none';
@@ -56,32 +60,65 @@ export function TelegramChatPanel({
   const [data, setData] = useState<TelegramMessagesPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
+  const [togglingAutoReply, setTogglingAutoReply] = useState(false);
   const [input, setInput] = useState('');
   const [error, setError] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
-  const loadMessages = useCallback(async () => {
-    setLoading(true);
+  const loadMessages = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await fetch('/api/laptop-manager/telegram/messages');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = (await res.json()) as TelegramMessagesPayload;
       setData(payload);
-      setError(null);
+      if (!silent) setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load Telegram chat.');
+      if (!silent) {
+        setError(err instanceof Error ? err.message : 'Could not load Telegram chat.');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void loadMessages();
+    const timer = window.setInterval(() => {
+      void loadMessages(true);
+    }, 8000);
+    return () => window.clearInterval(timer);
   }, [loadMessages]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [data?.messages?.length]);
+
+  const handleToggleAutoReply = async () => {
+    const next = !(data?.autoReplyEnabled ?? true);
+    setTogglingAutoReply(true);
+    try {
+      const res = await fetch('/api/laptop-manager/telegram/auto-reply', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: next }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const payload = (await res.json()) as { autoReplyEnabled: boolean };
+      setData((prev) =>
+        prev ? { ...prev, autoReplyEnabled: payload.autoReplyEnabled } : prev
+      );
+      onToast?.(
+        payload.autoReplyEnabled
+          ? 'The Master auto-reply enabled.'
+          : 'The Master auto-reply paused.'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update auto-reply setting.');
+    } finally {
+      setTogglingAutoReply(false);
+    }
+  };
 
   const handleSend = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -96,18 +133,24 @@ export function TelegramChatPanel({
         body: JSON.stringify({
           title: `Internal Chat (${operatorName})`,
           message,
+          autoReply: true,
         }),
       });
       const payload = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
         message?: string;
+        reply?: string | null;
       };
       if (!res.ok || !payload.ok) {
         throw new Error(payload.error || `HTTP ${res.status}`);
       }
       setInput('');
-      onToast?.('Message sent to Telegram.');
+      onToast?.(
+        payload.reply
+          ? 'Answered by The Master (ElFabriX AI) & sent to Telegram.'
+          : 'Message sent to Telegram.'
+      );
       await loadMessages();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to send Telegram message.');
@@ -144,7 +187,22 @@ export function TelegramChatPanel({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={togglingAutoReply}
+            onClick={() => void handleToggleAutoReply()}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border transition-colors disabled:opacity-50 ${
+              data?.autoReplyEnabled !== false
+                ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/25'
+                : 'bg-white/[0.04] border-white/15 text-slate-300 hover:border-white/25'
+            }`}
+          >
+            <Sparkles className="w-3 h-3" />
+            <span>
+              The Master: {data?.autoReplyEnabled !== false ? 'Auto-Reply ON' : 'Paused'}
+            </span>
+          </button>
           <a
             href={`https://t.me/${encodeURIComponent(cleanHandle)}`}
             target="_blank"
@@ -241,7 +299,8 @@ export function TelegramChatPanel({
                 );
               }
 
-              const isOutbound = item.direction === 'outbound';
+              const isOutbound = item.role === 'user' || item.direction === 'outbound';
+              const isMaster = item.role === 'assistant';
               return (
                 <div
                   key={item.id}
@@ -251,11 +310,18 @@ export function TelegramChatPanel({
                     className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed border ${
                       isOutbound
                         ? 'bg-sky-500/20 border-sky-400/35 text-white'
-                        : 'bg-[#0b1836] border-white/10 text-slate-100'
+                        : isMaster
+                          ? 'bg-[#091c3d] border-cyan-400/35 text-slate-100'
+                          : 'bg-[#0b1836] border-white/10 text-slate-100'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-3 text-[10.5px] mb-1">
-                      <span className={`font-semibold ${isOutbound ? 'text-sky-300' : 'text-cyan-300'}`}>
+                      <span
+                        className={`inline-flex items-center gap-1 font-semibold ${
+                          isOutbound ? 'text-sky-300' : isMaster ? 'text-emerald-300' : 'text-cyan-300'
+                        }`}
+                      >
+                        {isMaster && <Sparkles className="w-3 h-3 shrink-0" />}
                         {item.sender}
                       </span>
                       <span className="font-mono text-slate-400">

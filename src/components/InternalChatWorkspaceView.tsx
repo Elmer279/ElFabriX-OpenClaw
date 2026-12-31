@@ -742,12 +742,14 @@ export function InternalChatWorkspaceView({
         body: JSON.stringify({
           title: `Internal Chat (${operatorName})`,
           message: trimmed,
+          autoReply: true,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
         message?: string;
+        reply?: string | null;
       };
       if (!res.ok || !data.ok) {
         throw new Error(data.error || `HTTP ${res.status}`);
@@ -764,13 +766,17 @@ export function InternalChatWorkspaceView({
         {
           id: `tg-ack-${Date.now() + 1}`,
           role: 'assistant',
-          text: data.message || 'Delivered to your paired Telegram chat.',
+          text: data.reply || data.message || 'Delivered to your paired Telegram chat.',
           time: nowTimeLabel(),
-          agentLabel: 'Telegram Bridge',
+          agentLabel: data.reply ? 'The Master (ElFabriX AI)' : 'Telegram Bridge',
         },
       ]);
       setChatInput('');
-      onToast?.('Message sent to Telegram.');
+      onToast?.(
+        data.reply
+          ? 'Answered by The Master (ElFabriX AI) & sent to Telegram.'
+          : 'Message sent to Telegram.'
+      );
     } catch (err) {
       setChatError(err instanceof Error ? err.message : 'Failed to send via Telegram.');
     } finally {

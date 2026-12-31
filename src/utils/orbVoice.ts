@@ -216,3 +216,142 @@ export async function fetchOrbSpeechAudio(
     voice: data.voice || voice,
   };
 }
+
+let sharedAudioCtx: AudioContext | null = null;
+let audioUnlocked = false;
+
+function getSharedAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx) {
+    try {
+      sharedAudioCtx = new AudioCtx();
+    } catch {
+      return null;
+    }
+  }
+  return sharedAudioCtx;
+}
+
+/**
+ * Call synchronously inside a click / keydown / mic gesture handler so Chrome
+ * permits playback after async /api/elfabrix/orb and /api/elfabrix/orb/speak calls.
+ */
+export function unlockOrbAudio(): void {
+  const ctx = getSharedAudioContext();
+  if (!ctx) return;
+  try {
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => undefined);
+    }
+    if (!audioUnlocked) {
+      const silent = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = silent;
+      src.connect(ctx.destination);
+      src.start(0);
+      audioUnlocked = true;
+    }
+  } catch {
+    // ignore unlock failures
+  }
+}
+
+export interface OrbPlaybackResult {
+  started: boolean;
+  blockedByAutoplay: boolean;
+  stop: () => void;
+}
+
+export async function playOrbAudioBlob(
+  blob: Blob,
+  rate: number,
+  callbacks: { onEnded: () => void; onError: () => void }
+): Promise<OrbPlaybackResult> {
+  const clampedRate = Number.isFinite(rate) ? Math.min(1.5, Math.max(0.75, rate)) : 1;
+  const ctx = getSharedAudioContext();
+
+  // Primary path: Web Audio API (survives async fetch delays inside iframes once unlocked)
+  if (ctx) {
+    try {
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+      if (ctx.state === 'running') {
+        const arrayBuf = await blob.arrayBuffer();
+        const audioBuf = await ctx.decodeAudioData(arrayBuf.slice(0));
+        const source = ctx.createBufferSource();
+        source.buffer = audioBuf;
+        source.playbackRate.value = clampedRate;
+        source.connect(ctx.destination);
+        let stopped = false;
+        source.onended = () => {
+          if (!stopped) callbacks.onEnded();
+        };
+        source.start(0);
+        return {
+          started: true,
+          blockedByAutoplay: false,
+          stop: () => {
+            if (stopped) return;
+            stopped = true;
+            try {
+              source.stop();
+            } catch {
+              // already stopped
+            }
+            try {
+              source.disconnect();
+            } catch {
+              // ignore
+            }
+          },
+        };
+      }
+    } catch {
+      // Fall through to HTMLAudioElement fallback
+    }
+  }
+
+  // Secondary path: HTMLAudioElement
+  const url = URL.createObjectURL(blob);
+  const audio = new Audio(url);
+  audio.playbackRate = clampedRate;
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    URL.revokeObjectURL(url);
+  };
+  audio.onended = () => {
+    cleanup();
+    callbacks.onEnded();
+  };
+  audio.onerror = () => {
+    cleanup();
+    callbacks.onError();
+  };
+  try {
+    await audio.play();
+    return {
+      started: true,
+      blockedByAutoplay: false,
+      stop: () => {
+        audio.pause();
+        cleanup();
+      },
+    };
+  } catch (err: any) {
+    cleanup();
+    const blocked = String(err?.name || '') === 'NotAllowedError';
+    return {
+      started: false,
+      blockedByAutoplay: blocked,
+      stop: () => undefined,
+    };
+  }
+}
+

@@ -23,6 +23,16 @@ interface TelegramPairingState {
   updatedAt: string;
 }
 
+interface TelegramChatMessage {
+  id: string;
+  direction: 'inbound' | 'outbound' | 'system';
+  role?: 'user' | 'assistant' | 'system';
+  sender: string;
+  text: string;
+  timestamp: string;
+  status?: string;
+}
+
 interface LaptopManagerPersistedState {
   logs: LaptopActivityLog[];
   repairs: LaptopRepairTicket[];
@@ -30,6 +40,9 @@ interface LaptopManagerPersistedState {
   telegram: LaptopTelegramSettings;
   telegramPairing: TelegramPairingState;
   approvedDirs: string[];
+  telegramChatMessages: TelegramChatMessage[];
+  lastTelegramUpdateId: number;
+  telegramAutoReplyEnabled: boolean;
 }
 
 const DEFAULT_TELEGRAM_PAIRING: TelegramPairingState = {
@@ -114,6 +127,9 @@ export function registerLaptopManagerRoutes(
     telegram: DEFAULT_TELEGRAM_SETTINGS,
     telegramPairing: DEFAULT_TELEGRAM_PAIRING,
     approvedDirs: ['Downloads', 'Documents', 'Desktop'],
+    telegramChatMessages: [],
+    lastTelegramUpdateId: 0,
+    telegramAutoReplyEnabled: true,
   });
 
   const loadState = (): LaptopManagerPersistedState => {
@@ -141,6 +157,17 @@ export function registerLaptopManagerRoutes(
           Array.isArray(parsed.approvedDirs) && parsed.approvedDirs.length > 0
             ? parsed.approvedDirs.filter((d): d is string => typeof d === 'string').slice(0, 12)
             : ['Downloads', 'Documents', 'Desktop'],
+        telegramChatMessages: Array.isArray(parsed.telegramChatMessages)
+          ? parsed.telegramChatMessages.slice(-200)
+          : [],
+        lastTelegramUpdateId:
+          typeof parsed.lastTelegramUpdateId === 'number' && Number.isFinite(parsed.lastTelegramUpdateId)
+            ? parsed.lastTelegramUpdateId
+            : 0,
+        telegramAutoReplyEnabled:
+          typeof parsed.telegramAutoReplyEnabled === 'boolean'
+            ? parsed.telegramAutoReplyEnabled
+            : true,
       };
     } catch {
       return defaultState();
@@ -516,18 +543,235 @@ export function registerLaptopManagerRoutes(
     res.json({ telegramPairing: state.telegramPairing });
   });
 
-  app.post('/api/laptop-manager/telegram/send', async (req: Request, res: Response) => {
+  const appendTelegramMessage = (entry: Omit<TelegramChatMessage, 'id' | 'timestamp'>): TelegramChatMessage => {
+    const msg: TelegramChatMessage = {
+      id: `tg-msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      timestamp: new Date().toISOString(),
+      ...entry,
+    };
+    state.telegramChatMessages = [...state.telegramChatMessages, msg].slice(-200);
+    persistState();
+    return msg;
+  };
+
+  const resolveTelegramTarget = async () => {
     let botToken = readSecret('TELEGRAM_BOT_TOKEN');
     if (!botToken && opts.ensureEnvSecretsHydrated) {
       await opts.ensureEnvSecretsHydrated();
       botToken = readSecret('TELEGRAM_BOT_TOKEN');
     }
     const rawEnvChatId = readSecret('TELEGRAM_CHAT_ID');
-    const safeEnvChatId =
+    const envChatId =
       rawEnvChatId && rawEnvChatId !== state.telegramPairing.botId.trim() ? rawEnvChatId : '';
-    const chatId = safeEnvChatId || state.telegramPairing.userId.trim() || '';
+    const targetChatId = envChatId || state.telegramPairing.userId.trim() || '';
+    return { botToken, envChatId, targetChatId };
+  };
+
+  const sendTelegramText = async (
+    botToken: string,
+    chatId: string,
+    text: string
+  ): Promise<{ ok: boolean; description?: string; status?: number }> => {
+    const tgRes = await fetch(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: text.slice(0, 3900),
+        disable_web_page_preview: true,
+      }),
+    });
+    const data = (await tgRes.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+    return { ok: Boolean(tgRes.ok && data.ok), description: data.description, status: tgRes.status };
+  };
+
+  const generateMasterReply = async (
+    userMessage: string,
+    source: 'telegram' | 'dashboard'
+  ): Promise<string | null> => {
+    let apiKey = readSecret('GEMINI_API_KEY');
+    if (!apiKey && opts.ensureEnvSecretsHydrated) {
+      await opts.ensureEnvSecretsHydrated();
+      apiKey = readSecret('GEMINI_API_KEY');
+    }
+    if (!apiKey) return null;
+
+    const recentHistory = state.telegramChatMessages
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .slice(-8)
+      .map((m) => `${m.sender}: ${m.text}`)
+      .join('\n');
+
+    const systemInstruction = `You are The Master (ElFabriX AI), the central autonomous orchestrator for ElFabriX AI Automation & Development and the @Master_ElFabriX_bot Telegram assistant.
+Respond warmly, clearly, and concisely in plain text (no markdown asterisks or heavy formatting—Telegram displays plain text cleanly).
+Help Sir Elmer with questions, planning, status checks, multi-agent coordination, and instructions.
+Be honest: never fabricate live hardware readings, completed deployments, or database changes that did not occur.
+Keep replies under 4 short sentences unless the user asks for details.`;
+
+    const prompt = [
+      recentHistory ? `RECENT CONVERSATION:\n${recentHistory}` : '',
+      `LATEST MESSAGE (via ${source === 'telegram' ? 'Telegram' : 'ElFabriX Telegram Chat'}): ${userMessage}`,
+      'Reply directly as The Master (ElFabriX AI).',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const ai = opts.getGeminiClient(apiKey);
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      system_instruction: systemInstruction,
+      input: prompt,
+      generation_config: { thinking_level: 'low' },
+      store: false,
+    });
+    const text = interaction.output_text?.trim() || '';
+    return text ? text.slice(0, 3200) : null;
+  };
+
+  let isPollingTelegram = false;
+  const pollTelegramAndAutoReply = async (): Promise<{ botReachable: boolean; notice?: string }> => {
+    if (isPollingTelegram) return { botReachable: true };
+    const { botToken, targetChatId } = await resolveTelegramTarget();
+    if (!botToken) {
+      return {
+        botReachable: false,
+        notice: 'Open AI Studio Settings (gear icon) → Secrets and add TELEGRAM_BOT_TOKEN (or add it under Settings → API Integrations), then click Refresh.',
+      };
+    }
+
+    isPollingTelegram = true;
+    try {
+      const offsetParam = state.lastTelegramUpdateId > 0 ? `&offset=${state.lastTelegramUpdateId + 1}` : '';
+      const tgRes = await fetch(
+        `https://api.telegram.org/bot${encodeURIComponent(botToken)}/getUpdates?limit=20&timeout=0${offsetParam}`
+      );
+      const data = (await tgRes.json().catch(() => ({}))) as {
+        ok?: boolean;
+        description?: string;
+        result?: Array<{
+          update_id: number;
+          message?: {
+            message_id: number;
+            date: number;
+            text?: string;
+            chat?: { id?: number | string };
+            from?: { first_name?: string; username?: string; is_bot?: boolean };
+          };
+        }>;
+      };
+
+      if (!tgRes.ok || !data.ok || !Array.isArray(data.result)) {
+        return {
+          botReachable: false,
+          notice: data.description || 'Could not read Telegram updates.',
+        };
+      }
+
+      let maxUpdateId = state.lastTelegramUpdateId;
+      const newInbound: Array<{ updateId: number; chatId: string; senderName: string; text: string }> = [];
+
+      for (const u of data.result) {
+        if (u.update_id > maxUpdateId) maxUpdateId = u.update_id;
+        if (u.update_id <= state.lastTelegramUpdateId) continue;
+        const m = u.message;
+        if (!m?.text || m.from?.is_bot) continue;
+        const chatIdStr = String(m.chat?.id ?? '');
+        if (targetChatId && chatIdStr !== targetChatId) continue;
+        const senderName =
+          m.from?.first_name || (m.from?.username ? `@${m.from.username}` : 'Telegram User');
+        newInbound.push({
+          updateId: u.update_id,
+          chatId: chatIdStr,
+          senderName,
+          text: m.text.trim(),
+        });
+      }
+
+      // Advance offset before sending replies so restarts can never double-reply
+      if (maxUpdateId > state.lastTelegramUpdateId) {
+        state.lastTelegramUpdateId = maxUpdateId;
+        persistState();
+      }
+
+      for (const item of newInbound) {
+        if (!item.text) continue;
+        appendTelegramMessage({
+          direction: 'outbound',
+          role: 'user',
+          sender: `${item.senderName} (Telegram)`,
+          text: item.text,
+          status: 'Received',
+        });
+
+        if (state.telegramAutoReplyEnabled) {
+          try {
+            const reply = await generateMasterReply(item.text, 'telegram');
+            if (reply) {
+              const sent = await sendTelegramText(
+                botToken,
+                item.chatId,
+                `[The Master · ElFabriX AI]\n${reply}`
+              );
+              appendTelegramMessage({
+                direction: 'inbound',
+                role: 'assistant',
+                sender: 'The Master (ElFabriX AI)',
+                text: reply,
+                status: sent.ok ? 'Delivered' : 'Failed',
+              });
+              appendLog({
+                kind: 'telegram',
+                severity: sent.ok ? 'success' : 'error',
+                actor: 'The Master (ElFabriX AI)',
+                action: sent.ok
+                  ? `Auto-replied via Telegram to ${item.senderName}`
+                  : `Auto-reply delivery failed (${item.senderName})`,
+                detail: reply.slice(0, 220),
+                status: sent.ok ? 'Completed' : 'Failed',
+              });
+            }
+          } catch (err: any) {
+            appendLog({
+              kind: 'telegram',
+              severity: 'error',
+              actor: 'The Master (ElFabriX AI)',
+              action: 'Auto-reply generation failed',
+              detail: err?.message || 'Gemini request failed',
+              status: 'Failed',
+            });
+          }
+        }
+      }
+
+      return { botReachable: true };
+    } catch (err: any) {
+      return {
+        botReachable: false,
+        notice: err?.message || 'Unable to reach Telegram Bot API.',
+      };
+    } finally {
+      isPollingTelegram = false;
+    }
+  };
+
+  // Gentle background polling so incoming Telegram messages get answered even when the tab is closed
+  const pollTimer = setInterval(() => {
+    if (!state.telegramAutoReplyEnabled) return;
+    void pollTelegramAndAutoReply();
+  }, 8000);
+  pollTimer.unref?.();
+
+  app.put('/api/laptop-manager/telegram/auto-reply', (req: Request, res: Response) => {
+    state.telegramAutoReplyEnabled = Boolean(req.body?.enabled);
+    persistState();
+    res.json({ autoReplyEnabled: state.telegramAutoReplyEnabled });
+  });
+
+  app.post('/api/laptop-manager/telegram/send', async (req: Request, res: Response) => {
+    const { botToken, targetChatId: chatId } = await resolveTelegramTarget();
     const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 3500) : '';
     const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 120) : 'ElFabriX Alert';
+    const shouldAutoReply = Boolean(req.body?.autoReply) && state.telegramAutoReplyEnabled;
 
     if (!message) {
       res.status(400).json({ error: 'Notification message is required.' });
@@ -550,28 +794,31 @@ export function registerLaptopManagerRoutes(
     }
 
     try {
-      const text = `[ElFabriX AI Laptop Manager]\n${title}\n\n${message}`;
-      const tgRes = await fetch(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text,
-          disable_web_page_preview: true,
-        }),
-      });
-      const data = (await tgRes.json().catch(() => ({}))) as { ok?: boolean; description?: string };
-      if (!tgRes.ok || !data.ok) {
+      const text = shouldAutoReply
+        ? `[${title}]\n${message}`
+        : `[ElFabriX AI Laptop Manager]\n${title}\n\n${message}`;
+      const sent = await sendTelegramText(botToken, chatId, text);
+      if (!sent.ok) {
         appendLog({
           kind: 'telegram',
           severity: 'error',
           actor: 'Telegram Bridge',
           action: `Telegram delivery failed: ${title}`,
-          detail: data.description || `HTTP ${tgRes.status}`,
+          detail: sent.description || `HTTP ${sent.status}`,
           status: 'Failed',
         });
-        res.status(502).json({ error: data.description || 'Telegram Bot API rejected message.' });
+        res.status(502).json({ error: sent.description || 'Telegram Bot API rejected message.' });
         return;
+      }
+
+      if (shouldAutoReply) {
+        appendTelegramMessage({
+          direction: 'outbound',
+          role: 'user',
+          sender: title,
+          text: message,
+          status: 'Sent',
+        });
       }
 
       appendLog({
@@ -582,7 +829,44 @@ export function registerLaptopManagerRoutes(
         detail: message.slice(0, 220),
         status: 'Completed',
       });
-      res.json({ ok: true, message: 'Telegram notification delivered.' });
+
+      let masterReply: string | null = null;
+      if (shouldAutoReply) {
+        try {
+          masterReply = await generateMasterReply(message, 'dashboard');
+          if (masterReply) {
+            const replySent = await sendTelegramText(
+              botToken,
+              chatId,
+              `[The Master · ElFabriX AI]\n${masterReply}`
+            );
+            appendTelegramMessage({
+              direction: 'inbound',
+              role: 'assistant',
+              sender: 'The Master (ElFabriX AI)',
+              text: masterReply,
+              status: replySent.ok ? 'Delivered' : 'Failed',
+            });
+          }
+        } catch (replyErr: any) {
+          appendLog({
+            kind: 'telegram',
+            severity: 'warning',
+            actor: 'The Master (ElFabriX AI)',
+            action: 'Auto-reply generation failed',
+            detail: replyErr?.message || 'Gemini request failed',
+            status: 'Failed',
+          });
+        }
+      }
+
+      res.json({
+        ok: true,
+        message: masterReply
+          ? 'Sent to Telegram and answered by The Master (ElFabriX AI).'
+          : 'Telegram notification delivered.',
+        reply: masterReply,
+      });
     } catch (err: any) {
       appendLog({
         kind: 'telegram',
@@ -597,107 +881,42 @@ export function registerLaptopManagerRoutes(
   });
 
   app.get('/api/laptop-manager/telegram/messages', async (_req: Request, res: Response) => {
-    let botToken = readSecret('TELEGRAM_BOT_TOKEN');
-    if (!botToken && opts.ensureEnvSecretsHydrated) {
-      await opts.ensureEnvSecretsHydrated();
-      botToken = readSecret('TELEGRAM_BOT_TOKEN');
-    }
-    const rawEnvChatId = readSecret('TELEGRAM_CHAT_ID');
-    const envChatId =
-      rawEnvChatId && rawEnvChatId !== state.telegramPairing.botId.trim() ? rawEnvChatId : '';
-    const targetChatId = envChatId || state.telegramPairing.userId.trim() || '';
+    const { botToken, envChatId, targetChatId } = await resolveTelegramTarget();
+    const pollResult = await pollTelegramAndAutoReply();
 
-    type ChatItem = {
-      id: string;
-      direction: 'inbound' | 'outbound' | 'system';
-      sender: string;
-      text: string;
-      timestamp: string;
-      status?: string;
-    };
-
-    const loggedMessages: ChatItem[] = state.logs
+    const chatMessages: TelegramChatMessage[] = state.telegramChatMessages.slice(-80);
+    const loggedMessages: TelegramChatMessage[] = state.logs
       .filter((l) => l.kind === 'telegram')
-      .slice(0, 40)
+      .filter((l) => !l.action.startsWith('Sent Telegram alert: Internal Chat'))
+      .slice(0, 15)
       .map((l) => ({
         id: l.id,
         direction: l.action.startsWith('Sent Telegram') ? 'outbound' : 'system',
+        role: 'system',
         sender: l.actor || 'Telegram Bridge',
         text: l.detail ? `${l.action} — ${l.detail}` : l.action,
         timestamp: l.timestamp,
         status: l.status,
       }));
 
-    let inboundMessages: ChatItem[] = [];
-    let botReachable = false;
-    let notice: string | undefined;
-
-    if (botToken) {
-      try {
-        const tgRes = await fetch(
-          `https://api.telegram.org/bot${encodeURIComponent(botToken)}/getUpdates?limit=25&timeout=0`
-        );
-        const data = (await tgRes.json().catch(() => ({}))) as {
-          ok?: boolean;
-          description?: string;
-          result?: Array<{
-            update_id: number;
-            message?: {
-              message_id: number;
-              date: number;
-              text?: string;
-              chat?: { id?: number | string };
-              from?: { first_name?: string; username?: string };
-            };
-          }>;
-        };
-        if (tgRes.ok && data.ok && Array.isArray(data.result)) {
-          botReachable = true;
-          inboundMessages = data.result
-            .filter((u) => {
-              if (!u.message?.text) return false;
-              if (!targetChatId) return true;
-              return String(u.message.chat?.id ?? '') === targetChatId;
-            })
-            .map((u) => {
-              const m = u.message!;
-              const senderName =
-                m.from?.first_name || (m.from?.username ? `@${m.from.username}` : 'Telegram User');
-              return {
-                id: `tg-in-${u.update_id}`,
-                direction: 'inbound' as const,
-                sender: senderName,
-                text: m.text || '',
-                timestamp: new Date(m.date * 1000).toISOString(),
-                status: 'Received',
-              };
-            });
-        } else {
-          notice = data.description || 'Could not read Telegram updates.';
-        }
-      } catch (err: any) {
-        notice = err?.message || 'Unable to reach Telegram Bot API.';
-      }
-    } else {
-      notice = 'Open AI Studio Settings (gear icon) → Secrets and add TELEGRAM_BOT_TOKEN (or add it under Settings → API Integrations), then click Refresh.';
-    }
-
-    const combined = [...inboundMessages, ...loggedMessages]
+    const combined = [...chatMessages, ...loggedMessages]
       .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
-      .slice(-60);
+      .slice(-80);
 
     res.json({
       configured: Boolean(botToken && targetChatId),
       botConfigured: Boolean(botToken),
       chatConfigured: Boolean(targetChatId),
-      botReachable,
+      geminiConfigured: Boolean(readSecret('GEMINI_API_KEY')),
+      autoReplyEnabled: state.telegramAutoReplyEnabled,
+      botReachable: pollResult.botReachable,
       botUsername: state.telegramPairing.botUsername || '@Master_ElFabriX_bot',
       chatIdSource: envChatId
         ? 'env'
         : state.telegramPairing.userId.trim()
           ? 'pairing'
           : 'none',
-      notice,
+      notice: pollResult.notice,
       messages: combined,
     });
   });
