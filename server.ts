@@ -9051,36 +9051,193 @@ Response rules:
       required: ['reply', 'assignedAgents', 'requiresApproval', 'actionSummary', 'shouldUpdateAgents'],
     };
 
-    const ai = getGeminiClient(apiKey);
-    const runCall = async () =>
-      ai.interactions.create({
-        model: 'gemini-helium',
-        system_instruction: systemInstruction,
-        input: promptText,
-        generation_config: { thinking_level: 'low' },
-        store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema,
-        },
+    const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+        promise.then(
+          (val) => {
+            clearTimeout(timer);
+            resolve(val);
+          },
+          (err) => {
+            clearTimeout(timer);
+            reject(err);
+          }
+        );
       });
 
-    try {
-      let interaction;
+    const resolveGroqApiKey = (): string => {
+      const fromEnv = process.env.GROQ_API_KEY?.trim();
+      if (fromEnv) return fromEnv;
+      const row = state.envRows.find((r) => normalizeSecretKey(r.key || '').startsWith('GROQAPIKEY'));
+      if (!row) return '';
+      return runtimeEnvRowValues.get(row.no)?.trim() || '';
+    };
+
+    const callGroqOrb = async (groqKey: string): Promise<{ raw: string; model: string }> => {
+      const models = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
+      let lastErr = 'Groq unavailable';
+      for (const model of models) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        try {
+          const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${groqKey}`,
+            },
+            signal: controller.signal,
+            body: JSON.stringify({
+              model,
+              temperature: 0.3,
+              response_format: { type: 'json_object' },
+              messages: [
+                {
+                  role: 'system',
+                  content: `${systemInstruction}\nReturn ONLY a JSON object with keys: reply (string), assignedAgents (array of "admin"|"finance"|"marketing"|"it"), requiresApproval (boolean), approvalCategory (optional string), actionSummary (string), shouldUpdateAgents (boolean), scheduleAddition (optional object with title, time, kind).`,
+                },
+                { role: 'user', content: promptText },
+              ],
+            }),
+          });
+          if (!res.ok) {
+            const errBody = await res.text().catch(() => '');
+            lastErr = `Groq ${model} HTTP ${res.status}: ${errBody.slice(0, 160)}`;
+            continue;
+          }
+          const data = (await res.json()) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          const out = data.choices?.[0]?.message?.content?.trim() || '';
+          if (out) return { raw: out, model };
+        } catch (err: any) {
+          lastErr = err?.message || String(err);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      throw new Error(lastErr);
+    };
+
+    const groqKey = resolveGroqApiKey();
+    const geminiTimeoutMs = groqKey ? 5500 : 20000;
+    const ai = getGeminiClient(apiKey);
+    const runGeminiCall = async () =>
+      withTimeout(
+        ai.interactions.create({
+          model: 'gemini-helium',
+          system_instruction: systemInstruction,
+          input: promptText,
+          generation_config: { thinking_level: 'low' },
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema,
+          },
+        }),
+        geminiTimeoutMs,
+        'Gemini Orb'
+      );
+
+    const callCohereOrb = async (cohereKey: string): Promise<{ raw: string; model: string }> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
       try {
-        interaction = await runCall();
+        const res = await fetch('https://api.cohere.com/v2/chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${cohereKey}`,
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: 'command-a-03-2025',
+            messages: [
+              {
+                role: 'system',
+                content: `${systemInstruction}\nReturn ONLY a raw JSON object (no markdown fences) with keys: reply, assignedAgents, requiresApproval, actionSummary, shouldUpdateAgents.`,
+              },
+              { role: 'user', content: promptText },
+            ],
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`Cohere HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as {
+          message?: { content?: Array<{ text?: string }> };
+        };
+        const out = (data.message?.content ?? []).map((b) => b.text || '').join('').trim();
+        const cleaned = out.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+        if (!cleaned) throw new Error('Cohere returned empty text');
+        return { raw: cleaned, model: 'command-a-03-2025' };
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    const resolveCohereApiKey = (): string => {
+      const fromEnv = process.env.COHERE_API_KEY?.trim();
+      if (fromEnv) return fromEnv;
+      const row = state.envRows.find((r) => normalizeSecretKey(r.key || '').startsWith('COHEREAPIKEY'));
+      if (!row) return '';
+      return runtimeEnvRowValues.get(row.no)?.trim() || '';
+    };
+
+    const cohereKey = resolveCohereApiKey();
+    const runFastFallback = async (): Promise<{ raw: string; source: 'groq' | 'cohere'; model: string }> => {
+      const errs: string[] = [];
+      if (groqKey) {
+        try {
+          const g = await callGroqOrb(groqKey);
+          return { raw: g.raw, source: 'groq', model: g.model };
+        } catch (err: any) {
+          errs.push(`groq: ${err?.message || err}`);
+        }
+      }
+      if (cohereKey) {
+        try {
+          const c = await callCohereOrb(cohereKey);
+          return { raw: c.raw, source: 'cohere', model: c.model };
+        } catch (err: any) {
+          errs.push(`cohere: ${err?.message || err}`);
+        }
+      }
+      throw new Error(errs.join(' | ') || 'No fast fallback provider configured');
+    };
+
+    try {
+      let rawJson = '';
+      let usedSource: 'gemini' | 'groq' | 'cohere' = 'gemini';
+      let usedModel = 'gemini-helium';
+
+      try {
+        const interaction = await runGeminiCall();
+        rawJson = interaction.output_text?.trim() || '';
       } catch (firstErr: any) {
-        const status = Number(firstErr?.status ?? firstErr?.code ?? 0);
-        if (status === 429 || (status >= 500 && status < 600)) {
-          await new Promise((resolve) => setTimeout(resolve, 800));
-          interaction = await runCall();
+        if (groqKey || cohereKey) {
+          try {
+            const fb = await runFastFallback();
+            rawJson = fb.raw;
+            usedSource = fb.source;
+            usedModel = fb.model;
+          } catch (fbErr: any) {
+            throw new Error(`timeout_and_fallback: ${fbErr?.message || firstErr?.message}`);
+          }
         } else {
           throw firstErr;
         }
       }
 
-      const rawJson = interaction.output_text?.trim();
+      if (!rawJson && (groqKey || cohereKey) && usedSource === 'gemini') {
+        const fb = await runFastFallback();
+        rawJson = fb.raw;
+        usedSource = fb.source;
+        usedModel = fb.model;
+      }
+
       if (!rawJson) {
         res.status(502).json({ error: 'The Orb received an empty AI response. Please try again.' });
         return;
@@ -9146,8 +9303,8 @@ Response rules:
       persistState();
 
       res.json({
-        source: 'gemini',
-        model: 'gemini-helium',
+        source: usedSource,
+        model: usedModel,
         reply,
         assignedAgents,
         requiresApproval,
@@ -9158,12 +9315,17 @@ Response rules:
       });
     } catch (err: any) {
       const status = Number(err?.status ?? err?.code ?? 502);
-      const message =
-        status === 403 || status === 400
-          ? 'Could not reach Gemini with the current API key. Please check Settings > Secrets.'
+      const rawErrMsg = String(err?.message || '');
+      const isTimeout = rawErrMsg.toLowerCase().includes('timed out');
+      const message = isTimeout
+        ? 'The AI response took too long. Please try again.'
+        : status === 403 || status === 400
+          ? 'Could not reach Gemini with the current API key. Please check Settings → API Integrations.'
           : status === 429
             ? 'AI rate limit reached. Please wait a moment and try again.'
-            : 'Unable to reach the ElFabriX Orb AI service right now. Please try again.';
+            : rawErrMsg.startsWith('timeout_and_fallback:')
+              ? `All AI providers failed (${rawErrMsg.slice(22, 220)}).`
+              : 'Unable to reach the ElFabriX Orb AI service right now. Please try again.';
       res.status(status >= 400 && status < 600 ? status : 502).json({ error: message });
     }
   });
@@ -10180,7 +10342,13 @@ Response rules:
       const fromEnv = process.env[name]?.trim();
       if (fromEnv) return fromEnv;
       const target = normalizeSecretKey(name);
-      const matched = state.envRows.find((row) => normalizeSecretKey(row.key || '') === target);
+      const matched = state.envRows.find((row) => {
+        const key = normalizeSecretKey(row.key || '');
+        if (key === target) return true;
+        if (target === 'COHEREAPIKEY' && key.startsWith('COHEREAPIKEY')) return true;
+        if (target === 'GROQAPIKEY' && key.startsWith('GROQAPIKEY')) return true;
+        return false;
+      });
       if (!matched) return '';
       return runtimeEnvRowValues.get(matched.no)?.trim() || '';
     },

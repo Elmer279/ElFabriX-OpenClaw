@@ -308,7 +308,7 @@ export function InternalChatWorkspaceView({
           },
         }),
       });
-      const data = (await response.json()) as {
+      const data = (await response.json().catch(() => ({}))) as {
         error?: string;
         reply?: string;
         actionSummary?: string;
@@ -316,7 +316,12 @@ export function InternalChatWorkspaceView({
       };
 
       if (!response.ok || !data.reply) {
-        setChatError(data.error || 'ElFabriX could not respond right now. Check GEMINI_API_KEY configuration.');
+        setChatError(
+          data.error ||
+            (response.ok
+              ? 'ElFabriX returned an empty response. Please try again.'
+              : `Chat request failed (HTTP ${response.status}). Please try again.`)
+        );
         return;
       }
 
@@ -338,8 +343,12 @@ export function InternalChatWorkspaceView({
           summary: data.actionSummary,
         },
       ]);
-    } catch {
-      setChatError('Could not reach the backend chat endpoint.');
+    } catch (err) {
+      setChatError(
+        err instanceof Error && err.message
+          ? `Chat connection interrupted (${err.message}). Please try again.`
+          : 'Could not reach the backend chat endpoint. Please try again.'
+      );
     } finally {
       setSending(false);
     }

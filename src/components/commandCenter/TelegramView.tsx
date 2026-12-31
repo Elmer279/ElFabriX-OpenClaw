@@ -33,6 +33,7 @@ interface TelegramPairingState {
   userId: string;
   pairingCode: string;
   pairingApproved: boolean;
+  botDescription?: string;
   updatedAt?: string;
 }
 
@@ -65,12 +66,16 @@ const DEFAULT_SETTINGS: TelegramSettings = {
   allowAuthorizedCommands: false,
 };
 
+const DEFAULT_BOT_DESCRIPTION =
+  'I\'m the ElFabriX- The Master. I help with research, analysis, and creative work. When you ask me anything, just say "help" for tools and "read" for files.';
+
 const DEFAULT_PAIRING: TelegramPairingState = {
   botUsername: '@Master_ElFabriX_bot',
   botId: '9132285805',
   userId: '8345352256',
   pairingCode: 'W3BLJ25G',
   pairingApproved: false,
+  botDescription: DEFAULT_BOT_DESCRIPTION,
 };
 
 export function TelegramView({ onNavigate: _onNavigate }: TelegramViewProps) {
@@ -194,6 +199,44 @@ export function TelegramView({ onNavigate: _onNavigate }: TelegramViewProps) {
       await loadData();
     } catch (err: any) {
       setFeedback({ ok: false, text: err?.message || 'Failed to regenerate pairing code.' });
+    } finally {
+      setIsSavingPairing(false);
+    }
+  };
+
+  const handleSyncDescription = async () => {
+    const description = (pairing.botDescription ?? DEFAULT_BOT_DESCRIPTION).trim();
+    if (!description) return;
+    setIsSavingPairing(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/laptop-manager/telegram/description', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        botDescription?: string;
+        telegramSynced?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      setPairing((prev) => ({
+        ...prev,
+        botDescription: data.botDescription ?? description,
+      }));
+      setFeedback({
+        ok: Boolean(data.telegramSynced),
+        text: data.telegramSynced
+          ? 'Bot description saved and synced live to Telegram.'
+          : `Bot description saved on server (${data.error || 'Telegram sync pending'}).`,
+      });
+      await loadData();
+    } catch (err: any) {
+      setFeedback({ ok: false, text: err?.message || 'Failed to sync bot description.' });
     } finally {
       setIsSavingPairing(false);
     }
@@ -426,6 +469,45 @@ export function TelegramView({ onNavigate: _onNavigate }: TelegramViewProps) {
               onChange={(e) => setPairing({ ...pairing, pairingCode: e.target.value })}
               placeholder="W3BLJ25G"
               className="w-full h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-cyan-400/70"
+            />
+          </div>
+
+          <div className="md:col-span-2 lg:col-span-4 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-[11px] font-medium text-slate-300">
+                Bot Description (Telegram Profile)
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-mono text-slate-500">
+                  {(pairing.botDescription ?? DEFAULT_BOT_DESCRIPTION).length}/512
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopy('desc', pairing.botDescription ?? DEFAULT_BOT_DESCRIPTION)
+                  }
+                  className="inline-flex items-center gap-1 text-[10px] text-cyan-300 hover:text-cyan-200"
+                >
+                  {copiedKey === 'desc' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  {copiedKey === 'desc' ? 'Copied' : 'Copy'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isSavingPairing}
+                  onClick={() => void handleSyncDescription()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10.5px] font-semibold bg-sky-500/20 border border-sky-400/35 text-sky-200 hover:bg-sky-500/30 disabled:opacity-50"
+                >
+                  <Send className="w-3 h-3" />
+                  Sync to Telegram
+                </button>
+              </div>
+            </div>
+            <textarea
+              rows={2}
+              maxLength={512}
+              value={pairing.botDescription ?? DEFAULT_BOT_DESCRIPTION}
+              onChange={(e) => setPairing({ ...pairing, botDescription: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-cyan-400/70 resize-none"
             />
           </div>
 

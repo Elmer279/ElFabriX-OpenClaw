@@ -20,6 +20,7 @@ interface TelegramPairingState {
   userId: string;
   pairingCode: string;
   pairingApproved: boolean;
+  botDescription: string;
   updatedAt: string;
 }
 
@@ -45,12 +46,16 @@ interface LaptopManagerPersistedState {
   telegramAutoReplyEnabled: boolean;
 }
 
+const DEFAULT_BOT_DESCRIPTION =
+  'I\'m the ElFabriX- The Master. I help with research, analysis, and creative work. When you ask me anything, just say "help" for tools and "read" for files.';
+
 const DEFAULT_TELEGRAM_PAIRING: TelegramPairingState = {
   botUsername: '@Master_ElFabriX_bot',
   botId: '9132285805',
   userId: '8345352256',
   pairingCode: 'W3BLJ25G',
   pairingApproved: false,
+  botDescription: DEFAULT_BOT_DESCRIPTION,
   updatedAt: '',
 };
 
@@ -152,6 +157,11 @@ export function registerLaptopManagerRoutes(
           ...(parsed.telegramPairing && typeof parsed.telegramPairing === 'object'
             ? parsed.telegramPairing
             : {}),
+          botDescription:
+            typeof parsed.telegramPairing?.botDescription === 'string' &&
+            parsed.telegramPairing.botDescription.trim()
+              ? parsed.telegramPairing.botDescription.trim().slice(0, 512)
+              : DEFAULT_BOT_DESCRIPTION,
         },
         approvedDirs:
           Array.isArray(parsed.approvedDirs) && parsed.approvedDirs.length > 0
@@ -503,12 +513,18 @@ export function registerLaptopManagerRoutes(
       return;
     }
 
+    const botDescription =
+      typeof body.botDescription === 'string'
+        ? body.botDescription.trim().slice(0, 512)
+        : state.telegramPairing.botDescription || DEFAULT_BOT_DESCRIPTION;
+
     state.telegramPairing = {
       botUsername: normalizedBot,
       botId,
       userId,
       pairingCode,
       pairingApproved: Boolean(body.pairingApproved ?? state.telegramPairing.pairingApproved),
+      botDescription: botDescription || DEFAULT_BOT_DESCRIPTION,
       updatedAt: new Date().toISOString(),
     };
     appendLog({
@@ -521,6 +537,73 @@ export function registerLaptopManagerRoutes(
     });
     persistState();
     res.json({ telegramPairing: state.telegramPairing });
+  });
+
+  app.post('/api/laptop-manager/telegram/description', async (req: Request, res: Response) => {
+    const rawDesc =
+      typeof req.body?.description === 'string'
+        ? req.body.description.trim()
+        : state.telegramPairing.botDescription || DEFAULT_BOT_DESCRIPTION;
+    const description = rawDesc.slice(0, 512);
+    if (!description) {
+      res.status(400).json({ error: 'Bot description cannot be empty.' });
+      return;
+    }
+
+    state.telegramPairing = {
+      ...state.telegramPairing,
+      botDescription: description,
+      updatedAt: new Date().toISOString(),
+    };
+    persistState();
+
+    const { botToken } = await resolveTelegramTarget();
+    let telegramSynced = false;
+    let syncError: string | undefined;
+
+    if (botToken) {
+      try {
+        const tgRes = await fetch(
+          `https://api.telegram.org/bot${encodeURIComponent(botToken)}/setMyDescription`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ description }),
+          }
+        );
+        const tgData = (await tgRes.json().catch(() => ({}))) as {
+          ok?: boolean;
+          description?: string;
+        };
+        if (tgRes.ok && tgData.ok) {
+          telegramSynced = true;
+        } else {
+          syncError = tgData.description || `Telegram HTTP ${tgRes.status}`;
+        }
+      } catch (err: any) {
+        syncError = err?.message || 'Could not reach Telegram Bot API.';
+      }
+    } else {
+      syncError = 'Telegram bot token not configured on server yet.';
+    }
+
+    appendLog({
+      kind: 'telegram',
+      severity: telegramSynced ? 'success' : 'warning',
+      actor: 'Telegram Bridge',
+      action: telegramSynced
+        ? `Synced bot description to ${state.telegramPairing.botUsername || 'Telegram'}`
+        : 'Saved bot description locally (Telegram sync pending)',
+      detail: syncError ? `${description.slice(0, 120)} · ${syncError}` : description.slice(0, 200),
+      status: telegramSynced ? 'Completed' : 'Info',
+    });
+
+    res.json({
+      ok: true,
+      botDescription: description,
+      telegramSynced,
+      error: syncError,
+    });
   });
 
   app.post('/api/laptop-manager/telegram/pairing/regenerate', (_req: Request, res: Response) => {
@@ -602,30 +685,122 @@ export function registerLaptopManagerRoutes(
       .map((m) => `${m.sender}: ${m.text}`)
       .join('\n');
 
-    const systemInstruction = `You are The Master (ElFabriX AI), the central autonomous orchestrator for ElFabriX AI Automation & Development and the @Master_ElFabriX_bot Telegram assistant.
+    const botDescription = state.telegramPairing.botDescription || DEFAULT_BOT_DESCRIPTION;
+    const systemInstruction = `${botDescription}
+You are The Master (ElFabriX AI), the central autonomous orchestrator for ElFabriX AI Automation & Development and the ${state.telegramPairing.botUsername || '@Master_ElFabriX_bot'} Telegram assistant.
 Respond warmly, clearly, and concisely in plain text (no markdown asterisks or heavy formatting—Telegram displays plain text cleanly).
-Help Sir Elmer with questions, planning, status checks, multi-agent coordination, and instructions.
+Help Sir Elmer with research, analysis, creative work, planning, status checks, multi-agent coordination, and instructions.
+If the user says "help", briefly list available tools and capabilities. If the user says "read", explain how to share a file name or content for analysis.
 Be honest: never fabricate live hardware readings, completed deployments, or database changes that did not occur.
 Keep replies under 4 short sentences unless the user asks for details.`;
 
     const prompt = [
       recentHistory ? `RECENT CONVERSATION:\n${recentHistory}` : '',
       `LATEST MESSAGE (via ${source === 'telegram' ? 'Telegram' : 'ElFabriX Telegram Chat'}): ${userMessage}`,
-      'Reply directly as The Master (ElFabriX AI).',
+      'Reply directly as ElFabriX- The Master.',
     ]
       .filter(Boolean)
       .join('\n\n');
 
-    const ai = opts.getGeminiClient(apiKey);
-    const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
-      system_instruction: systemInstruction,
-      input: prompt,
-      generation_config: { thinking_level: 'low' },
-      store: false,
-    });
-    const text = interaction.output_text?.trim() || '';
-    return text ? text.slice(0, 3200) : null;
+    const groqKey = readSecret('GROQ_API_KEY');
+    const cohereKey = readSecret('COHERE_API_KEY') || readSecret('COHERE_API_KEY1');
+
+    const callGroq = async (key: string): Promise<string | null> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key}`,
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: 'llama-3.3-70b-versatile',
+            temperature: 0.3,
+            messages: [
+              { role: 'system', content: systemInstruction },
+              { role: 'user', content: prompt },
+            ],
+          }),
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const out = data.choices?.[0]?.message?.content?.trim() || '';
+        return out ? out.slice(0, 3200) : null;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    const callCohere = async (key: string): Promise<string | null> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        const res = await fetch('https://api.cohere.com/v2/chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key}`,
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: 'command-a-03-2025',
+            messages: [
+              { role: 'system', content: systemInstruction },
+              { role: 'user', content: prompt },
+            ],
+          }),
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as {
+          message?: { content?: Array<{ text?: string }> };
+        };
+        const out = (data.message?.content ?? []).map((b) => b.text || '').join('').trim();
+        return out ? out.slice(0, 3200) : null;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    const runFallback = async (): Promise<string | null> => {
+      if (groqKey) {
+        const g = await callGroq(groqKey).catch(() => null);
+        if (g) return g;
+      }
+      if (cohereKey) {
+        const c = await callCohere(cohereKey).catch(() => null);
+        if (c) return c;
+      }
+      return null;
+    };
+
+    try {
+      const ai = opts.getGeminiClient(apiKey);
+      const interaction = await Promise.race([
+        ai.interactions.create({
+          model: 'gemini-helium',
+          system_instruction: systemInstruction,
+          input: prompt,
+          generation_config: { thinking_level: 'low' },
+          store: false,
+        }),
+        new Promise<never>((_, reject) => {
+          const timer = setTimeout(() => reject(new Error('Gemini timed out')), 7000);
+          timer.unref?.();
+        }),
+      ]);
+      const text = interaction.output_text?.trim() || '';
+      if (text) return text.slice(0, 3200);
+    } catch {
+      const fb = await runFallback();
+      if (fb) return fb;
+      throw new Error('The Master AI timed out.');
+    }
+    return runFallback();
   };
 
   let isPollingTelegram = false;
@@ -911,6 +1086,7 @@ Keep replies under 4 short sentences unless the user asks for details.`;
       autoReplyEnabled: state.telegramAutoReplyEnabled,
       botReachable: pollResult.botReachable,
       botUsername: state.telegramPairing.botUsername || '@Master_ElFabriX_bot',
+      botDescription: state.telegramPairing.botDescription || DEFAULT_BOT_DESCRIPTION,
       chatIdSource: envChatId
         ? 'env'
         : state.telegramPairing.userId.trim()

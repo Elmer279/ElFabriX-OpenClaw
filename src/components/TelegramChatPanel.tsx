@@ -28,6 +28,7 @@ interface TelegramMessagesPayload {
   autoReplyEnabled?: boolean;
   botReachable: boolean;
   botUsername: string;
+  botDescription?: string;
   chatIdSource: 'env' | 'pairing' | 'none';
   notice?: string;
   messages: TelegramChatItem[];
@@ -161,6 +162,9 @@ export function TelegramChatPanel({
   };
 
   const botUsername = data?.botUsername || '@Master_ElFabriX_bot';
+  const botDescription =
+    data?.botDescription ||
+    'I\'m the ElFabriX- The Master. I help with research, analysis, and creative work. When you ask me anything, just say "help" for tools and "read" for files.';
   const cleanHandle = botUsername.replace(/^@/, '');
   const messages = data?.messages ?? [];
 
@@ -232,6 +236,13 @@ export function TelegramChatPanel({
             <span>Refresh</span>
           </button>
         </div>
+      </div>
+
+      {/* Bot Description Banner */}
+      <div className="px-4 sm:px-6 py-2 border-b border-white/[0.05] bg-[#060f23]/80 shrink-0">
+        <p className="max-w-3xl mx-auto text-[11px] text-slate-300/90 leading-relaxed">
+          {botDescription}
+        </p>
       </div>
 
       {/* Status notice */}
