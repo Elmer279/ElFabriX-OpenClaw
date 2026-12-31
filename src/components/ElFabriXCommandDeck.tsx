@@ -18,6 +18,7 @@ import {
   Mic,
   MicOff,
   Moon,
+  Newspaper,
   NotebookPen,
   Send,
   Settings,
@@ -38,6 +39,7 @@ import type { ApprovalItem, OrbState } from '../data/elfabrixCommandData';
 import type { CommandCenterLiveStatus } from './CommandCenterSyncHub';
 import { ElFabriXOrb } from './ElFabriXOrb';
 import { OperatorAvatar } from './OpenClawArt';
+import { OrbPromptLibrary } from './OrbPromptLibrary';
 
 interface ElFabriXCommandDeckProps {
   isDark: boolean;
@@ -180,7 +182,7 @@ function RadialRing({
           )}
         </svg>
         <div className="absolute inset-0 flex items-center justify-center">
-          <span className="text-sm font-bold text-white tabular-nums">{displayText}</span>
+          <span className="text-[11px] font-bold text-white tabular-nums">{displayText}</span>
         </div>
       </div>
       {label && <span className="text-[11px] font-medium text-slate-300">{label}</span>}
@@ -233,6 +235,7 @@ export function ElFabriXCommandDeck({
   const degradedAgentsCount = agents.filter((a) => a.status === 'Degraded').length;
   const failedTasksCount = tasks.filter((t) => t.status === 'Failed').length;
   const errorCount = degradedAgentsCount + failedTasksCount;
+  const quickInputRef = React.useRef<HTMLTextAreaElement>(null);
 
   const [weatherSummary, setWeatherSummary] = React.useState<{
     location: string;
@@ -242,14 +245,19 @@ export function ElFabriXCommandDeck({
 
   React.useEffect(() => {
     let cancelled = false;
+    const DEFAULT_WEATHER_CITY = 'Tarlac City, Philippines';
+    const resolveTargetCity = () => {
+      try {
+        const locationOn = window.localStorage.getItem('elfabrix_weather_autosync') === 'true';
+        if (!locationOn) return DEFAULT_WEATHER_CITY;
+        return window.localStorage.getItem('elfabrix_weather_city')?.trim() || DEFAULT_WEATHER_CITY;
+      } catch {
+        return DEFAULT_WEATHER_CITY;
+      }
+    };
     const loadSummary = async () => {
       try {
-        let city = 'Manila';
-        try {
-          city = window.localStorage.getItem('elfabrix_weather_city')?.trim() || 'Manila';
-        } catch {
-          // ignore
-        }
+        const city = resolveTargetCity();
         const res = await fetch(`/api/weather/live?city=${encodeURIComponent(city)}`);
         if (!res.ok) return;
         const data = (await res.json()) as {
@@ -267,11 +275,32 @@ export function ElFabriXCommandDeck({
         // leave summary empty when offline
       }
     };
+    const onWeatherUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<{ location?: string; tempC?: number; condition?: string }>).detail;
+      if (detail && typeof detail.location === 'string') {
+        setWeatherSummary({
+          location: detail.location,
+          tempC: Number(detail.tempC ?? 0),
+          condition: detail.condition || 'Live',
+        });
+      } else {
+        void loadSummary();
+      }
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === 'elfabrix_weather_city' || e.key === 'elfabrix_weather_autosync') {
+        void loadSummary();
+      }
+    };
     void loadSummary();
     const timer = window.setInterval(() => void loadSummary(), 10 * 60 * 1000);
+    window.addEventListener('elfabrix-weather-updated', onWeatherUpdated);
+    window.addEventListener('storage', onStorage);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      window.removeEventListener('elfabrix-weather-updated', onWeatherUpdated);
+      window.removeEventListener('storage', onStorage);
     };
   }, []);
 
@@ -414,22 +443,22 @@ export function ElFabriXCommandDeck({
           </div>
         </header>
 
-        {/* ROW 1 — 4 KPI CARDS + SYSTEM HEALTH GAUGE */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-3.5 items-stretch">
+        {/* ROW 1 — COMPACT 4 KPI CARDS + SYSTEM HEALTH GAUGE */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-2.5 items-stretch">
           <button
             type="button"
             onClick={() => onNavigate?.('applications')}
-            className={`xl:col-span-2 ${glassCard} p-4 flex items-center gap-3.5 text-left hover:border-sky-300/60 transition-colors`}
+            className={`xl:col-span-2 ${glassCard} rounded-xl px-3 py-2.5 flex items-center gap-2.5 text-left hover:border-sky-300/60 transition-colors`}
           >
-            <div className="w-13 h-13 rounded-2xl bg-sky-500/20 border border-sky-400/50 shadow-[0_0_20px_rgba(56,189,248,0.3)] flex items-center justify-center shrink-0">
-              <LayoutGrid className="w-6 h-6 text-sky-300" />
+            <div className="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/50 shadow-[0_0_14px_rgba(56,189,248,0.28)] flex items-center justify-center shrink-0">
+              <LayoutGrid className="w-4 h-4 text-sky-300" />
             </div>
             <div className="min-w-0">
-              <p className="text-3xl font-bold text-white leading-none tabular-nums">
+              <p className="text-xl font-bold text-white leading-none tabular-nums">
                 {String(applications.length).padStart(2, '0')}
               </p>
-              <p className="text-xs font-semibold text-slate-200 mt-1">Applications</p>
-              <p className="text-[10.5px] text-emerald-300 truncate">
+              <p className="text-[11px] font-semibold text-slate-200 leading-tight mt-0.5 truncate">Applications</p>
+              <p className="text-[9.5px] text-emerald-300 leading-tight truncate">
                 {applications.length > 0 ? 'Registered Live' : 'None Registered'}
               </p>
             </div>
@@ -438,85 +467,87 @@ export function ElFabriXCommandDeck({
           <button
             type="button"
             onClick={() => onNavigate?.('agents')}
-            className={`xl:col-span-2 ${glassCard} p-4 flex items-center gap-3.5 text-left hover:border-emerald-300/60 transition-colors`}
+            className={`xl:col-span-2 ${glassCard} rounded-xl px-3 py-2.5 flex items-center gap-2.5 text-left hover:border-emerald-300/60 transition-colors`}
           >
-            <div className="w-13 h-13 rounded-2xl bg-emerald-500/20 border border-emerald-400/50 shadow-[0_0_20px_rgba(16,185,129,0.35)] flex items-center justify-center shrink-0">
-              <Bot className="w-6 h-6 text-emerald-300" />
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/50 shadow-[0_0_14px_rgba(16,185,129,0.3)] flex items-center justify-center shrink-0">
+              <Bot className="w-4 h-4 text-emerald-300" />
             </div>
             <div className="min-w-0">
-              <p className="text-3xl font-bold text-white leading-none tabular-nums">
+              <p className="text-xl font-bold text-white leading-none tabular-nums">
                 {String(activeAgentsCount).padStart(2, '0')}
               </p>
-              <p className="text-xs font-semibold text-slate-200 mt-1">Active Agents</p>
-              <p className="text-[10.5px] text-emerald-300 truncate">In Registry</p>
+              <p className="text-[11px] font-semibold text-slate-200 leading-tight mt-0.5 truncate">Active Agents</p>
+              <p className="text-[9.5px] text-emerald-300 leading-tight truncate">In Registry</p>
             </div>
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate?.('agents')}
-            className={`xl:col-span-2 ${glassCard} p-4 flex items-center gap-3.5 text-left hover:border-amber-300/60 transition-colors`}
+            className={`xl:col-span-2 ${glassCard} rounded-xl px-3 py-2.5 flex items-center gap-2.5 text-left hover:border-amber-300/60 transition-colors`}
           >
-            <div className="w-13 h-13 rounded-2xl bg-amber-500/20 border border-amber-400/50 shadow-[0_0_20px_rgba(245,158,11,0.32)] flex items-center justify-center shrink-0">
-              <Hourglass className="w-6 h-6 text-amber-300" />
+            <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/50 shadow-[0_0_14px_rgba(245,158,11,0.28)] flex items-center justify-center shrink-0">
+              <Hourglass className="w-4 h-4 text-amber-300" />
             </div>
             <div className="min-w-0">
-              <p className="text-3xl font-bold text-white leading-none tabular-nums">
+              <p className="text-xl font-bold text-white leading-none tabular-nums">
                 {String(idleAgentsCount).padStart(2, '0')}
               </p>
-              <p className="text-xs font-semibold text-slate-200 mt-1">Idle Agents</p>
-              <p className="text-[10.5px] text-amber-300 truncate">Waiting for Tasks</p>
+              <p className="text-[11px] font-semibold text-slate-200 leading-tight mt-0.5 truncate">Idle Agents</p>
+              <p className="text-[9.5px] text-amber-300 leading-tight truncate">Waiting for Tasks</p>
             </div>
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate?.('diagnostics')}
-            className={`xl:col-span-2 ${glassCard} p-4 flex items-center gap-3.5 text-left hover:border-rose-300/60 transition-colors`}
+            className={`xl:col-span-2 ${glassCard} rounded-xl px-3 py-2.5 flex items-center gap-2.5 text-left hover:border-rose-300/60 transition-colors`}
           >
-            <div className="w-13 h-13 rounded-2xl bg-rose-500/20 border border-rose-400/50 shadow-[0_0_20px_rgba(244,63,94,0.35)] flex items-center justify-center shrink-0">
-              <AlertTriangle className="w-6 h-6 text-rose-300" />
+            <div className="w-9 h-9 rounded-xl bg-rose-500/20 border border-rose-400/50 shadow-[0_0_14px_rgba(244,63,94,0.3)] flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-4 h-4 text-rose-300" />
             </div>
             <div className="min-w-0">
-              <p className="text-3xl font-bold text-white leading-none tabular-nums">
+              <p className="text-xl font-bold text-white leading-none tabular-nums">
                 {String(errorCount).padStart(2, '0')}
               </p>
-              <p className="text-xs font-semibold text-slate-200 mt-1">Errors</p>
-              <p className={`text-[10.5px] truncate ${errorCount > 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
+              <p className="text-[11px] font-semibold text-slate-200 leading-tight mt-0.5 truncate">Errors</p>
+              <p className={`text-[9.5px] leading-tight truncate ${errorCount > 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
                 {errorCount > 0 ? 'Needs Attention' : 'Clear'}
               </p>
             </div>
           </button>
 
-          {/* System Health Gauge Card */}
-          <div className={`sm:col-span-2 xl:col-span-4 ${glassCard} p-4 flex flex-col justify-between`}>
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <span className="text-xs font-semibold text-white">System Health</span>
-              <span className="text-[10px] font-mono text-cyan-300/80">
-                Readiness Score
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-4">
+          {/* Compact System Health Gauge Card */}
+          <div className={`sm:col-span-2 xl:col-span-4 ${glassCard} rounded-xl px-3 py-2 flex items-center gap-3`}>
+            <div className="shrink-0">
               <RadialRing
                 valuePct={readinessPct}
                 displayText={readinessPct === null ? '—' : `${readinessPct}%`}
                 color="#22c55e"
-                size={76}
-                stroke={7}
+                size={48}
+                stroke={5}
               />
-              <div className="flex-1 space-y-1 text-xs">
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="text-[11px] font-semibold text-white truncate">System Health</span>
+                <span className="text-[9.5px] font-mono text-cyan-300/80 shrink-0">
+                  Readiness Score
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10px]">
                 {[
                   { label: 'CPU', dot: 'bg-rose-400', val: 'N/A' },
                   { label: 'RAM', dot: 'bg-amber-400', val: 'N/A' },
                   { label: 'Disk', dot: 'bg-emerald-400', val: 'N/A' },
                   { label: 'Network', dot: 'bg-teal-400', val: 'N/A' },
                 ].map((row) => (
-                  <div key={row.label} className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-slate-300">
-                      <span className={`w-2 h-2 rounded-full ${row.dot}`} />
+                  <div key={row.label} className="flex items-center justify-between gap-1.5 min-w-0">
+                    <span className="inline-flex items-center gap-1 text-slate-300 truncate">
+                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${row.dot}`} />
                       {row.label}
                     </span>
-                    <span className="font-mono text-[11px] text-slate-400" title="Connect local Windows agent for live host readings">
+                    <span className="font-mono text-[9.5px] text-slate-400 shrink-0" title="Connect local Windows agent for live host readings">
                       {row.val}
                     </span>
                   </div>
@@ -527,169 +558,208 @@ export function ElFabriXCommandDeck({
         </div>
 
         {/* ROW 2 — CENTERPIECE HERO DECK */}
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-          {/* Left: Vertical State Timeline + Glowing Orb */}
-          <div className="xl:col-span-5 flex items-center gap-3 sm:gap-4 px-1 py-2">
-            {/* Vertical Orb State Timeline */}
-            <div className="relative flex flex-col justify-between gap-3.5 shrink-0 py-2">
-              <div className="pointer-events-none absolute left-[15px] top-5 bottom-5 w-[2px] bg-gradient-to-b from-emerald-400/50 via-cyan-400/40 to-emerald-400/50" />
-              {TIMELINE_STATES.map((st) => {
-                const isActive = st.match.includes(orbState);
-                return (
-                  <div key={st.key} className="relative z-10 flex items-center gap-2.5">
-                    <div
-                      className={`w-8 h-8 rounded-full border flex items-center justify-center transition-all ${
-                        isActive
-                          ? st.ringClass
-                          : 'border-white/20 bg-[#051430] text-slate-400'
-                      }`}
-                    >
-                      {st.key === 'idle' && <span className={`w-2.5 h-2.5 rounded-full ${isActive ? 'bg-emerald-300' : 'bg-emerald-500/70'}`} />}
-                      {st.key === 'listening' && <Activity className="w-4 h-4" />}
-                      {st.key === 'processing' && <Cpu className="w-4 h-4" />}
-                      {st.key === 'speaking' && <Volume2 className="w-4 h-4" />}
-                      {st.key === 'executing' && <Check className="w-4 h-4" />}
-                    </div>
-                    <div className="leading-tight hidden sm:block">
-                      <p className={`text-xs font-semibold ${isActive ? 'text-white' : 'text-slate-300'}`}>
-                        {st.label}
-                      </p>
-                      <p className="text-[10px] text-slate-400">{st.sub}</p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Holographic Metallic ElFabriX */}
-            <div className="flex-1 flex flex-col items-center justify-center min-w-0">
-              <ElFabriXOrb
-                state={orbState}
-                isDark={true}
-                reducedMotion={reducedMotion}
-                activeOperation={activeOperation}
-                micActive={micActive}
-                audioLevel={audioLevel}
-                onToggleListen={onToggleMic}
-                variant="deck"
-              />
-            </div>
-          </div>
-
-          {/* Center: Voice Greeting & Push-to-Talk Card */}
-          <section className={`xl:col-span-4 ${glassCard} border-cyan-300/45 p-5 flex flex-col justify-between gap-4`}>
-            <div className="text-center space-y-2">
-              <div className="inline-flex items-center justify-center gap-2 text-cyan-300">
-                <span className="h-3 w-0.5 rounded-full bg-cyan-400/70" />
-                <span className="h-5 w-0.5 rounded-full bg-cyan-300" />
-                <Mic className="w-5 h-5" />
-                <span className="h-5 w-0.5 rounded-full bg-cyan-300" />
-                <span className="h-3 w-0.5 rounded-full bg-cyan-400/70" />
+        <div className="grid grid-cols-1 xl:grid-cols-[minmax(240px,calc(41.666%-3cm-10px))_minmax(0,1fr)_minmax(240px,25%)] gap-4 items-stretch">
+          {/* Left: Compact Voice Greeting, Push-to-Talk & 5-State Timeline Card (-3cm width) */}
+          <section className={`${glassCard} border-cyan-300/45 p-4 flex flex-col justify-between gap-4 min-w-0`}>
+            <div className="text-center space-y-1">
+              <div className="inline-flex items-center justify-center gap-1.5 text-cyan-300 mb-0.5">
+                <span className="h-2 w-0.5 rounded-full bg-cyan-400/70" />
+                <span className="h-3.5 w-0.5 rounded-full bg-cyan-300" />
+                <Mic className="w-4 h-4" />
+                <span className="h-3.5 w-0.5 rounded-full bg-cyan-300" />
+                <span className="h-2 w-0.5 rounded-full bg-cyan-400/70" />
               </div>
-              <h2 className="text-2xl font-bold text-white leading-tight">{greeting}!</h2>
-              <p className="text-sm font-medium text-slate-100">
+              <h2 className="text-lg font-bold text-white leading-tight">{greeting}!</h2>
+              <p className="text-[11.5px] font-medium text-slate-100 leading-snug">
                 {apiHealthy === false
                   ? 'Backend API unreachable.'
                   : liveStatus?.geminiConfigured
                   ? 'ElFabriX is ready.'
                   : 'Add API key for live AI replies.'}
               </p>
-              <p className="text-sm font-semibold text-cyan-300">How may I assist you?</p>
+              <p className="text-[11.5px] font-semibold text-cyan-300 leading-snug">
+                How may I assist you?
+              </p>
             </div>
 
-            {/* Glowing Circular Mic Push-to-Talk Button */}
-            <div className="flex flex-col items-center gap-2.5">
+            {/* Compact Push-to-Talk Strip */}
+            <div className="flex items-center gap-2.5 rounded-xl bg-cyan-500/[0.07] border border-cyan-400/25 p-2.5 min-w-0">
               <button
                 type="button"
                 onClick={onToggleMic}
                 aria-pressed={micActive}
                 aria-label={micActive ? 'Stop listening and send voice command' : 'Tap to speak to ElFabriX AI'}
-                className={`w-20 h-20 rounded-full border-2 flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 ${
+                className={`w-11 h-11 rounded-full border-2 flex items-center justify-center shrink-0 transition-all duration-200 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 ${
                   micActive
-                    ? 'bg-emerald-500/30 border-emerald-300 text-emerald-100 shadow-[0_0_32px_rgba(16,185,129,0.7)]'
-                    : 'bg-cyan-500/20 border-cyan-300 text-cyan-100 shadow-[0_0_32px_rgba(34,211,238,0.6)]'
+                    ? 'bg-emerald-500/30 border-emerald-300 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.65)]'
+                    : 'bg-cyan-500/20 border-cyan-300 text-cyan-100 shadow-[0_0_20px_rgba(34,211,238,0.5)]'
                 }`}
               >
-                {micActive ? <MicOff className="w-8 h-8" /> : <Mic className="w-8 h-8" />}
+                {micActive ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
               </button>
-              <p className="text-[11px] text-slate-300 text-center line-clamp-2 max-w-[230px]">
-                {micActive ? 'Listening… tap to stop & send' : lastReply}
-              </p>
+              <div className="min-w-0 flex-1">
+                <p className="text-[10.5px] font-semibold text-cyan-200 leading-tight">
+                  {micActive ? 'Listening… tap to send' : 'Tap mic to speak'}
+                </p>
+                <p className="text-[10px] text-slate-300 leading-snug line-clamp-2 mt-0.5">
+                  {micActive ? 'Voice capture active' : lastReply}
+                </p>
+              </div>
             </div>
 
-            {/* Subtle text command fallback */}
-            <form onSubmit={onSubmitQuickOrb} className="flex items-center gap-1.5">
-              <input
-                type="text"
+            {/* Compact 5-State Timeline */}
+            <div className="rounded-xl bg-[#031029]/65 border border-cyan-400/20 px-2.5 py-2.5">
+              <div className="relative flex flex-col gap-2">
+                <div className="pointer-events-none absolute left-[11px] top-3 bottom-3 w-[1.5px] bg-gradient-to-b from-emerald-400/50 via-cyan-400/40 to-emerald-400/50" />
+                {TIMELINE_STATES.map((st) => {
+                  const isActive = st.match.includes(orbState);
+                  return (
+                    <div
+                      key={st.key}
+                      className={`relative z-10 flex items-center gap-2 rounded-lg px-1 py-0.5 transition-colors ${
+                        isActive ? 'bg-white/[0.06]' : ''
+                      }`}
+                    >
+                      <div
+                        className={`w-6 h-6 rounded-full border flex items-center justify-center shrink-0 transition-all ${
+                          isActive
+                            ? st.ringClass
+                            : 'border-white/20 bg-[#051430] text-slate-400'
+                        }`}
+                      >
+                        {st.key === 'idle' && (
+                          <span className={`w-2 h-2 rounded-full ${isActive ? 'bg-emerald-300' : 'bg-emerald-500/70'}`} />
+                        )}
+                        {st.key === 'listening' && <Activity className="w-3 h-3" />}
+                        {st.key === 'processing' && <Cpu className="w-3 h-3" />}
+                        {st.key === 'speaking' && <Volume2 className="w-3 h-3" />}
+                        {st.key === 'executing' && <Check className="w-3 h-3" />}
+                      </div>
+                      <div className="flex-1 flex items-center justify-between gap-2 min-w-0">
+                        <span className={`text-[11px] font-semibold truncate ${isActive ? 'text-white' : 'text-slate-300'}`}>
+                          {st.label}
+                        </span>
+                        <span className={`text-[9.5px] shrink-0 ${isActive ? 'text-cyan-200' : 'text-slate-400'}`}>
+                          {st.sub}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 2.5cm Tall Chat Command Input */}
+            <form onSubmit={onSubmitQuickOrb} className="flex items-stretch gap-1.5 min-w-0">
+              <textarea
+                ref={quickInputRef}
                 value={orbQuickInput}
                 onChange={(e) => onOrbQuickInputChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    if (orbQuickInput.trim() && !isOrbProcessing) {
+                      e.currentTarget.form?.requestSubmit();
+                    }
+                  }
+                }}
                 disabled={isOrbProcessing}
                 placeholder="Type a command to Orb..."
-                className="flex-1 h-8 px-2.5 rounded-lg bg-[#030e24] border border-cyan-400/25 text-[11.5px] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-300"
+                className="flex-1 min-w-0 h-[2.5cm] resize-none px-2.5 py-2 rounded-xl bg-[#030e24] border border-cyan-400/30 text-[11px] leading-relaxed text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-300"
               />
-              <button
-                type="submit"
-                disabled={!orbQuickInput.trim() || isOrbProcessing}
-                aria-label="Send command to Orb"
-                className="h-8 px-2.5 rounded-lg bg-cyan-500 text-slate-950 font-semibold text-xs hover:bg-cyan-400 disabled:opacity-40"
-              >
-                <Send className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate?.('telegram')}
-                title="Open Telegram"
-                aria-label="Open Telegram"
-                className="h-8 px-2 rounded-lg bg-sky-500/15 border border-sky-400/40 text-sky-200 hover:bg-sky-500/25 inline-flex items-center gap-1 text-[10.5px] font-semibold shrink-0"
-              >
-                <Send className="w-3 h-3" />
-                <span>TG</span>
-              </button>
+              <div className="flex flex-col gap-1.5 shrink-0 w-10 h-[2.5cm]">
+                <button
+                  type="submit"
+                  disabled={!orbQuickInput.trim() || isOrbProcessing}
+                  aria-label="Send command to Orb"
+                  title="Send command"
+                  className="flex-1 rounded-xl bg-cyan-500 text-slate-950 font-semibold flex items-center justify-center hover:bg-cyan-400 disabled:opacity-40"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate?.('telegram')}
+                  title="Open Telegram"
+                  aria-label="Open Telegram"
+                  className="h-9 rounded-xl bg-sky-500/15 border border-sky-400/40 text-sky-200 hover:bg-sky-500/25 flex flex-col items-center justify-center gap-0.5 text-[9.5px] font-semibold"
+                >
+                  <Send className="w-2.5 h-2.5" />
+                  <span>TG</span>
+                </button>
+              </div>
             </form>
 
             {orbError && (
-              <div className="rounded-lg bg-rose-500/15 border border-rose-400/40 px-2.5 py-1.5 text-[11px] text-rose-200 flex items-center justify-between gap-2">
+              <div className="rounded-lg bg-rose-500/15 border border-rose-400/40 px-2.5 py-1.5 text-[10px] text-rose-200 flex items-center justify-between gap-1.5">
                 <span className="truncate">{orbError}</span>
-                <button type="button" onClick={onDismissOrbError} className="text-rose-200 hover:text-white">
+                <button type="button" onClick={onDismissOrbError} className="text-rose-200 hover:text-white shrink-0">
                   <X className="w-3 h-3" />
                 </button>
               </div>
             )}
 
-            {/* 3 Control Buttons matching screenshot: Mute / Stop / Settings */}
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={onToggleMute}
-                className="flex flex-col items-center justify-center gap-1 py-2.5 rounded-xl bg-[#07193a] border border-cyan-400/25 text-[11px] font-medium text-slate-200 hover:border-cyan-300/60"
-              >
-                {isMuted ? <VolumeX className="w-4 h-4 text-rose-300" /> : <Volume2 className="w-4 h-4 text-cyan-300" />}
-                <span>{isMuted ? 'Unmute' : 'Mute'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={onStopOperation}
-                className="flex flex-col items-center justify-center gap-1 py-2.5 rounded-xl bg-[#07193a] border border-cyan-400/25 text-[11px] font-medium text-slate-200 hover:border-rose-400/60"
-              >
-                <Square className="w-4 h-4 fill-current text-slate-100" />
-                <span>Stop</span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="flex flex-col items-center justify-center gap-1 py-2.5 rounded-xl bg-[#07193a] border border-cyan-400/25 text-[11px] font-medium text-slate-200 hover:border-cyan-300/60"
-              >
-                <Settings className="w-4 h-4 text-cyan-300" />
-                <span>Settings</span>
-              </button>
+            {/* 3 Control Buttons: Mute / Stop / Settings */}
+            <div className="space-y-2">
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  className="flex flex-col items-center justify-center gap-0.5 py-2 rounded-lg bg-[#07193a] border border-cyan-400/25 text-[10px] font-medium text-slate-200 hover:border-cyan-300/60"
+                >
+                  {isMuted ? <VolumeX className="w-3.5 h-3.5 text-rose-300" /> : <Volume2 className="w-3.5 h-3.5 text-cyan-300" />}
+                  <span>{isMuted ? 'Unmute' : 'Mute'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onStopOperation}
+                  className="flex flex-col items-center justify-center gap-0.5 py-2 rounded-lg bg-[#07193a] border border-cyan-400/25 text-[10px] font-medium text-slate-200 hover:border-rose-400/60"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current text-slate-100" />
+                  <span>Stop</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="flex flex-col items-center justify-center gap-0.5 py-2 rounded-lg bg-[#07193a] border border-cyan-400/25 text-[10px] font-medium text-slate-200 hover:border-cyan-300/60"
+                >
+                  <Settings className="w-3.5 h-3.5 text-cyan-300" />
+                  <span>Settings</span>
+                </button>
+              </div>
+              <p className="text-[9.5px] font-mono text-center text-slate-400 truncate" title={caption}>
+                {caption}
+              </p>
             </div>
-            <p className="text-[10px] font-mono text-center text-slate-400 truncate" title={caption}>
-              {caption}
-            </p>
           </section>
 
+          {/* Center: High-Tech Glowing Orb + Collapsible Quick Prompts */}
+          <div className="flex flex-col items-center justify-center gap-3 px-2 py-2 min-w-0">
+            <ElFabriXOrb
+              state={orbState}
+              isDark={true}
+              reducedMotion={reducedMotion}
+              activeOperation={activeOperation}
+              micActive={micActive}
+              audioLevel={audioLevel}
+              onToggleListen={onToggleMic}
+              variant="deck"
+            />
+            <div className="w-full max-w-[360px]">
+              <OrbPromptLibrary
+                isDark={true}
+                compact
+                weatherSummary={weatherSummary}
+                onSelect={(text) => {
+                  onOrbQuickInputChange(text);
+                  quickInputRef.current?.focus();
+                }}
+              />
+            </div>
+          </div>
+
           {/* Far Right: Unified Messaging Panel */}
-          <section className={`xl:col-span-3 ${glassCard} p-4 flex flex-col gap-3`}>
+          <section className={`${glassCard} p-4 flex flex-col gap-3 min-w-0`}>
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-white flex items-center gap-1.5">
                 <MessageSquareText className="w-4 h-4 text-cyan-300" />
@@ -750,6 +820,13 @@ export function ElFabriXCommandDeck({
                   icon: CloudSun,
                   iconBg: 'bg-sky-400 text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.45)]',
                   target: 'weather' as NavSection,
+                },
+                {
+                  name: 'News Update',
+                  detail: 'Top 5 World · PH National · Region 3',
+                  icon: Newspaper,
+                  iconBg: 'bg-indigo-500 text-white shadow-[0_0_12px_rgba(99,102,241,0.45)]',
+                  target: 'news' as NavSection,
                 },
                 {
                   name: 'Workflows',

@@ -6,6 +6,7 @@ export type NavSection =
   | 'notes'
   | 'mcp-notebooklm'
   | 'weather'
+  | 'news'
   | 'telegram'
   | 'diagnostics'
   | 'efx-mod-i'

@@ -4,12 +4,12 @@ import {
   Mic,
   MicOff,
   Send,
-  Sparkles,
   Square,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
+import { HIGH_TECH_ORB_SRC } from './ElFabriXOrb';
 import type { NavSection } from '../types';
 import {
   type BrowserSpeechRecognition,
@@ -609,7 +609,7 @@ export function PersistentOrbLauncher({
           </div>
 
           {/* Conversation thread */}
-          <div className="max-h-[250px] overflow-y-auto p-3.5 space-y-2 text-xs">
+          <div className="min-h-[calc(96px+3cm)] max-h-[min(calc(250px+3cm),calc(100vh-15rem))] overflow-y-auto p-3.5 space-y-2 text-xs">
             {messages.length === 0 && !isListening && !liveTranscript ? (
               <p className="text-slate-400 leading-relaxed">
                 Tap the microphone to speak directly to ElFabriX AI, or type below. Replies are spoken aloud with {voiceName} unless muted.
@@ -756,15 +756,29 @@ export function PersistentOrbLauncher({
           className="group relative flex items-center gap-2.5 pl-2.5 pr-4 py-2 rounded-full bg-[#07183b]/95 border border-cyan-400/50 shadow-[0_8px_30px_rgba(34,211,238,0.28)] hover:border-cyan-300 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
         >
           <span
-            className={`relative flex h-8 w-8 items-center justify-center rounded-full shadow-inner ${
+            className={`relative flex h-9 w-9 items-center justify-center rounded-full overflow-hidden bg-[#020a1f] ring-1 ${
               isListening
-                ? 'bg-gradient-to-br from-emerald-300 via-teal-500 to-cyan-700'
+                ? 'ring-emerald-300/80 shadow-[0_0_14px_rgba(16,185,129,0.75)]'
                 : isSpeaking
-                ? 'bg-gradient-to-br from-teal-300 via-cyan-400 to-sky-700 animate-pulse'
-                : 'bg-gradient-to-br from-cyan-300 via-sky-500 to-blue-700'
+                ? 'ring-teal-200/80 shadow-[0_0_14px_rgba(45,212,191,0.75)]'
+                : 'ring-cyan-300/70 shadow-[0_0_12px_rgba(34,211,238,0.6)]'
             }`}
           >
-            <Sparkles className="w-4 h-4 text-white" />
+            <img
+              src={HIGH_TECH_ORB_SRC}
+              alt=""
+              referrerPolicy="no-referrer"
+              className={`w-[124%] h-[124%] max-w-none object-cover mix-blend-screen ${
+                isListening || isSpeaking || isBusy ? 'efx-core-image-active' : 'efx-core-image'
+              }`}
+              style={{
+                filter: isListening
+                  ? 'hue-rotate(-38deg) brightness(1.18) saturate(1.25)'
+                  : isSpeaking
+                  ? 'hue-rotate(-14deg) brightness(1.2) saturate(1.25)'
+                  : 'brightness(1.12) saturate(1.18)',
+              }}
+            />
           </span>
           <span className="text-xs font-semibold text-white tracking-wide whitespace-nowrap">
             ElFabriX

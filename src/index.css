@@ -1149,6 +1149,81 @@
   }
 }
 
+@keyframes efx-gyro-a {
+  0% {
+    transform: rotateX(68deg) rotateY(12deg) rotateZ(0deg);
+  }
+  50% {
+    transform: rotateX(58deg) rotateY(-16deg) rotateZ(180deg);
+  }
+  100% {
+    transform: rotateX(68deg) rotateY(12deg) rotateZ(360deg);
+  }
+}
+
+@keyframes efx-gyro-b {
+  0% {
+    transform: rotateX(-64deg) rotateY(24deg) rotateZ(360deg);
+  }
+  50% {
+    transform: rotateX(-52deg) rotateY(-22deg) rotateZ(180deg);
+  }
+  100% {
+    transform: rotateX(-64deg) rotateY(24deg) rotateZ(0deg);
+  }
+}
+
+@keyframes efx-gyro-c {
+  0% {
+    transform: rotateX(22deg) rotateY(70deg) rotateZ(0deg);
+  }
+  50% {
+    transform: rotateX(-18deg) rotateY(58deg) rotateZ(180deg);
+  }
+  100% {
+    transform: rotateX(22deg) rotateY(70deg) rotateZ(360deg);
+  }
+}
+
+@keyframes efx-core-spin {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.045);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+@keyframes efx-sonar-pulse {
+  0% {
+    transform: scale(0.72);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(1.24);
+    opacity: 0;
+  }
+}
+
+@keyframes efx-hud-flicker {
+  0%,
+  100% {
+    opacity: 0.85;
+  }
+  42% {
+    opacity: 1;
+  }
+  44% {
+    opacity: 0.65;
+  }
+  46% {
+    opacity: 1;
+  }
+}
+
 .efx-ring-slow {
   animation: efx-ring-spin 22s linear infinite;
 }
@@ -1158,7 +1233,58 @@
 }
 
 .efx-ring-fast {
-  animation: efx-ring-spin 6.5s linear infinite;
+  animation: efx-ring-spin 5.5s linear infinite;
+}
+
+.efx-gyro-scene {
+  perspective: 680px;
+  transform-style: preserve-3d;
+}
+
+.efx-gyro-a {
+  animation: efx-gyro-a 11s linear infinite;
+}
+
+.efx-gyro-a-fast {
+  animation: efx-gyro-a 4.8s linear infinite;
+}
+
+.efx-gyro-b {
+  animation: efx-gyro-b 14s linear infinite;
+}
+
+.efx-gyro-b-fast {
+  animation: efx-gyro-b 5.8s linear infinite;
+}
+
+.efx-gyro-c {
+  animation: efx-gyro-c 18s linear infinite;
+}
+
+.efx-gyro-c-fast {
+  animation: efx-gyro-c 7.2s linear infinite;
+}
+
+.efx-core-image {
+  animation: efx-core-spin 24s linear infinite;
+  will-change: transform;
+}
+
+.efx-core-image-active {
+  animation: efx-core-spin 9.5s linear infinite;
+  will-change: transform;
+}
+
+.efx-sonar-ring {
+  animation: efx-sonar-pulse 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.efx-sonar-ring-delay {
+  animation: efx-sonar-pulse 2.6s cubic-bezier(0.16, 1, 0.3, 1) 1.3s infinite;
+}
+
+.efx-hud-flicker {
+  animation: efx-hud-flicker 4.5s ease-in-out infinite;
 }
 
 .efx-orb-core {
@@ -1166,7 +1292,7 @@
 }
 
 .efx-orb-core-active {
-  animation: efx-orb-breathe 1.4s ease-in-out infinite;
+  animation: efx-orb-breathe 1.3s ease-in-out infinite;
 }
 
 .efx-wave-bar {
@@ -1182,6 +1308,17 @@
   .efx-ring-slow,
   .efx-ring-mid,
   .efx-ring-fast,
+  .efx-gyro-a,
+  .efx-gyro-a-fast,
+  .efx-gyro-b,
+  .efx-gyro-b-fast,
+  .efx-gyro-c,
+  .efx-gyro-c-fast,
+  .efx-core-image,
+  .efx-core-image-active,
+  .efx-sonar-ring,
+  .efx-sonar-ring-delay,
+  .efx-hud-flicker,
   .efx-orb-core,
   .efx-orb-core-active,
   .efx-wave-bar {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -8,6 +8,7 @@ import {
   CloudRain,
   CloudSun,
   Droplets,
+  LocateFixed,
   MapPin,
   RefreshCw,
   Search,
@@ -50,6 +51,42 @@ interface LiveWeatherViewProps {
 }
 
 const STORAGE_KEY = 'elfabrix_weather_city';
+const AUTOSYNC_STORAGE_KEY = 'elfabrix_weather_autosync';
+const DEFAULT_LOCATION = 'Tarlac City, Philippines';
+const MIN_MOVE_KM = 1.0;
+
+function emitWeatherUpdated(data: LiveWeatherPayload) {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent('elfabrix-weather-updated', {
+      detail: {
+        location: (data.location || DEFAULT_LOCATION).split(',')[0],
+        fullLocation: data.location || DEFAULT_LOCATION,
+        tempC: Number(data.current?.tempC ?? 0),
+        condition: data.current?.condition || 'Live',
+      },
+    })
+  );
+}
+
+type LocationSyncSource = 'gps' | 'ip' | 'manual';
+
+function distanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const r = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function formatCoords(lat: number, lon: number): string {
+  const latDir = lat >= 0 ? 'N' : 'S';
+  const lonDir = lon >= 0 ? 'E' : 'W';
+  return `${Math.abs(lat).toFixed(4)}°${latDir}, ${Math.abs(lon).toFixed(4)}°${lonDir}`;
+}
 
 function WeatherIcon({ code, className }: { code: number; className?: string }) {
   if (code === 0 || code === 1) return <Sun className={className} />;
@@ -68,21 +105,49 @@ function formatDayLabel(isoDate: string, idx: number): string {
 }
 
 export function LiveWeatherView({ onBack, onToast }: LiveWeatherViewProps) {
+  const [autoSync, setAutoSync] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem(AUTOSYNC_STORAGE_KEY);
+      return saved === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [city, setCity] = useState<string>(() => {
     try {
-      return window.localStorage.getItem(STORAGE_KEY)?.trim() || 'Manila';
+      const locationOn = window.localStorage.getItem(AUTOSYNC_STORAGE_KEY) === 'true';
+      if (!locationOn) {
+        return DEFAULT_LOCATION;
+      }
+      return window.localStorage.getItem(STORAGE_KEY)?.trim() || DEFAULT_LOCATION;
     } catch {
-      return 'Manila';
+      return DEFAULT_LOCATION;
     }
   });
   const [searchInput, setSearchInput] = useState(city);
   const [weather, setWeather] = useState<LiveWeatherPayload | null>(null);
   const [loading, setLoading] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [syncSource, setSyncSource] = useState<LocationSyncSource>('manual');
+  const [syncHint, setSyncHint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const loadWeather = useCallback(
-    async (targetCity: string, showNotice = false) => {
-      const cleaned = targetCity.trim() || 'Manila';
+  const lastCoordsRef = useRef<{ lat: number; lon: number } | null>(null);
+  const cityRef = useRef(city);
+  cityRef.current = city;
+
+  const persistAutoSync = useCallback((next: boolean) => {
+    setAutoSync(next);
+    try {
+      window.localStorage.setItem(AUTOSYNC_STORAGE_KEY, String(next));
+    } catch {
+      // ignore storage quota
+    }
+  }, []);
+
+  const loadWeatherByCity = useCallback(
+    async (targetCity: string, options?: { showNotice?: boolean; source?: LocationSyncSource }) => {
+      const cleaned = targetCity.trim() || DEFAULT_LOCATION;
       setLoading(true);
       setError(null);
       try {
@@ -94,13 +159,18 @@ export function LiveWeatherView({ onBack, onToast }: LiveWeatherViewProps) {
           throw new Error(data.error || `HTTP ${res.status}`);
         }
         setWeather(data);
-        setCity(cleaned);
+        const savedLabel = data.queryCity || cleaned;
+        setCity(savedLabel);
+        setSearchInput(savedLabel);
+        setSyncSource(options?.source ?? 'manual');
+        lastCoordsRef.current = null;
         try {
-          window.localStorage.setItem(STORAGE_KEY, cleaned);
+          window.localStorage.setItem(STORAGE_KEY, savedLabel);
         } catch {
           // ignore storage quota
         }
-        if (showNotice) {
+        emitWeatherUpdated(data);
+        if (options?.showNotice) {
           onToast?.(`Weather updated for ${data.location}.`);
         }
       } catch (err: any) {
@@ -112,21 +182,230 @@ export function LiveWeatherView({ onBack, onToast }: LiveWeatherViewProps) {
     [onToast]
   );
 
+  const loadWeatherByCoords = useCallback(
+    async (
+      lat: number,
+      lon: number,
+      options?: { source?: LocationSyncSource; label?: string; showNotice?: boolean }
+    ) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams({
+          lat: String(lat),
+          lon: String(lon),
+          ...(options?.label ? { label: options.label } : {}),
+        });
+        const res = await fetch(`/api/weather/live?${params.toString()}`);
+        const data = (await res.json().catch(() => ({}))) as LiveWeatherPayload & {
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        setWeather(data);
+        const resolvedCity = data.queryCity || data.location;
+        setCity(resolvedCity);
+        setSearchInput(resolvedCity);
+        setSyncSource(options?.source ?? 'gps');
+        lastCoordsRef.current = { lat, lon };
+        try {
+          window.localStorage.setItem(STORAGE_KEY, resolvedCity);
+        } catch {
+          // ignore storage quota
+        }
+        emitWeatherUpdated(data);
+        if (options?.showNotice) {
+          onToast?.(`Location synchronized: ${data.location}`);
+        }
+      } catch (err: any) {
+        setError(err?.message || 'Unable to load live weather for your location.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [onToast]
+  );
+
+  const resolveIpLocation = useCallback(
+    async (showNotice = false): Promise<boolean> => {
+      try {
+        const res = await fetch(
+          'https://api.bigdatacloud.net/data/reverse-geocode-client?localityLanguage=en'
+        );
+        if (!res.ok) return false;
+        const geo = (await res.json()) as {
+          latitude?: number;
+          longitude?: number;
+          city?: string;
+          locality?: string;
+          principalSubdivision?: string;
+          countryName?: string;
+        };
+        const label = [geo.city || geo.locality, geo.principalSubdivision, geo.countryName]
+          .filter(Boolean)
+          .filter((v, idx, arr) => arr.indexOf(v) === idx)
+          .join(', ');
+        if (typeof geo.latitude === 'number' && typeof geo.longitude === 'number') {
+          setSyncHint('Synced using approximate IP location (browser GPS unavailable).');
+          await loadWeatherByCoords(geo.latitude, geo.longitude, {
+            source: 'ip',
+            label,
+            showNotice,
+          });
+          return true;
+        }
+        const cityFallback = geo.city || geo.locality;
+        if (cityFallback) {
+          setSyncHint('Synced using approximate IP location (browser GPS unavailable).');
+          await loadWeatherByCity(cityFallback, { source: 'ip', showNotice });
+          return true;
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    },
+    [loadWeatherByCity, loadWeatherByCoords]
+  );
+
+  const syncCurrentLocation = useCallback(
+    async (showNotice = false) => {
+      setLocating(true);
+      setSyncHint(null);
+      try {
+        if (typeof navigator !== 'undefined' && navigator.geolocation) {
+          const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(resolve, reject, {
+              enableHighAccuracy: false,
+              timeout: 8000,
+              maximumAge: 5 * 60 * 1000,
+            });
+          }).catch(() => null);
+
+          if (position) {
+            setSyncHint(null);
+            await loadWeatherByCoords(
+              position.coords.latitude,
+              position.coords.longitude,
+              { source: 'gps', showNotice }
+            );
+            return;
+          }
+        }
+
+        const ipOk = await resolveIpLocation(showNotice);
+        if (!ipOk) {
+          setSyncHint(`Auto-location unavailable — showing default (${DEFAULT_LOCATION}).`);
+          await loadWeatherByCity(DEFAULT_LOCATION, { source: 'manual', showNotice });
+        }
+      } finally {
+        setLocating(false);
+      }
+    },
+    [loadWeatherByCity, loadWeatherByCoords, resolveIpLocation]
+  );
+
+  // Initial load on mount: use live GPS/IP if Turn On Location is ON, otherwise default to Tarlac City, Philippines
   useEffect(() => {
-    void loadWeather(city);
+    if (autoSync) {
+      void syncCurrentLocation(false);
+    } else {
+      void loadWeatherByCity(DEFAULT_LOCATION, { source: 'manual' });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Periodic 10-minute weather refresh
+  useEffect(() => {
     const timer = window.setInterval(() => {
-      void loadWeather(city);
+      if (autoSync) {
+        if (lastCoordsRef.current) {
+          void loadWeatherByCoords(lastCoordsRef.current.lat, lastCoordsRef.current.lon, {
+            source: syncSource === 'ip' ? 'ip' : 'gps',
+          });
+        } else {
+          void syncCurrentLocation(false);
+        }
+      } else {
+        void loadWeatherByCity(cityRef.current, { source: 'manual' });
+      }
     }, 10 * 60 * 1000);
+
     return () => window.clearInterval(timer);
-  }, [city, loadWeather]);
+  }, [autoSync, syncSource, loadWeatherByCity, loadWeatherByCoords, syncCurrentLocation]);
+
+  // Continuously watch device movement while Auto-Sync is enabled
+  useEffect(() => {
+    if (!autoSync || typeof navigator === 'undefined' || !navigator.geolocation) {
+      return;
+    }
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const nextLat = pos.coords.latitude;
+        const nextLon = pos.coords.longitude;
+        const prev = lastCoordsRef.current;
+        if (prev && distanceKm(prev.lat, prev.lon, nextLat, nextLon) < MIN_MOVE_KM) {
+          return;
+        }
+        setSyncHint(null);
+        void loadWeatherByCoords(nextLat, nextLon, { source: 'gps' });
+      },
+      () => {
+        // Silent — initial sync already handles IP fallback cleanly
+      },
+      { enableHighAccuracy: false, maximumAge: 60_000, timeout: 15_000 }
+    );
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [autoSync, loadWeatherByCoords]);
+
+  // Re-sync automatically when returning to the tab while Auto-Sync is enabled
+  useEffect(() => {
+    if (!autoSync) return;
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncCurrentLocation(false);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [autoSync, syncCurrentLocation]);
+
+  const handleRefresh = () => {
+    if (autoSync) {
+      void syncCurrentLocation(true);
+    } else if (lastCoordsRef.current) {
+      void loadWeatherByCoords(lastCoordsRef.current.lat, lastCoordsRef.current.lon, {
+        source: syncSource,
+        showNotice: true,
+      });
+    } else {
+      void loadWeatherByCity(city, { source: 'manual', showNotice: true });
+    }
+  };
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchInput.trim()) return;
-    void loadWeather(searchInput.trim(), true);
+    persistAutoSync(false);
+    setSyncHint(null);
+    void loadWeatherByCity(searchInput.trim(), { source: 'manual', showNotice: true });
   };
 
-  const quickCities = ['Manila', 'Quezon City', 'Cebu', 'Davao', 'Singapore', 'Tokyo'];
+  const handleToggleAutoSync = () => {
+    const next = !autoSync;
+    persistAutoSync(next);
+    if (next) {
+      setSyncHint(null);
+      void syncCurrentLocation(true);
+    } else {
+      setSyncHint(`Turn On Location is OFF — using default (${DEFAULT_LOCATION}).`);
+      setSearchInput(DEFAULT_LOCATION);
+      void loadWeatherByCity(DEFAULT_LOCATION, { source: 'manual', showNotice: true });
+    }
+  };
+
+  const quickCities = ['Tarlac City', 'Manila', 'Quezon City', 'Cebu', 'Davao', 'Singapore', 'Tokyo'];
 
   return (
     <div className="h-full w-full flex flex-col bg-[#050c1d] text-slate-100 overflow-hidden">
@@ -157,11 +436,11 @@ export function LiveWeatherView({ onBack, onToast }: LiveWeatherViewProps) {
           )}
           <button
             type="button"
-            onClick={() => void loadWeather(city, true)}
-            disabled={loading}
+            onClick={handleRefresh}
+            disabled={loading || locating}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-500/20 border border-sky-400/35 text-sky-200 hover:bg-sky-500/30 disabled:opacity-50"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${loading || locating ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </button>
         </div>
@@ -170,7 +449,7 @@ export function LiveWeatherView({ onBack, onToast }: LiveWeatherViewProps) {
       {/* Main Content */}
       <main className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-6">
         <div className="max-w-4xl mx-auto space-y-5">
-          {/* City Search */}
+          {/* City Search & Auto-Sync Location */}
           <section className="rounded-2xl bg-[#071636]/80 border border-cyan-400/20 p-4 space-y-3">
             <form onSubmit={handleSearch} className="flex flex-col sm:flex-row gap-2">
               <div className="relative flex-1">
@@ -179,7 +458,7 @@ export function LiveWeatherView({ onBack, onToast }: LiveWeatherViewProps) {
                   type="text"
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
-                  placeholder="Search city (e.g. Manila, Cebu, Davao, Tokyo)…"
+                  placeholder="Search city (default: Tarlac City, Philippines)…"
                   className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#050c1d] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
                 />
               </div>
@@ -190,26 +469,79 @@ export function LiveWeatherView({ onBack, onToast }: LiveWeatherViewProps) {
               >
                 Check Weather
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  persistAutoSync(true);
+                  void syncCurrentLocation(true);
+                }}
+                disabled={locating}
+                className="h-10 px-4 rounded-xl text-xs font-semibold bg-sky-500/20 border border-sky-400/40 text-sky-200 hover:bg-sky-500/30 disabled:opacity-50 inline-flex items-center justify-center gap-1.5 shrink-0"
+              >
+                <LocateFixed className={`w-3.5 h-3.5 ${locating ? 'animate-pulse' : ''}`} />
+                <span>{locating ? 'Locating…' : 'Sync Location'}</span>
+              </button>
             </form>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {quickCities.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => {
-                    setSearchInput(c);
-                    void loadWeather(c, true);
-                  }}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
-                    city.toLowerCase() === c.toLowerCase()
-                      ? 'bg-sky-500/25 border-sky-400/50 text-sky-200'
-                      : 'bg-white/[0.04] border-white/10 text-slate-300 hover:border-white/25'
+
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {quickCities.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => {
+                      persistAutoSync(false);
+                      setSyncHint(null);
+                      setSearchInput(c);
+                      void loadWeatherByCity(c, { source: 'manual', showNotice: true });
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                      !autoSync && city.toLowerCase() === c.toLowerCase()
+                        ? 'bg-sky-500/25 border-sky-400/50 text-sky-200'
+                        : 'bg-white/[0.04] border-white/10 text-slate-300 hover:border-white/25'
+                    }`}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoSync}
+                onClick={handleToggleAutoSync}
+                className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border text-[11.5px] font-semibold transition-colors shrink-0 ${
+                  autoSync
+                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                    : 'bg-white/[0.04] border-white/15 text-slate-300 hover:border-cyan-400/40'
+                }`}
+              >
+                <span
+                  className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                    autoSync ? 'bg-emerald-400' : 'bg-slate-600'
                   }`}
                 >
-                  {c}
-                </button>
-              ))}
+                  <span
+                    className={`inline-block h-3 w-3 transform rounded-full bg-slate-950 transition-transform ${
+                      autoSync ? 'translate-x-3.5' : 'translate-x-0.5'
+                    }`}
+                  />
+                </span>
+                <span>Turn On Location</span>
+                <span
+                  className={`text-[9.5px] font-mono uppercase px-1 rounded ${
+                    autoSync ? 'bg-emerald-400/25 text-emerald-100' : 'bg-white/10 text-slate-400'
+                  }`}
+                >
+                  {autoSync ? 'ON' : 'OFF'}
+                </span>
+              </button>
             </div>
+
+            {syncHint && (
+              <p className="text-[11px] text-slate-400">{syncHint}</p>
+            )}
           </section>
 
           {error && (
@@ -224,10 +556,21 @@ export function LiveWeatherView({ onBack, onToast }: LiveWeatherViewProps) {
             <>
               <section className="rounded-2xl bg-gradient-to-br from-[#0b2350] via-[#07183b] to-[#051129] border border-sky-400/30 p-6 flex flex-col md:flex-row md:items-center justify-between gap-6">
                 <div className="space-y-2">
-                  <p className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-300">
-                    <MapPin className="w-3.5 h-3.5" />
-                    <span>{weather.location}</span>
-                  </p>
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-sky-300">
+                    <span className="inline-flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5" />
+                      <span>{weather.location}</span>
+                    </span>
+                    <span className="text-[10.5px] font-mono text-cyan-200/85">
+                      {autoSync && syncSource === 'gps'
+                        ? '· GPS location (override active)'
+                        : autoSync && syncSource === 'ip'
+                        ? '· IP location (override active)'
+                        : weather.location.toLowerCase().includes('tarlac')
+                        ? '· Default location (Turn On Location is OFF)'
+                        : '· Manual city selection'}
+                    </span>
+                  </div>
                   <div className="flex items-center gap-4">
                     <span className="text-5xl sm:text-6xl font-bold text-white tabular-nums tracking-tight">
                       {weather.current.tempC}°C
@@ -241,7 +584,7 @@ export function LiveWeatherView({ onBack, onToast }: LiveWeatherViewProps) {
                     {weather.current.condition}
                   </p>
                   <p className="text-[11px] font-mono text-slate-400">
-                    {weather.timezone} · Source: {weather.source}
+                    {formatCoords(weather.coordinates.lat, weather.coordinates.lon)} · {weather.timezone} · {weather.source}
                   </p>
                 </div>
 

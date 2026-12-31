@@ -69,6 +69,143 @@ function getGeminiClient(apiKey: string): GoogleGenAI {
     apiKey,
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
+
+  // Live News Update (Top 5 each: World, National Philippines, Region 3 / Central Luzon)
+  type NewsItemDto = {
+    title: string;
+    link: string;
+    source: string;
+    publishedAt: string;
+  };
+  type NewsSectionResult = {
+    items: NewsItemDto[];
+    error?: string;
+  };
+  type LiveNewsCachePayload = {
+    updatedAt: string;
+    source: string;
+    world: NewsSectionResult;
+    national: NewsSectionResult;
+    region3: NewsSectionResult;
+  };
+
+  let newsCache: { expiresAt: number; payload: LiveNewsCachePayload } | null = null;
+
+  const decodeXmlEntities = (raw: string): string =>
+    raw
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)))
+      .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const extractXmlTag = (block: string, tag: string): string => {
+    const match = block.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'i'));
+    return match ? decodeXmlEntities(match[1]) : '';
+  };
+
+  const fetchTopFiveRss = async (url: string, signal: AbortSignal): Promise<NewsSectionResult> => {
+    try {
+      const resp = await fetch(url, {
+        signal,
+        headers: {
+          'User-Agent': 'ElFabriX-NewsReader/1.0',
+          Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+        },
+      });
+      if (!resp.ok) {
+        return { items: [], error: `Feed unavailable (HTTP ${resp.status}).` };
+      }
+      const xml = await resp.text();
+      const blocks = xml.match(/<item\b[\s\S]*?<\/item>/gi) ?? [];
+      const items: NewsItemDto[] = [];
+      for (const block of blocks) {
+        if (items.length >= 5) break;
+        const rawTitle = extractXmlTag(block, 'title');
+        const link = extractXmlTag(block, 'link');
+        const sourceTag = extractXmlTag(block, 'source');
+        const pubDateRaw = extractXmlTag(block, 'pubDate');
+        if (!rawTitle || !/^https?:\/\//i.test(link)) continue;
+
+        let title = rawTitle;
+        let source = sourceTag;
+        const dashIdx = rawTitle.lastIndexOf(' - ');
+        if (dashIdx > 12) {
+          const possibleSource = rawTitle.slice(dashIdx + 3).trim();
+          if (!source && possibleSource && possibleSource.length <= 50) {
+            source = possibleSource;
+          }
+          if (source && possibleSource.toLowerCase() === source.toLowerCase()) {
+            title = rawTitle.slice(0, dashIdx).trim();
+          }
+        }
+
+        const parsedDate = pubDateRaw ? new Date(pubDateRaw) : null;
+        const publishedAt =
+          parsedDate && !Number.isNaN(parsedDate.getTime())
+            ? parsedDate.toISOString()
+            : '';
+
+        items.push({
+          title,
+          link,
+          source: source || 'News Feed',
+          publishedAt,
+        });
+      }
+      return items.length > 0 ? { items } : { items: [], error: 'No recent headlines returned.' };
+    } catch (err: any) {
+      return {
+        items: [],
+        error: err?.name === 'AbortError' ? 'News feed timed out.' : 'Unable to reach news feed.',
+      };
+    }
+  };
+
+  app.get('/api/news/live', async (req: Request, res: Response) => {
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    if (!forceRefresh && newsCache && newsCache.expiresAt > Date.now()) {
+      res.json(newsCache.payload);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    try {
+      const worldUrl =
+        'https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-PH&gl=PH&ceid=PH:en';
+      const nationalUrl =
+        'https://news.google.com/rss/headlines/section/topic/NATION?hl=en-PH&gl=PH&ceid=PH:en';
+      const region3Url =
+        'https://news.google.com/rss/search?q=%22Central+Luzon%22+OR+%22Region+3%22+OR+%22Region+III%22+OR+Tarlac+OR+Pampanga+OR+Bulacan+OR+Bataan+OR+Zambales+OR+%22Nueva+Ecija%22&hl=en-PH&gl=PH&ceid=PH:en';
+
+      const [world, national, region3] = await Promise.all([
+        fetchTopFiveRss(worldUrl, controller.signal),
+        fetchTopFiveRss(nationalUrl, controller.signal),
+        fetchTopFiveRss(region3Url, controller.signal),
+      ]);
+
+      const payload: LiveNewsCachePayload = {
+        updatedAt: new Date().toISOString(),
+        source: 'Google News Live RSS',
+        world,
+        national,
+        region3,
+      };
+      newsCache = { expiresAt: Date.now() + 5 * 60 * 1000, payload };
+      res.json(payload);
+    } catch (err: any) {
+      res.status(502).json({ error: err?.message || 'Unable to load live news updates.' });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
 }
 
 let cachedAudioAiKey: string | null = null;
@@ -791,21 +928,91 @@ async function startServer() {
   };
 
   app.get('/api/weather/live', async (req: Request, res: Response) => {
+    const rawLat = typeof req.query.lat === 'string' ? req.query.lat.trim() : '';
+    const rawLon = typeof req.query.lon === 'string' ? req.query.lon.trim() : '';
+    const hasCoords = rawLat !== '' && rawLon !== '';
+    const parsedLat = Number(rawLat);
+    const parsedLon = Number(rawLon);
+    const validCoords =
+      hasCoords &&
+      Number.isFinite(parsedLat) &&
+      Number.isFinite(parsedLon) &&
+      parsedLat >= -90 &&
+      parsedLat <= 90 &&
+      parsedLon >= -180 &&
+      parsedLon <= 180;
+
+    if (hasCoords && !validCoords) {
+      res.status(400).json({ error: 'Invalid latitude or longitude coordinates.' });
+      return;
+    }
+
+    const DEFAULT_CITY = 'Tarlac City, Philippines';
     const requestedCity =
       typeof req.query.city === 'string' && req.query.city.trim()
         ? req.query.city.trim().slice(0, 80)
-        : 'Manila';
+        : DEFAULT_CITY;
+    const normalizedRequested = requestedCity.toLowerCase();
+    const isDefaultTarlac =
+      normalizedRequested === 'tarlac city, philippines' ||
+      normalizedRequested === 'tarlac city' ||
+      normalizedRequested === 'tarlac';
+    const rawHint =
+      typeof req.query.label === 'string' && req.query.label.trim()
+        ? req.query.label.trim().slice(0, 120)
+        : '';
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      let lat = 14.5995;
-      let lon = 120.9842;
-      let locationName = 'Manila, Philippines';
+      let lat = 15.4755;
+      let lon = 120.5963;
+      let locationName = 'Tarlac City, Philippines';
       let timezone = 'Asia/Manila';
+      let resolvedCity = isDefaultTarlac ? DEFAULT_CITY : requestedCity;
+      let detectionMethod: 'coords' | 'city' = 'city';
 
-      if (requestedCity.toLowerCase() !== 'manila') {
+      if (validCoords) {
+        detectionMethod = 'coords';
+        lat = Number(parsedLat.toFixed(4));
+        lon = Number(parsedLon.toFixed(4));
+        timezone = 'auto';
+        locationName = rawHint || `${Math.abs(lat).toFixed(3)}°${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(3)}°${lon >= 0 ? 'E' : 'W'}`;
+        resolvedCity = rawHint || '';
+
+        // Best-effort reverse geocoding for human-readable city/region name
+        try {
+          const revRes = await fetch(
+            `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`,
+            { signal: controller.signal }
+          );
+          if (revRes.ok) {
+            const revData = (await revRes.json()) as {
+              city?: string;
+              locality?: string;
+              principalSubdivision?: string;
+              countryName?: string;
+            };
+            const primary = revData.city || revData.locality || '';
+            const parts = [primary, revData.principalSubdivision, revData.countryName]
+              .map((p) => (p || '').trim())
+              .filter(Boolean)
+              .filter((p, idx, arr) => arr.indexOf(p) === idx);
+            if (parts.length > 0) {
+              locationName = parts.join(', ');
+            }
+            if (primary) {
+              resolvedCity = primary;
+            }
+          }
+        } catch {
+          // Keep fallback coordinate/hint label if reverse geocoding is unreachable
+        }
+      } else if (!isDefaultTarlac) {
+        const searchTerm = requestedCity.includes(',')
+          ? requestedCity.split(',')[0].trim() || requestedCity
+          : requestedCity;
         const geoRes = await fetch(
-          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(requestedCity)}&count=1&language=en&format=json`,
+          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(searchTerm)}&count=1&language=en&format=json`,
           { signal: controller.signal }
         );
         if (!geoRes.ok) {
@@ -830,6 +1037,7 @@ async function startServer() {
         lat = hit.latitude;
         lon = hit.longitude;
         locationName = [hit.name, hit.admin1, hit.country].filter(Boolean).join(', ');
+        resolvedCity = hit.name || requestedCity;
         timezone = hit.timezone || 'auto';
       }
 
@@ -878,7 +1086,8 @@ async function startServer() {
 
       res.json({
         location: locationName,
-        queryCity: requestedCity,
+        queryCity: resolvedCity || locationName,
+        detectionMethod,
         coordinates: { lat, lon },
         timezone: wxData.timezone || timezone,
         source: 'Open-Meteo Live API',

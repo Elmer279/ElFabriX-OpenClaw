@@ -36,6 +36,7 @@ import {
 } from './CommandCenterSyncHub';
 import { ElFabriXOrb } from './ElFabriXOrb';
 import { ElFabriXCommandDeck } from './ElFabriXCommandDeck';
+import { OrbPromptLibrary } from './OrbPromptLibrary';
 import { ELFABRIX_LOGO_SRC } from './OpenClawArt';
 import {
   ORB_VOICE_STORAGE_KEYS,
@@ -153,6 +154,7 @@ export function ElFabriXCommandCenterView({
 
   // Command center state
   const [commandText, setCommandText] = useState('');
+  const commandInputRef = useRef<HTMLInputElement>(null);
   const [targetAgent, setTargetAgent] = useState<CommandTarget>('auto');
   const [sendToAll, setSendToAll] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -1376,6 +1378,7 @@ export function ElFabriXCommandCenterView({
         <form onSubmit={handleSubmitCommand} className="space-y-3">
           <div className="flex flex-col lg:flex-row gap-2.5">
             <input
+              ref={commandInputRef}
               type="text"
               value={commandText}
               onChange={(e) => setCommandText(e.target.value)}
@@ -1436,6 +1439,21 @@ export function ElFabriXCommandCenterView({
             </div>
           </div>
         </form>
+
+        <OrbPromptLibrary
+          mode="head-agents"
+          headAgents={headAgents}
+          isDark={isDark}
+          compact
+          onSelect={(text, agentId) => {
+            setCommandText(text);
+            if (agentId) {
+              setSendToAll(false);
+              setTargetAgent(agentId);
+            }
+            commandInputRef.current?.focus();
+          }}
+        />
 
         {historyOpen && (
           <div className={`rounded-xl p-3.5 space-y-2 ${subSurfaceClass}`}>
