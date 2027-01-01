@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bot,
   CalendarClock,
@@ -606,6 +606,9 @@ export function LaptopSettingsPanel({
   agentToken,
   agentConnected,
   agentStatusMessage,
+  fixerConnected = true,
+  onToggleFixerConnected,
+  onOpenFixer,
   onChangeAgentUrl,
   onChangeAgentToken,
   onConnect,
@@ -616,12 +619,37 @@ export function LaptopSettingsPanel({
   agentToken: string;
   agentConnected: boolean;
   agentStatusMessage: string | null;
+  fixerConnected?: boolean;
+  onToggleFixerConnected?: () => void;
+  onOpenFixer?: () => void;
   onChangeAgentUrl: (url: string) => void;
   onChangeAgentToken: (token: string) => void;
   onConnect: () => void;
   onDisconnect: () => void;
 }) {
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [fixerLlms, setFixerLlms] = useState<Array<{ key: string; provider: string; configured: boolean }>>([]);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const res = await fetch('/api/laptop-manager/fixer/llm-integrations');
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          integrations?: Array<{ key: string; provider: string; configured: boolean }>;
+        };
+        if (active) setFixerLlms(Array.isArray(data.integrations) ? data.integrations : []);
+      } catch {
+        // ignore transient error
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const readyLlmCount = fixerLlms.filter((l) => l.configured).length;
   return (
     <div className="space-y-4 text-xs">
       <div className={`${cardClass(light)} p-5 space-y-4`}>
@@ -695,6 +723,103 @@ export function LaptopSettingsPanel({
             >
               Disconnect
             </button>
+          )}
+        </div>
+
+        {/* Connected OpenClaw Agent: Fixer */}
+        <div
+          className={`rounded-xl border p-4 space-y-3 ${
+            fixerConnected
+              ? light
+                ? 'border-emerald-300 bg-emerald-50'
+                : 'border-emerald-400/30 bg-emerald-500/[0.08]'
+              : light
+                ? 'border-slate-300 bg-slate-50'
+                : 'border-white/10 bg-white/[0.03]'
+          }`}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <Wrench className={`w-4 h-4 shrink-0 ${fixerConnected ? 'text-emerald-400' : 'text-amber-400'}`} />
+                <span className="text-xs font-bold">Fixer</span>
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-sky-500/15 text-sky-400 border border-sky-400/30">
+                  claw-fix-01
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold inline-flex items-center gap-1 ${
+                    fixerConnected
+                      ? 'bg-emerald-500/20 text-emerald-400'
+                      : 'bg-slate-500/20 text-slate-400'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3 h-3" />
+                  {fixerConnected
+                    ? agentConnected
+                      ? 'Connected · Streaming Live Host'
+                      : 'Connected to Local Agent Bridge'
+                    : 'Not Connected'}
+                </span>
+                {fixerLlms.length > 0 && (
+                  <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-400/30">
+                    {readyLlmCount}/{fixerLlms.length} LLM APIs Ready
+                  </span>
+                )}
+              </div>
+              <p className={`text-[11px] leading-relaxed ${mutedText(light)}`}>
+                {fixerConnected
+                  ? agentConnected
+                    ? 'Fixer receives real-time Windows telemetry from this paired host and queues strictly allowlisted repairs behind your approval.'
+                    : 'Fixer is bound to this Local Agent bridge and will automatically receive live CPU, RAM, disk, and repair access once laptop_agent.py is paired above.'
+                  : 'Connect Fixer so it can read paired host telemetry and propose allowlisted repairs from Diagnostics, Fix & Devices.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onOpenFixer && (
+                <button
+                  type="button"
+                  onClick={onOpenFixer}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold border ${
+                    light
+                      ? 'border-slate-300 text-slate-700 hover:bg-white'
+                      : 'border-white/15 text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  Open Fixer
+                </button>
+              )}
+              {onToggleFixerConnected && (
+                <button
+                  type="button"
+                  onClick={onToggleFixerConnected}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold ${
+                    fixerConnected
+                      ? 'border border-rose-400/40 text-rose-400 hover:bg-rose-500/10'
+                      : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                  }`}
+                >
+                  {fixerConnected ? 'Disconnect Fixer' : 'Connect Fixer'}
+                </button>
+              )}
+            </div>
+          </div>
+          {fixerLlms.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {fixerLlms.map((llm) => (
+                <span
+                  key={llm.key}
+                  className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
+                    llm.configured
+                      ? light
+                        ? 'bg-white border-emerald-300 text-emerald-800'
+                        : 'bg-emerald-500/10 border-emerald-400/30 text-emerald-300'
+                      : 'border-white/10 text-slate-400'
+                  }`}
+                >
+                  {llm.provider} · {llm.key}
+                </span>
+              ))}
+            </div>
           )}
         </div>
       </div>

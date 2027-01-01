@@ -56,6 +56,8 @@ interface SharedPanelProps {
   runningActionId: string | null;
   onRunAction: (actionId: string, params?: Record<string, unknown>) => void;
   onOpenSettings: () => void;
+  fixerConnected?: boolean;
+  onOpenFixer?: () => void;
 }
 
 export function cardClass(light: boolean): string {
@@ -101,9 +103,13 @@ function MetricBar({
 function EmptyAgentNotice({
   light,
   onOpenSettings,
+  fixerConnected = false,
+  onOpenFixer,
 }: {
   light: boolean;
   onOpenSettings: () => void;
+  fixerConnected?: boolean;
+  onOpenFixer?: () => void;
 }) {
   return (
     <div
@@ -113,21 +119,44 @@ function EmptyAgentNotice({
           : 'border-amber-400/35 bg-amber-500/10 text-amber-100'
       }`}
     >
-      <div>
-        <p className="font-semibold">
-          Awaiting Local Windows Agent — No simulated metrics displayed
-        </p>
-        <p className={light ? 'text-amber-800 mt-0.5' : 'text-amber-200/85 mt-0.5'}>
-          Run <span className="font-mono">laptop_agent.py</span> on your Windows laptop and connect it in Settings to stream real CPU, RAM, GPU, temperature, battery, security, and repair data.
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="font-semibold">
+            Awaiting Local Windows Agent — No simulated metrics displayed
+          </p>
+          {fixerConnected && (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-400/35">
+              Fixer (claw-fix-01) Connected
+            </span>
+          )}
+        </div>
+        <p className={light ? 'text-amber-800' : 'text-amber-200/85'}>
+          Run <span className="font-mono">laptop_agent.py</span> on your Windows laptop and connect it in Settings to stream real CPU, RAM, GPU, temperature, battery, security, and repair data to{' '}
+          <strong>Fixer</strong>.
         </p>
       </div>
-      <button
-        type="button"
-        onClick={onOpenSettings}
-        className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-amber-500 text-slate-950 hover:bg-amber-400 shrink-0"
-      >
-        Connect Local Agent
-      </button>
+      <div className="flex flex-wrap items-center gap-2 shrink-0">
+        {fixerConnected && onOpenFixer && (
+          <button
+            type="button"
+            onClick={onOpenFixer}
+            className={`px-3 py-2 rounded-lg text-xs font-semibold border ${
+              light
+                ? 'border-amber-500/50 text-amber-900 hover:bg-amber-100'
+                : 'border-amber-400/40 text-amber-200 hover:bg-amber-500/15'
+            }`}
+          >
+            Open Fixer
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-amber-500 text-slate-950 hover:bg-amber-400 shrink-0"
+        >
+          Connect Local Agent
+        </button>
+      </div>
     </div>
   );
 }
@@ -141,6 +170,8 @@ export function LaptopOverviewPanel({
   runningActionId,
   onRunAction,
   onOpenSettings,
+  fixerConnected = false,
+  onOpenFixer,
 }: SharedPanelProps) {
   const isServerHost = !agentConnected && telemetrySource === 'server-host' && Boolean(telemetry);
   const fmtPct = (v?: number | null) => (typeof v === 'number' ? `${v.toFixed(1)}%` : '—');
@@ -316,24 +347,51 @@ export function LaptopOverviewPanel({
               : 'border-sky-400/30 bg-sky-500/10 text-sky-100'
           }`}
         >
-          <div>
-            <p className="font-semibold">
-              Live Server Host Telemetry Active{telemetry?.hostname ? ` (${telemetry.hostname})` : ''}
-            </p>
-            <p className={light ? 'text-sky-800 mt-0.5' : 'text-sky-200/85 mt-0.5'}>
-              Showing real CPU, RAM, disk, uptime, and connectivity from the app server. Pair the optional Windows agent for your laptop&apos;s GPU, temperatures, battery, and local repairs.
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-semibold">
+                Live Server Host Telemetry Active{telemetry?.hostname ? ` (${telemetry.hostname})` : ''}
+              </p>
+              {fixerConnected && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-400/35">
+                  Fixer (claw-fix-01) Connected
+                </span>
+              )}
+            </div>
+            <p className={light ? 'text-sky-800' : 'text-sky-200/85'}>
+              Showing real CPU, RAM, disk, uptime, and connectivity from the app server. Pair the optional Windows agent for your laptop&apos;s GPU, temperatures, battery, and local repairs with <strong>Fixer</strong>.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-sky-500 text-slate-950 hover:bg-sky-400 shrink-0"
-          >
-            Connect Local Agent
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {fixerConnected && onOpenFixer && (
+              <button
+                type="button"
+                onClick={onOpenFixer}
+                className={`px-3 py-2 rounded-lg text-xs font-semibold border ${
+                  light
+                    ? 'border-sky-400/50 text-sky-900 hover:bg-sky-100'
+                    : 'border-sky-400/40 text-sky-200 hover:bg-sky-500/15'
+                }`}
+              >
+                Open Fixer
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-sky-500 text-slate-950 hover:bg-sky-400 shrink-0"
+            >
+              Connect Local Agent
+            </button>
+          </div>
         </div>
       ) : !agentConnected ? (
-        <EmptyAgentNotice light={light} onOpenSettings={onOpenSettings} />
+        <EmptyAgentNotice
+          light={light}
+          onOpenSettings={onOpenSettings}
+          fixerConnected={fixerConnected}
+          onOpenFixer={onOpenFixer}
+        />
       ) : null}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">

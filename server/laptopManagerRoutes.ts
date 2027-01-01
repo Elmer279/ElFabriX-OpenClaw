@@ -43,6 +43,7 @@ interface LaptopManagerPersistedState {
   telegram: LaptopTelegramSettings;
   telegramPairing: TelegramPairingState;
   approvedDirs: string[];
+  connectedAgentIds: string[];
   telegramChatMessages: TelegramChatMessage[];
   lastTelegramUpdateId: number;
   telegramAutoReplyEnabled: boolean;
@@ -145,6 +146,7 @@ export function registerLaptopManagerRoutes(
     telegram: DEFAULT_TELEGRAM_SETTINGS,
     telegramPairing: DEFAULT_TELEGRAM_PAIRING,
     approvedDirs: ['Downloads', 'Documents', 'Desktop'],
+    connectedAgentIds: ['ag-fixer'],
     telegramChatMessages: [],
     lastTelegramUpdateId: 0,
     telegramAutoReplyEnabled: true,
@@ -180,6 +182,9 @@ export function registerLaptopManagerRoutes(
           Array.isArray(parsed.approvedDirs) && parsed.approvedDirs.length > 0
             ? parsed.approvedDirs.filter((d): d is string => typeof d === 'string').slice(0, 12)
             : ['Downloads', 'Documents', 'Desktop'],
+        connectedAgentIds: Array.isArray(parsed.connectedAgentIds)
+          ? parsed.connectedAgentIds.filter((id): id is string => typeof id === 'string').slice(0, 10)
+          : ['ag-fixer'],
         telegramChatMessages: Array.isArray(parsed.telegramChatMessages)
           ? parsed.telegramChatMessages.slice(-200)
           : [],
@@ -247,6 +252,7 @@ export function registerLaptopManagerRoutes(
       telegramSettings: state.telegram,
       telegramPairing: state.telegramPairing,
       approvedDirs: state.approvedDirs,
+      connectedAgentIds: state.connectedAgentIds,
       allowlistCount: LAPTOP_ALLOWLIST_ACTIONS.length,
       counts: {
         logs: state.logs.length,
@@ -255,6 +261,40 @@ export function registerLaptopManagerRoutes(
         activeSchedules: state.schedules.filter((s) => s.enabled).length,
       },
     });
+  });
+
+  app.put('/api/laptop-manager/local-agent/agents', (req: Request, res: Response) => {
+    const rawIds: unknown[] | null = Array.isArray(req.body?.connectedAgentIds)
+      ? req.body.connectedAgentIds
+      : null;
+    if (!rawIds) {
+      res.status(400).json({ error: 'connectedAgentIds array is required.' });
+      return;
+    }
+    const sanitized: string[] = Array.from(
+      new Set(
+        rawIds
+          .filter((id): id is string => typeof id === 'string')
+          .map((id) => id.trim().slice(0, 60))
+          .filter(Boolean)
+      )
+    ).slice(0, 10);
+    state.connectedAgentIds = sanitized;
+    persistState();
+    appendLog({
+      kind: 'telemetry',
+      severity: 'info',
+      actor: 'Local Agent Bridge',
+      action: sanitized.includes('ag-fixer')
+        ? 'Connected Fixer (claw-fix-01) to Local Agent'
+        : 'Updated Local Agent connected OpenClaw agents',
+      detail:
+        sanitized.length > 0
+          ? `Connected agents: ${sanitized.join(', ')}`
+          : 'No OpenClaw agents connected to Local Agent bridge.',
+      status: 'Completed',
+    });
+    res.json({ connectedAgentIds: state.connectedAgentIds });
   });
 
   app.get('/api/laptop-manager/logs', (req: Request, res: Response) => {

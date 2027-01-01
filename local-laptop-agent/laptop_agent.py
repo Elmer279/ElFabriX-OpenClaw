@@ -788,6 +788,7 @@ class LaptopAgentHandler(BaseHTTPRequestHandler):
                 "service": "ElFabriX Local Laptop Agent",
                 "os": platform.system(),
                 "hostname": platform.node(),
+                "connected_agents": ["ag-fixer (Fixer / claw-fix-01)"],
             })
             return
 

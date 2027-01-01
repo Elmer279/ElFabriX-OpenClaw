@@ -109,6 +109,8 @@ export function ElFabriXLaptopManagerView({
   const [agentConnected, setAgentConnected] = useState(false);
   const [agentStatusMessage, setAgentStatusMessage] = useState<string | null>(null);
   const [approvedDirs, setApprovedDirs] = useState<string[]>(['Downloads', 'Documents', 'Desktop']);
+  const [connectedAgentIds, setConnectedAgentIds] = useState<string[]>(['ag-fixer']);
+  const fixerConnectedToLocalAgent = connectedAgentIds.includes('ag-fixer');
 
   // Real telemetry state (starts null — zero simulated data)
   const [telemetry, setTelemetry] = useState<LaptopTelemetrySnapshot | null>(null);
@@ -153,6 +155,7 @@ export function ElFabriXLaptopManagerView({
       if (statusRes.ok) {
         const s = await statusRes.json();
         if (Array.isArray(s.approvedDirs)) setApprovedDirs(s.approvedDirs);
+        if (Array.isArray(s.connectedAgentIds)) setConnectedAgentIds(s.connectedAgentIds);
       }
       if (logsRes.ok) {
         const l = await logsRes.json();
@@ -304,14 +307,52 @@ export function ElFabriXLaptopManagerView({
       await appendServerLog({
         kind: 'telemetry',
         severity: 'success',
-        actor: 'Local Agent Bridge',
-        action: 'Connected to Windows Local Agent',
-        detail: `Verified live telemetry stream from ${normalizeAgentBase()}`,
+        actor: fixerConnectedToLocalAgent ? 'Local Agent Bridge · Fixer' : 'Local Agent Bridge',
+        action: fixerConnectedToLocalAgent
+          ? 'Connected Windows Local Agent & Fixer (claw-fix-01)'
+          : 'Connected to Windows Local Agent',
+        detail: `Verified live telemetry stream from ${normalizeAgentBase()}${
+          fixerConnectedToLocalAgent ? ' · Fixer bound for diagnostics & repairs.' : ''
+        }`,
         status: 'Completed',
       });
-      showNotice('ok', 'Connected to live Windows laptop telemetry.');
+      showNotice(
+        'ok',
+        fixerConnectedToLocalAgent
+          ? 'Connected to live Windows laptop telemetry and paired with Fixer.'
+          : 'Connected to live Windows laptop telemetry.'
+      );
     } else {
       showNotice('err', 'Could not connect to Local Windows Agent.');
+    }
+  };
+
+  const handleToggleFixerLocalAgent = async () => {
+    const nextIds = fixerConnectedToLocalAgent
+      ? connectedAgentIds.filter((id) => id !== 'ag-fixer')
+      : Array.from(new Set([...connectedAgentIds, 'ag-fixer']));
+    setConnectedAgentIds(nextIds);
+    try {
+      const res = await fetch('/api/laptop-manager/local-agent/agents', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connectedAgentIds: nextIds }),
+      });
+      if (!res.ok) {
+        setConnectedAgentIds(connectedAgentIds);
+        showNotice('err', 'Could not update Fixer Local Agent connection.');
+        return;
+      }
+      await loadBackendState();
+      showNotice(
+        nextIds.includes('ag-fixer') ? 'ok' : 'warn',
+        nextIds.includes('ag-fixer')
+          ? 'Fixer (claw-fix-01) is now connected to the Local Agent bridge.'
+          : 'Fixer (claw-fix-01) disconnected from the Local Agent bridge.'
+      );
+    } catch {
+      setConnectedAgentIds(connectedAgentIds);
+      showNotice('err', 'Could not reach backend to update Local Agent binding.');
     }
   };
 
@@ -810,6 +851,8 @@ export function ElFabriXLaptopManagerView({
               runningActionId={runningActionId}
               onRunAction={handleRunAction}
               onOpenSettings={() => setNav('settings')}
+              fixerConnected={fixerConnectedToLocalAgent}
+              onOpenFixer={() => setNav('fixer')}
             />
           )}
 
@@ -914,6 +957,9 @@ export function ElFabriXLaptopManagerView({
               agentToken={agentToken}
               agentConnected={agentConnected}
               agentStatusMessage={agentStatusMessage}
+              fixerConnected={fixerConnectedToLocalAgent}
+              onToggleFixerConnected={() => void handleToggleFixerLocalAgent()}
+              onOpenFixer={() => setNav('fixer')}
               onChangeAgentUrl={setAgentUrl}
               onChangeAgentToken={setAgentToken}
               onConnect={() => void handleConnectAgent()}
