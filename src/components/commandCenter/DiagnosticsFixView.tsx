@@ -100,6 +100,7 @@ export function DiagnosticsFixView({
   });
 
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [fixerLlms, setFixerLlms] = useState<Array<{ key: string; provider: string; configured: boolean }>>([]);
 
   const openDeviceTab = (tab: LaptopNavId) => {
     if (onOpenTab) {
@@ -417,6 +418,18 @@ export function DiagnosticsFixView({
       actionSection: 'efx-mod-i',
     });
 
+    try {
+      const fxRes = await fetch('/api/laptop-manager/fixer/llm-integrations');
+      if (fxRes.ok) {
+        const fxData = (await fxRes.json()) as {
+          integrations?: Array<{ key: string; provider: string; configured: boolean }>;
+        };
+        setFixerLlms(Array.isArray(fxData.integrations) ? fxData.integrations : []);
+      }
+    } catch {
+      // Optional probe
+    }
+
     setSetupFlags(nextFlags);
     setProbes(results);
     setLastScanned(new Date().toLocaleTimeString());
@@ -707,6 +720,62 @@ export function DiagnosticsFixView({
           <span>{feedback.text}</span>
         </div>
       )}
+
+      {/* Fixer Agentic Remediation Card */}
+      <section className="panel-surface rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border border-amber-400/25">
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <Wrench className="w-4 h-4 text-amber-300" />
+            <h3 className="text-sm font-semibold text-white">Fixer</h3>
+            <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-sky-500/15 text-sky-300 border border-sky-400/30">
+              claw-fix-01
+            </span>
+            <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-amber-500/15 text-amber-300 border border-amber-400/30">
+              OpenClaw Remediation Agent
+            </span>
+            <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+              {fixerLlms.filter((l) => l.configured).length}/{fixerLlms.length} LLM APIs Ready
+            </span>
+          </div>
+          <p className="text-xs text-slate-400 leading-relaxed">
+            Runs the 8-step OpenClaw loop (Analyze → Plan → Execute → Observe → Evaluate → Correct → Validate → Report) using LLM APIs assigned in Settings → API Integrations, proposing strictly allowlisted fixes.
+          </p>
+          {fixerLlms.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {fixerLlms.map((llm) => (
+                <span
+                  key={llm.key}
+                  className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
+                    llm.configured
+                      ? 'bg-emerald-500/10 text-emerald-300 border-emerald-400/30'
+                      : 'bg-white/[0.04] text-slate-400 border-white/10'
+                  }`}
+                >
+                  {llm.provider} · {llm.key}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => onNavigate('settings')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-[#0f2148] border border-white/15 text-slate-200 hover:border-cyan-400/50"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>LLM API Settings</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openDeviceTab('fixer')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-amber-500 text-slate-950 hover:bg-amber-400"
+          >
+            <Wrench className="w-3.5 h-3.5" />
+            <span>Open Fixer Agent</span>
+          </button>
+        </div>
+      </section>
 
       {/* Summary Counts */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">

@@ -35,6 +35,7 @@ export function LaptopFixRepairPanel({
   onApproveRepair,
   onRejectRepair,
   onRunAction,
+  onOpenFixer,
 }: {
   light: boolean;
   agentConnected: boolean;
@@ -44,6 +45,7 @@ export function LaptopFixRepairPanel({
   onApproveRepair: (ticket: LaptopRepairTicket, createRestorePoint: boolean) => void;
   onRejectRepair: (ticket: LaptopRepairTicket) => void;
   onRunAction: (actionId: string) => void;
+  onOpenFixer?: () => void;
 }) {
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [createRestorePoint, setCreateRestorePoint] = useState(true);
@@ -67,15 +69,27 @@ export function LaptopFixRepairPanel({
               Workflow: MONITOR → DETECT → ANALYZE → DIAGNOSE → RECOMMEND → REPAIR → VERIFY → REPORT. Sensitive utilities require explicit approval.
             </p>
           </div>
-          <label className="inline-flex items-center gap-2 text-xs cursor-pointer shrink-0">
-            <input
-              type="checkbox"
-              checked={createRestorePoint}
-              onChange={(e) => setCreateRestorePoint(e.target.checked)}
-              className="accent-sky-400 w-4 h-4"
-            />
-            <span>Create Windows Restore Point before system repairs</span>
-          </label>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            {onOpenFixer && (
+              <button
+                type="button"
+                onClick={onOpenFixer}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 text-slate-950 hover:bg-amber-400 inline-flex items-center gap-1.5"
+              >
+                <Bot className="w-3.5 h-3.5" />
+                <span>Run Fixer Agent</span>
+              </button>
+            )}
+            <label className="inline-flex items-center gap-2 text-xs cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={createRestorePoint}
+                onChange={(e) => setCreateRestorePoint(e.target.checked)}
+                className="accent-sky-400 w-4 h-4"
+              />
+              <span>Create Windows Restore Point before system repairs</span>
+            </label>
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-1.5">

@@ -33,6 +33,7 @@ import {
 import type { NavSection } from '../types';
 import { downloadJson } from '../utils/export';
 import { DiagnosticsFixView } from './commandCenter/DiagnosticsFixView';
+import { FixerAgentPanel } from './laptop/FixerAgentPanel';
 import {
   LaptopAutomationPanel,
   LaptopCommandCenterPanel,
@@ -82,7 +83,8 @@ const NAV_GROUPS: Array<{
   {
     title: 'Recovery & Host Agent',
     items: [
-      { id: 'fix-repair', label: 'AI Fix & Repair', icon: Wrench },
+      { id: 'fixer', label: 'Fixer Agent', icon: Wrench },
+      { id: 'fix-repair', label: 'AI Fix & Repair', icon: ShieldCheck },
       { id: 'command-center', label: 'AI Command Center', icon: Bot },
       { id: 'settings', label: 'Host Agent Setup', icon: PlugZap },
     ],
@@ -625,12 +627,25 @@ export function ElFabriXLaptopManagerView({
           </button>
           <h1 className="text-2xl font-bold tracking-tight">Diagnostics, Fix &amp; Devices</h1>
           <p className={`text-xs ${light ? 'text-slate-600' : 'text-slate-300'}`}>
-            Unified Platform Health, Windows Host Monitoring &amp; Allowlisted Recovery · Operated by <strong className={light ? 'text-slate-900' : 'text-white'}>Yoda</strong>
+            Unified Platform Health, Windows Host Monitoring &amp; Allowlisted Recovery · Operated by{' '}
+            <strong className={light ? 'text-slate-900' : 'text-white'}>Yoda</strong> &amp;{' '}
+            <strong className={light ? 'text-slate-900' : 'text-white'}>Fixer</strong>
           </p>
-          <div className="pt-0.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/35 text-[10.5px] font-medium text-emerald-300">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            Operations · IT &amp; Repair Office
-            <span className="font-mono opacity-80">· claw-diag-01</span>
+          <div className="pt-0.5 flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/35 text-[10.5px] font-medium text-emerald-300">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              Operations · IT &amp; Repair Office
+              <span className="font-mono opacity-80">· claw-diag-01</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNav('fixer')}
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-400/35 text-[10.5px] font-medium text-amber-300 hover:bg-amber-500/25"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+              Fixer Agent
+              <span className="font-mono opacity-80">· claw-fix-01</span>
+            </button>
           </div>
         </div>
 
@@ -844,6 +859,20 @@ export function ElFabriXLaptopManagerView({
             />
           )}
 
+          {nav === 'fixer' && (
+            <FixerAgentPanel
+              light={light}
+              agentConnected={agentConnected}
+              telemetry={telemetry}
+              repairs={repairs}
+              runningActionId={runningActionId}
+              onRunAction={handleRunAction}
+              onQueueRepair={(id) => void handleQueueRepair(id)}
+              onNavigate={onNavigate}
+              onOpenFixRepair={() => setNav('fix-repair')}
+            />
+          )}
+
           {nav === 'fix-repair' && (
             <LaptopFixRepairPanel
               light={light}
@@ -854,6 +883,7 @@ export function ElFabriXLaptopManagerView({
               onApproveRepair={handleApproveRepair}
               onRejectRepair={(ticket) => void handleRejectRepair(ticket)}
               onRunAction={handleRunAction}
+              onOpenFixer={() => setNav('fixer')}
             />
           )}
 

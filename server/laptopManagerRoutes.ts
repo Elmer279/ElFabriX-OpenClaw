@@ -77,6 +77,7 @@ const VALID_MODULES = new Set<LaptopNavId>([
   'network',
   'windows',
   'fix-repair',
+  'fixer',
   'command-center',
   'automation',
   'telegram',
@@ -109,6 +110,16 @@ export function registerLaptopManagerRoutes(
     getGeminiClient: (apiKey: string) => GoogleGenAI;
     getEnvSecret?: (name: string) => string;
     ensureEnvSecretsHydrated?: () => Promise<void>;
+    getAgentAssignedLlmIntegrations?: (agentId: string) => Array<{
+      key: string;
+      provider: string;
+      model: string;
+      apiKey: string;
+      configured: boolean;
+      connected: boolean;
+      source: 'env-row' | 'server-env' | 'both';
+      baseUrl?: string;
+    }>;
     rootDir: string;
   }
 ) {
@@ -1282,6 +1293,360 @@ Return strictly valid JSON matching the requested schema.`;
         error: err?.message || 'Unable to process OpenClaw command right now.',
       });
     }
+  });
+
+  app.get('/api/laptop-manager/fixer/llm-integrations', async (_req: Request, res: Response) => {
+    if (opts.ensureEnvSecretsHydrated) {
+      await opts.ensureEnvSecretsHydrated().catch(() => null);
+    }
+    const items = opts.getAgentAssignedLlmIntegrations
+      ? opts.getAgentAssignedLlmIntegrations('ag-fixer')
+      : [];
+    res.json({
+      agentId: 'ag-fixer',
+      codename: 'claw-fix-01',
+      integrations: items.map((item) => ({
+        key: item.key,
+        provider: item.provider,
+        model: item.model,
+        configured: item.configured,
+        connected: item.connected,
+        source: item.source,
+      })),
+    });
+  });
+
+  app.post('/api/laptop-manager/fixer/run', async (req: Request, res: Response) => {
+    if (opts.ensureEnvSecretsHydrated) {
+      await opts.ensureEnvSecretsHydrated().catch(() => null);
+    }
+    const mission =
+      typeof req.body?.mission === 'string' ? req.body.mission.trim().slice(0, 1200) : '';
+    const preferredKey =
+      typeof req.body?.preferredKey === 'string' ? req.body.preferredKey.trim() : '';
+    const telemetry =
+      req.body?.telemetry && typeof req.body.telemetry === 'object' ? req.body.telemetry : null;
+    const agentConnected = Boolean(req.body?.agentConnected);
+    const probes = Array.isArray(req.body?.probes) ? req.body.probes.slice(0, 20) : [];
+
+    if (!mission) {
+      res.status(400).json({ error: 'Fixer mission or issue description is required.' });
+      return;
+    }
+
+    const assignedAll = opts.getAgentAssignedLlmIntegrations
+      ? opts.getAgentAssignedLlmIntegrations('ag-fixer')
+      : [];
+    const configuredList = assignedAll.filter((i) => i.configured && i.apiKey);
+
+    if (configuredList.length === 0) {
+      res.status(503).json({
+        error:
+          'No configured LLM API is assigned to Fixer yet. Add or configure a key (Gemini, Groq, NVIDIA NIM, OpenRouter, Mistral, OpenAI, DeepSeek, or FreeLLMAPI) in Settings → API Integrations and assign it to Fixer.',
+      });
+      return;
+    }
+
+    const orderedCandidates = preferredKey
+      ? [
+          ...configuredList.filter((i) => i.key.toUpperCase() === preferredKey.toUpperCase()),
+          ...configuredList.filter((i) => i.key.toUpperCase() !== preferredKey.toUpperCase()),
+        ]
+      : configuredList;
+
+    const allowlistText = LAPTOP_ALLOWLIST_ACTIONS.map(
+      (a) => `- ${a.id} [${a.riskLevel}] (${a.category}): ${a.label} — ${a.description}`
+    ).join('\n');
+
+    const telemetrySummary =
+      agentConnected && telemetry
+        ? JSON.stringify(telemetry).slice(0, 5000)
+        : 'NO LIVE LOCAL WINDOWS AGENT CONNECTED. Do not fabricate CPU, RAM, disk, battery, or temperature readings.';
+
+    const probeSummary =
+      probes.length > 0
+        ? probes
+            .map((p: any) => `- ${String(p?.name ?? 'Probe')}: ${String(p?.status ?? 'Unknown')} — ${String(p?.detail ?? '').slice(0, 220)}`)
+            .join('\n')
+        : 'No probe snapshot supplied.';
+
+    const repairQueueSummary =
+      state.repairs.length > 0
+        ? state.repairs
+            .slice(0, 12)
+            .map((r) => `- ${r.title} [${r.status}] (${r.category})`)
+            .join('\n')
+        : 'No queued repair tickets.';
+
+    const systemInstruction = `You are Fixer (claw-fix-01), the autonomous OpenClaw remediation and recovery engineer inside ElFabriX "Diagnostics, Fix & Devices".
+Execute the 8-step OpenClaw Agentic Loop: Analyze -> Plan -> Execute -> Observe -> Evaluate -> Correct -> Validate -> Report.
+STRICT SAFETY RULES:
+1. NEVER emit arbitrary shell commands. ONLY choose action IDs from the VALIDATED ACTION ALLOWLIST below.
+2. NEVER invent fake CPU, RAM, disk, battery, temperature, or probe metrics. Use ONLY the provided evidence.
+3. Mark sensitive system-modifying actions as approval-gated (status: "gated" in Execute when approval is needed or host agent is offline).
+4. Keep loopSteps strictly to all 8 steps in order: Analyze, Plan, Execute, Observe, Evaluate, Correct, Validate, Report.
+5. Return ONLY valid JSON matching the exact schema with no markdown fences.`;
+
+    const prompt = [
+      `MISSION: ${mission}`,
+      `LOCAL WINDOWS AGENT CONNECTED: ${agentConnected ? 'YES' : 'NO'}`,
+      `PLATFORM DIAGNOSTIC PROBES:\n${probeSummary}`,
+      `REPAIR QUEUE (${state.repairs.length} ticket(s)):\n${repairQueueSummary}`,
+      `HOST TELEMETRY SNAPSHOT:\n${telemetrySummary}`,
+      `VALIDATED ACTION ALLOWLIST:\n${allowlistText}`,
+      `JSON OUTPUT SCHEMA:
+{
+  "rootCause": "string",
+  "fixPlan": "string",
+  "selfCorrection": "string",
+  "verificationSummary": "string",
+  "confidence": "High" | "Medium" | "Low",
+  "loopSteps": [
+    { "step": "Analyze"|"Plan"|"Execute"|"Observe"|"Evaluate"|"Correct"|"Validate"|"Report", "status": "completed"|"gated"|"skipped"|"attention", "summary": "string" }
+  ],
+  "proposedActions": [
+    { "actionId": "string (must be from allowlist)", "reason": "string" }
+  ]
+}`,
+    ].join('\n\n');
+
+    const schema = {
+      type: 'object',
+      properties: {
+        rootCause: { type: 'string' },
+        fixPlan: { type: 'string' },
+        selfCorrection: { type: 'string' },
+        verificationSummary: { type: 'string' },
+        confidence: { type: 'string', enum: ['High', 'Medium', 'Low'] },
+        loopSteps: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              step: {
+                type: 'string',
+                enum: ['Analyze', 'Plan', 'Execute', 'Observe', 'Evaluate', 'Correct', 'Validate', 'Report'],
+              },
+              status: { type: 'string', enum: ['completed', 'gated', 'skipped', 'attention'] },
+              summary: { type: 'string' },
+            },
+            required: ['step', 'status', 'summary'],
+          },
+        },
+        proposedActions: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              actionId: { type: 'string' },
+              reason: { type: 'string' },
+            },
+            required: ['actionId', 'reason'],
+          },
+        },
+      },
+      required: ['rootCause', 'fixPlan', 'selfCorrection', 'verificationSummary', 'confidence', 'loopSteps', 'proposedActions'],
+    };
+
+    const parseJsonLoose = (text: string): any => {
+      const cleaned = text
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const firstBrace = cleaned.indexOf('{');
+      const lastBrace = cleaned.lastIndexOf('}');
+      if (firstBrace !== -1 && lastBrace > firstBrace) {
+        return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+      }
+      return JSON.parse(cleaned);
+    };
+
+    let parsed: any = null;
+    let usedLlm: { key: string; provider: string; model: string } | null = null;
+    const errors: string[] = [];
+
+    for (const candidate of orderedCandidates) {
+      try {
+        let rawText = '';
+        if (candidate.provider === 'Google') {
+          const ai = opts.getGeminiClient(candidate.apiKey);
+          const interaction = await ai.interactions.create({
+            model: 'gemini-helium',
+            system_instruction: systemInstruction,
+            input: prompt,
+            generation_config: { thinking_level: 'low' },
+            store: false,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema,
+            },
+          });
+          rawText = interaction.output_text?.trim() || '';
+          usedLlm = { key: candidate.key, provider: candidate.provider, model: 'gemini-helium' };
+        } else if (candidate.provider === 'Cohere') {
+          const coRes = await fetch('https://api.cohere.com/v2/chat', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${candidate.apiKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              model: candidate.model || 'command-a-03-2025',
+              messages: [
+                { role: 'system', content: systemInstruction },
+                { role: 'user', content: prompt },
+              ],
+            }),
+            signal: AbortSignal.timeout(25000),
+          });
+          if (!coRes.ok) throw new Error(`HTTP ${coRes.status}`);
+          const coData = (await coRes.json()) as {
+            message?: { content?: Array<{ text?: string }> };
+          };
+          rawText = coData.message?.content?.map((c) => c.text || '').join('\n').trim() || '';
+          usedLlm = { key: candidate.key, provider: candidate.provider, model: candidate.model };
+        } else if (candidate.baseUrl) {
+          const endpoint = `${candidate.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+          const oaRes = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${candidate.apiKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              model: candidate.model,
+              temperature: 0.1,
+              response_format: { type: 'json_object' },
+              messages: [
+                { role: 'system', content: systemInstruction },
+                { role: 'user', content: prompt },
+              ],
+            }),
+            signal: AbortSignal.timeout(25000),
+          });
+          if (!oaRes.ok) throw new Error(`HTTP ${oaRes.status}`);
+          const oaData = (await oaRes.json()) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          rawText = oaData.choices?.[0]?.message?.content?.trim() || '';
+          usedLlm = { key: candidate.key, provider: candidate.provider, model: candidate.model };
+        } else {
+          continue;
+        }
+
+        if (!rawText) throw new Error('Empty response body');
+        parsed = parseJsonLoose(rawText);
+        if (parsed && typeof parsed === 'object') break;
+      } catch (err: any) {
+        errors.push(`${candidate.provider} (${candidate.key}): ${err?.message || 'failed'}`);
+        usedLlm = null;
+        parsed = null;
+      }
+    }
+
+    if (!parsed || !usedLlm) {
+      res.status(502).json({
+        error: `All assigned LLM providers for Fixer failed. ${errors.join(' · ')}`,
+      });
+      return;
+    }
+
+    const validatedActions: Array<{
+      actionId: string;
+      label: string;
+      commandPreview: string;
+      riskLevel: 'safe_auto' | 'requires_approval';
+      reason: string;
+    }> = [];
+    const blockedItems: string[] = [];
+
+    for (const candidate of Array.isArray(parsed.proposedActions) ? parsed.proposedActions : []) {
+      const id = typeof candidate?.actionId === 'string' ? candidate.actionId.trim() : '';
+      const spec = ALLOWLIST_BY_ID.get(id);
+      if (!spec) {
+        if (id) blockedItems.push(id);
+        continue;
+      }
+      if (validatedActions.some((a) => a.actionId === spec.id)) continue;
+      validatedActions.push({
+        actionId: spec.id,
+        label: spec.label,
+        commandPreview: spec.commandPreview,
+        riskLevel: spec.riskLevel,
+        reason:
+          typeof candidate?.reason === 'string' && candidate.reason.trim()
+            ? candidate.reason.trim().slice(0, 260)
+            : spec.description,
+      });
+    }
+
+    if (blockedItems.length > 0) {
+      appendLog({
+        kind: 'security',
+        severity: 'warning',
+        actor: 'Fixer Allowlist Guard',
+        action: `Blocked ${blockedItems.length} non-allowlisted Fixer proposal(s)`,
+        detail: `Stripped: ${blockedItems.join(', ')}`,
+        status: 'Blocked',
+      });
+    }
+
+    const expectedSteps = ['Analyze', 'Plan', 'Execute', 'Observe', 'Evaluate', 'Correct', 'Validate', 'Report'] as const;
+    const rawStepMap = new Map<string, any>();
+    for (const s of Array.isArray(parsed.loopSteps) ? parsed.loopSteps : []) {
+      if (typeof s?.step === 'string') rawStepMap.set(s.step, s);
+    }
+    const loopSteps = expectedSteps.map((stepName) => {
+      const found = rawStepMap.get(stepName);
+      const status =
+        found?.status === 'completed' ||
+        found?.status === 'gated' ||
+        found?.status === 'skipped' ||
+        found?.status === 'attention'
+          ? found.status
+          : stepName === 'Execute' && !agentConnected
+            ? 'gated'
+            : 'completed';
+      return {
+        step: stepName,
+        status,
+        summary:
+          typeof found?.summary === 'string' && found.summary.trim()
+            ? found.summary.trim().slice(0, 360)
+            : `Step ${stepName} recorded by Fixer (${usedLlm!.provider}).`,
+      };
+    });
+
+    const confidence =
+      parsed.confidence === 'High' || parsed.confidence === 'Medium' || parsed.confidence === 'Low'
+        ? parsed.confidence
+        : 'Medium';
+
+    appendLog({
+      kind: 'command',
+      severity: 'info',
+      actor: 'Fixer (claw-fix-01)',
+      action: mission.slice(0, 120),
+      detail: `LLM: ${usedLlm.provider} (${usedLlm.key}) · ${validatedActions.length} allowlisted action(s) proposed · Confidence: ${confidence}`,
+      status: 'Completed',
+    });
+
+    res.json({
+      id: `fixer-run-${Date.now()}`,
+      timestamp: new Date().toISOString(),
+      mission,
+      rootCause: String(parsed.rootCause || ''),
+      fixPlan: String(parsed.fixPlan || ''),
+      selfCorrection: String(parsed.selfCorrection || ''),
+      verificationSummary: String(parsed.verificationSummary || ''),
+      confidence,
+      loopSteps,
+      proposedActions: validatedActions,
+      blockedItems,
+      llmUsed: usedLlm,
+    });
   });
 
   const sampleCpuPercent = async (): Promise<number> => {

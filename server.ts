@@ -95,7 +95,7 @@ const DEFAULT_API_INTEGRATIONS: ApiIntegrationRecord[] = [
     endpointUrl: 'https://generativelanguage.googleapis.com/v1beta/models',
     envVarName: 'GEMINI_API_KEY',
     authScheme: 'query-key',
-    assignedAgentIds: ['ag-atlas', 'ag-kestrel', 'ag-vesper'],
+    assignedAgentIds: ['ag-atlas', 'ag-kestrel', 'ag-vesper', 'ag-fixer'],
     autoCheck: true,
     lastStatus: 'unchecked',
   },
@@ -128,7 +128,7 @@ const DEFAULT_API_INTEGRATIONS: ApiIntegrationRecord[] = [
     endpointUrl: 'https://api.groq.com/openai/v1/models',
     envVarName: 'GROQ_API_KEY',
     authScheme: 'bearer',
-    assignedAgentIds: ['ag-atlas', 'ag-vesper'],
+    assignedAgentIds: ['ag-atlas', 'ag-vesper', 'ag-fixer'],
     autoCheck: true,
     lastStatus: 'unchecked',
   },
@@ -150,7 +150,7 @@ const DEFAULT_API_INTEGRATIONS: ApiIntegrationRecord[] = [
     endpointUrl: 'https://openrouter.ai/api/v1/models',
     envVarName: 'OPENROUTER_API_KEY',
     authScheme: 'bearer',
-    assignedAgentIds: ['ag-atlas'],
+    assignedAgentIds: ['ag-atlas', 'ag-fixer'],
     autoCheck: true,
     lastStatus: 'unchecked',
   },
@@ -161,7 +161,7 @@ const DEFAULT_API_INTEGRATIONS: ApiIntegrationRecord[] = [
     endpointUrl: 'https://integrate.api.nvidia.com/v1/models',
     envVarName: 'NVIDIA_NIM_API_KEY',
     authScheme: 'bearer',
-    assignedAgentIds: ['ag-atlas', 'ag-kestrel', 'ag-vesper'],
+    assignedAgentIds: ['ag-atlas', 'ag-kestrel', 'ag-vesper', 'ag-fixer'],
     autoCheck: true,
     lastStatus: 'unchecked',
   },
@@ -172,7 +172,7 @@ const DEFAULT_API_INTEGRATIONS: ApiIntegrationRecord[] = [
     endpointUrl: 'http://localhost:3002/v1',
     envVarName: 'FREELLMAPI_KEY',
     authScheme: 'bearer',
-    assignedAgentIds: ['ag-atlas', 'ag-kestrel', 'ag-vesper'],
+    assignedAgentIds: ['ag-atlas', 'ag-kestrel', 'ag-vesper', 'ag-fixer'],
     autoCheck: false,
     lastStatus: 'unchecked',
   },
@@ -205,7 +205,7 @@ const DEFAULT_API_INTEGRATIONS: ApiIntegrationRecord[] = [
     endpointUrl: 'https://api.openai.com/v1/models',
     envVarName: 'OPENAI_API_KEY',
     authScheme: 'bearer',
-    assignedAgentIds: ['ag-atlas', 'ag-kestrel'],
+    assignedAgentIds: ['ag-atlas', 'ag-kestrel', 'ag-fixer'],
     autoCheck: true,
     lastStatus: 'unchecked',
   },
@@ -216,7 +216,7 @@ const DEFAULT_API_INTEGRATIONS: ApiIntegrationRecord[] = [
     endpointUrl: 'https://api.anthropic.com/v1/models',
     envVarName: 'ANTHROPIC_API_KEY',
     authScheme: 'x-api-key',
-    assignedAgentIds: ['ag-atlas', 'ag-kestrel'],
+    assignedAgentIds: ['ag-atlas', 'ag-kestrel', 'ag-fixer'],
     autoCheck: true,
     lastStatus: 'unchecked',
   },
@@ -227,7 +227,7 @@ const DEFAULT_API_INTEGRATIONS: ApiIntegrationRecord[] = [
     endpointUrl: 'https://api.deepseek.com/v1/models',
     envVarName: 'DEEPSEEK_API_KEY',
     authScheme: 'bearer',
-    assignedAgentIds: ['ag-kestrel'],
+    assignedAgentIds: ['ag-kestrel', 'ag-fixer'],
     autoCheck: true,
     lastStatus: 'unchecked',
   },
@@ -552,7 +552,22 @@ function loadState(): ServerState {
         routes: Array.isArray(parsed.routes) ? parsed.routes : fallback.routes,
         tools: mergeById(parsed.tools, fallback.tools),
         notifications: loadedNotifications,
-        apiIntegrations: mergeById(parsed.apiIntegrations, fallback.apiIntegrations),
+        apiIntegrations: mergeById(parsed.apiIntegrations, fallback.apiIntegrations).map((item) => {
+          const fixerApiIds = new Set([
+            'api-gemini',
+            'api-groq',
+            'api-nvidia-nim',
+            'api-freellmapi',
+            'api-openrouter',
+            'api-openai',
+            'api-anthropic',
+            'api-deepseek',
+          ]);
+          if (fixerApiIds.has(item.id) && !item.assignedAgentIds.includes('ag-fixer')) {
+            return { ...item, assignedAgentIds: [...item.assignedAgentIds, 'ag-fixer'] };
+          }
+          return item;
+        }),
         personalAccounts: Array.isArray(parsed.personalAccounts)
           ? parsed.personalAccounts
           : [],
@@ -584,10 +599,25 @@ function loadState(): ServerState {
         freeLlmAgenticSteps: Array.isArray(parsed.freeLlmAgenticSteps)
           ? parsed.freeLlmAgenticSteps
           : undefined,
-        envRows:
-          Array.isArray(parsed.envRows) && parsed.envRows.length > 0
-            ? parsed.envRows
-            : fallback.envRows,
+        envRows: (Array.isArray(parsed.envRows) && parsed.envRows.length > 0
+          ? parsed.envRows
+          : fallback.envRows
+        ).map((row) => {
+          const upper = (row.key || '').trim().toUpperCase();
+          const assignFixer =
+            upper === 'GEMINI_API_KEY2' ||
+            upper.startsWith('GROQ_') ||
+            upper.startsWith('NVDIA_') ||
+            upper.startsWith('NVIDIA_') ||
+            upper.startsWith('FREELLMAPI_');
+          if (assignFixer && !(row.assignedAgentIds ?? []).includes('ag-fixer')) {
+            return {
+              ...row,
+              assignedAgentIds: [...(row.assignedAgentIds ?? []), 'ag-fixer'],
+            };
+          }
+          return row;
+        }),
         envSheetConfig:
           parsed.envSheetConfig && typeof parsed.envSheetConfig === 'object'
             ? {
@@ -7468,7 +7498,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     if (upper === 'GEMINI_API_KEY1') {
       preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-marrow', 'ag-quill', 'ag-marites', 'ag-mayweather', 'ag-sage', 'ag-vanguard'];
     } else if (upper === 'GEMINI_API_KEY2') {
-      preferred = ['ag-yoda', 'ag-marites', 'ag-harvester', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi', 'ag-chronos'];
+      preferred = ['ag-yoda', 'ag-fixer', 'ag-marites', 'ag-harvester', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi', 'ag-chronos'];
     } else if (upper === 'GEMINI_API_KEY3') {
       preferred = ['ag-mayweather', 'ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-review', 'ag-store-deploy', 'ag-hermes', 'ag-vaultkeeper'];
     } else if (
@@ -7478,9 +7508,12 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       upper.startsWith('GROQ_') ||
       upper.startsWith('NVDIA_') ||
       upper.startsWith('NVIDIA_') ||
-      upper.startsWith('FREELLMAPI_')
+      upper.startsWith('FREELLMAPI_') ||
+      upper.startsWith('OPENROUTER_') ||
+      upper.startsWith('MISTRAL_') ||
+      upper.startsWith('DEEPSEEK_')
     ) {
-      preferred = ['ag-the-master', 'ag-yoda', 'ag-marites', 'ag-mayweather', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-vesper', 'ag-quill', 'ag-sage', 'ag-vanguard'];
+      preferred = ['ag-the-master', 'ag-yoda', 'ag-fixer', 'ag-marites', 'ag-mayweather', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-vesper', 'ag-quill', 'ag-sage', 'ag-vanguard'];
     } else if (
       upper.startsWith('COHERE_') ||
       upper.startsWith('FIRECRAWL_') ||
@@ -7495,9 +7528,9 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     } else if (upper.startsWith('SUPABASE_')) {
       preferred = ['ag-vaultkeeper', 'ag-the-master', 'ag-atlas', 'ag-kestrel', 'ag-marrow', 'ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-deploy'];
     } else if (upper.startsWith('TELEGRAM_')) {
-      preferred = ['ag-hermes', 'ag-chronos', 'ag-the-master', 'ag-yoda', 'ag-atlas', 'ag-sable', 'ag-lumen'];
+      preferred = ['ag-hermes', 'ag-chronos', 'ag-the-master', 'ag-yoda', 'ag-fixer', 'ag-atlas', 'ag-sable', 'ag-lumen'];
     } else if (upper.startsWith('GITHUB_') || upper.startsWith('HOSTINGER_')) {
-      preferred = ['ag-vanguard', 'ag-yoda', 'ag-kestrel', 'ag-marrow', 'ag-store-deploy'];
+      preferred = ['ag-vanguard', 'ag-yoda', 'ag-fixer', 'ag-kestrel', 'ag-marrow', 'ag-store-deploy'];
     } else if (upper.startsWith('NOTEBOOKLM_')) {
       preferred = ['ag-sage', 'ag-vesper', 'ag-quill'];
     } else if (upper.startsWith('STRIPE_') || upper.startsWith('RESEND_')) {
@@ -8542,7 +8575,8 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
         agentId === 'ag-atlas' ||
         agentId === 'ag-vesper' ||
         agentId === 'ag-the-master' ||
-        agentId === 'ag-yoda'
+        agentId === 'ag-yoda' ||
+        agentId === 'ag-fixer'
           ? 'Gemini 2.5 Pro'
           : agentId === 'ag-harvester' ||
               agentId === 'ag-scout-single' ||
@@ -8594,6 +8628,7 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
   const PREFERRED_KEY_BY_AGENT: Record<string, string[]> = {
     'ag-the-master': ['GEMINI_API_KEY1', 'GROQ_API_KEY', 'COHERE_API_KEY1'],
     'ag-yoda': ['GEMINI_API_KEY2', 'GROQ_API_KEY', 'NVDIA_NIM_API_KEY'],
+    'ag-fixer': ['GEMINI_API_KEY2', 'GROQ_API_KEY', 'NVDIA_NIM_API_KEY', 'FREELLMAPI_API_KEY', 'GEMINI_API_KEY1'],
     'ag-harvester': ['GEMINI_API_KEY1', 'GROQ_API_KEY', 'COHERE_API_KEY1'],
     'ag-atlas': ['GEMINI_API_KEY1', 'GROQ_API_KEY'],
     'ag-kestrel': ['GROQ_API_KEY', 'NVDIA_NIM_API_KEY', 'GEMINI_API_KEY1'],
@@ -12921,6 +12956,107 @@ Response rules:
       if (hydrateEnvRowsIfCold) {
         await hydrateEnvRowsIfCold();
       }
+    },
+    getAgentAssignedLlmIntegrations: (agentId: string) => {
+      const results: Array<{
+        key: string;
+        provider: string;
+        model: string;
+        apiKey: string;
+        configured: boolean;
+        connected: boolean;
+        source: 'env-row' | 'server-env' | 'both';
+        baseUrl?: string;
+      }> = [];
+      const seenKeys = new Set<string>();
+      const baseUrlForProvider = (provider: string): string | undefined => {
+        switch (provider) {
+          case 'Groq':
+            return 'https://api.groq.com/openai/v1';
+          case 'NVIDIA NIM':
+            return 'https://integrate.api.nvidia.com/v1';
+          case 'OpenRouter':
+            return 'https://openrouter.ai/api/v1';
+          case 'Mistral':
+            return 'https://api.mistral.ai/v1';
+          case 'OpenAI':
+            return 'https://api.openai.com/v1';
+          case 'DeepSeek':
+            return 'https://api.deepseek.com/v1';
+          case 'FreeLLMAPI':
+            return process.env.FREE_LLM_API_BASE_URL?.trim() || 'http://localhost:3002/v1';
+          default:
+            return undefined;
+        }
+      };
+
+      const envRowsForAgent = state.envRows.filter(
+        (row) => row.key.trim() && (row.assignedAgentIds ?? []).includes(agentId)
+      );
+      for (const row of envRowsForAgent) {
+        const keyName = row.key.trim();
+        const mapped = mapEnvKeyToProviderModel(keyName, agentId);
+        if (!mapped) continue;
+        const normKey = normalizeSecretKey(keyName);
+        if (seenKeys.has(normKey)) continue;
+        seenKeys.add(normKey);
+
+        const memVal = runtimeEnvRowValues.get(row.no)?.trim() || '';
+        const cleanMem = memVal && !memVal.startsWith('PENDING_KEY') ? memVal : '';
+        const envExact = process.env[keyName]?.trim() || '';
+        const envFallback =
+          mapped.provider === 'Google'
+            ? process.env.GEMINI_API_KEY?.trim() || process.env.GEMINI_API_KEY2?.trim() || ''
+            : mapped.provider === 'NVIDIA NIM'
+              ? process.env.NVIDIA_NIM_API_KEY?.trim() || ''
+              : mapped.provider === 'FreeLLMAPI'
+                ? process.env.FREELLMAPI_KEY?.trim() || process.env.FREE_LLM_API_KEY?.trim() || ''
+                : '';
+        const resolvedEnv = envExact || envFallback;
+        const apiKey = cleanMem || resolvedEnv;
+        const source: 'env-row' | 'server-env' | 'both' =
+          cleanMem && resolvedEnv ? 'both' : cleanMem ? 'env-row' : 'server-env';
+
+        results.push({
+          key: keyName,
+          provider: mapped.provider,
+          model: mapped.model,
+          apiKey,
+          configured: Boolean(apiKey),
+          connected: Boolean(row.connected || apiKey),
+          source,
+          baseUrl: baseUrlForProvider(mapped.provider),
+        });
+      }
+
+      // Ensure server-side GEMINI_API_KEY is available if no Gemini env row was matched
+      if (!results.some((r) => r.provider === 'Google' && r.configured)) {
+        const fallbackGemini = resolveGeminiApiKey(true);
+        if (fallbackGemini) {
+          results.unshift({
+            key: process.env.GEMINI_API_KEY2?.trim() ? 'GEMINI_API_KEY2' : 'GEMINI_API_KEY',
+            provider: 'Google',
+            model: 'gemini-helium',
+            apiKey: fallbackGemini,
+            configured: true,
+            connected: true,
+            source: 'server-env',
+          });
+        }
+      }
+
+      // Sort by configured/connected first, then preferred key order for agent
+      const prefs = PREFERRED_KEY_BY_AGENT[agentId] ?? [];
+      const prefRank = (k: string) => {
+        const idx = prefs.indexOf(k.trim().toUpperCase());
+        return idx === -1 ? 999 : idx;
+      };
+      return results.sort(
+        (a, b) =>
+          Number(b.configured) - Number(a.configured) ||
+          Number(b.connected) - Number(a.connected) ||
+          prefRank(a.key) - prefRank(b.key)
+      );
     },
     rootDir: __dirname,
   });

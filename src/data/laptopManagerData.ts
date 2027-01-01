@@ -10,6 +10,7 @@ export type LaptopNavId =
   | 'network'
   | 'windows'
   | 'fix-repair'
+  | 'fixer'
   | 'command-center'
   | 'automation'
   | 'telegram'
@@ -234,6 +235,46 @@ export interface LaptopCommandResult {
   executionStatus: string;
   verificationResult: string;
   sourceModel?: string;
+}
+
+export interface FixerLlmIntegration {
+  key: string;
+  provider: string;
+  model: string;
+  configured: boolean;
+  connected: boolean;
+  source: 'env-row' | 'server-env' | 'both';
+}
+
+export interface FixerLoopStep {
+  step: 'Analyze' | 'Plan' | 'Execute' | 'Observe' | 'Evaluate' | 'Correct' | 'Validate' | 'Report';
+  status: 'completed' | 'gated' | 'skipped' | 'attention';
+  summary: string;
+}
+
+export interface FixerRunResult {
+  id: string;
+  timestamp: string;
+  mission: string;
+  rootCause: string;
+  fixPlan: string;
+  selfCorrection: string;
+  verificationSummary: string;
+  confidence: 'High' | 'Medium' | 'Low';
+  loopSteps: FixerLoopStep[];
+  proposedActions: Array<{
+    actionId: string;
+    label: string;
+    commandPreview: string;
+    riskLevel: LaptopRiskLevel;
+    reason: string;
+  }>;
+  blockedItems: string[];
+  llmUsed: {
+    key: string;
+    provider: string;
+    model: string;
+  };
 }
 
 export const LAPTOP_REPAIR_CATEGORIES: LaptopRepairCategory[] = [

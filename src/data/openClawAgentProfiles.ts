@@ -800,6 +800,68 @@ export const OPENCLAW_AGENT_PROFILES: Record<string, OpenClawAgentProfileSeed> =
     approvalGate: 'Explicit operator approval required before terminating processes or running repair commands.',
     maxSelfCorrectRetries: 2,
   },
+  'ag-fixer': {
+    primaryTask:
+      'Serve as Fixer, the autonomous remediation and recovery engineer inside Diagnostics, Fix & Devices. Execute the 8-step OpenClaw loop (Analyze → Plan → Execute → Observe → Evaluate → Correct → Validate → Report) against failing platform probes, integration faults, and paired host telemetry using strictly allowlisted repairs and Settings-assigned LLM APIs.',
+    skills: [
+      {
+        id: 'sk-fixer-loop',
+        name: 'Autonomous Remediation Loop',
+        openClawSkill: 'openclaw-fixer-loop',
+        purpose: 'Convert failing probe evidence into minimal fix plans, self-correct after failed checks, and stop at approval gates.',
+      },
+      {
+        id: 'sk-fixer-repair',
+        name: 'Allowlisted Repair Execution',
+        openClawSkill: 'office-deployer',
+        purpose: 'Map root causes strictly to allowlisted repair actions with restore-point safeguards and zero arbitrary shell commands.',
+      },
+      {
+        id: 'sk-fixer-verify',
+        name: 'Post-Fix Evidence Verification',
+        openClawSkill: 'office-assessor',
+        purpose: 'Re-check live health probes after every repair to verify recovery before closing a ticket; never fabricate telemetry.',
+      },
+    ],
+    integrations: [
+      'Gemini API',
+      'Groq API',
+      'NVIDIA NIM API',
+      'FreeLLMAPI',
+      'Local Laptop Agent API',
+      'Terminal Sandbox',
+      'Task Queue Engine',
+      'Telegram Bot API',
+    ],
+    memoryFilePath: 'memory/claw-fix-01.md',
+    memoryRetention: 'Persistent remediation playbooks, root-cause fixes & verification audit logs',
+    memoryEntries: [
+      {
+        id: 'mem-fixer-1',
+        title: 'Strict allowlist & approval gate',
+        detail: 'Never emit raw shell commands; propose only allowlisted action IDs and require explicit operator approval for sensitive system changes.',
+        kind: 'decision',
+        recordedAt: DEFAULT_DATE,
+      },
+      {
+        id: 'mem-fixer-2',
+        title: 'Yoda & Fixer handoff contract',
+        detail: 'Yoda monitors and triages live signals across Diagnostics, Fix & Devices; Fixer diagnoses root causes, plans allowlisted fixes, self-corrects, and verifies recovery.',
+        kind: 'context',
+        recordedAt: DEFAULT_DATE,
+      },
+      {
+        id: 'mem-fixer-3',
+        title: 'LLM API integration fallback',
+        detail: 'Resolve active LLM keys strictly from Settings → API Integrations assigned to ag-fixer, falling back across configured providers if one fails.',
+        kind: 'lesson',
+        recordedAt: DEFAULT_DATE,
+      },
+    ],
+    autonomyLevel: 'Approval-Gated',
+    approvalGate: 'Explicit operator approval required before executing sensitive repairs, terminating processes, or altering host settings.',
+    maxSelfCorrectRetries: 3,
+  },
   'ag-marites': {
     primaryTask:
       'Search the live web daily for breaking and verified news occurring now or within the last 48 hours across World, National (Philippines), and Region 3 & Central Luzon, producing cited briefings and answering live follow-ups.',
