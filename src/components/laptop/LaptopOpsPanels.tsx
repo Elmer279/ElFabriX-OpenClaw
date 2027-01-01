@@ -131,7 +131,7 @@ function EmptyAgentNotice({
           )}
         </div>
         <p className={light ? 'text-amber-800' : 'text-amber-200/85'}>
-          Run <span className="font-mono">laptop_agent.py</span> on your Windows laptop and connect it in Settings to stream real CPU, RAM, GPU, temperature, battery, security, and repair data to{' '}
+          Run <span className="font-mono">laptop_agent.py</span> on your Windows laptop and pair it in <strong>Host Agent Setup</strong> to stream real CPU, RAM, GPU, temperature, battery, security, and repair data to{' '}
           <strong>Fixer</strong>.
         </p>
       </div>
@@ -513,6 +513,8 @@ export function LaptopProcessesPanel({
   runningActionId,
   onRunAction,
   onOpenSettings,
+  fixerConnected = false,
+  onOpenFixer,
 }: SharedPanelProps & { mode: 'system-monitor' | 'performance' }) {
   const [query, setQuery] = useState('');
   const processes = useMemo(() => {
@@ -523,7 +525,14 @@ export function LaptopProcessesPanel({
 
   return (
     <div className="space-y-4">
-      {!agentConnected && <EmptyAgentNotice light={light} onOpenSettings={onOpenSettings} />}
+      {!agentConnected && (
+        <EmptyAgentNotice
+          light={light}
+          onOpenSettings={onOpenSettings}
+          fixerConnected={fixerConnected}
+          onOpenFixer={onOpenFixer}
+        />
+      )}
 
       <div className={`${cardClass(light)} p-5 space-y-4`}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -631,6 +640,8 @@ export function LaptopStorageFilesPanel({
   runningActionId,
   onRunAction,
   onOpenSettings,
+  fixerConnected = false,
+  onOpenFixer,
   approvedDirs,
   onListFiles,
   onCreateFolder,
@@ -662,7 +673,14 @@ export function LaptopStorageFilesPanel({
 
   return (
     <div className="space-y-4">
-      {!agentConnected && <EmptyAgentNotice light={light} onOpenSettings={onOpenSettings} />}
+      {!agentConnected && (
+        <EmptyAgentNotice
+          light={light}
+          onOpenSettings={onOpenSettings}
+          fixerConnected={fixerConnected}
+          onOpenFixer={onOpenFixer}
+        />
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className={`${cardClass(light)} p-5 space-y-3`}>
@@ -833,6 +851,8 @@ export function LaptopDomainModulePanel({
   runningActionId,
   onRunAction,
   onOpenSettings,
+  fixerConnected = false,
+  onOpenFixer,
 }: SharedPanelProps & {
   moduleKey: 'applications' | 'security' | 'battery' | 'network' | 'windows';
 }) {
@@ -943,7 +963,14 @@ export function LaptopDomainModulePanel({
 
   return (
     <div className="space-y-4">
-      {!agentConnected && <EmptyAgentNotice light={light} onOpenSettings={onOpenSettings} />}
+      {!agentConnected && (
+        <EmptyAgentNotice
+          light={light}
+          onOpenSettings={onOpenSettings}
+          fixerConnected={fixerConnected}
+          onOpenFixer={onOpenFixer}
+        />
+      )}
 
       <div className={`${cardClass(light)} p-5 space-y-4`}>
         <div>

@@ -866,6 +866,8 @@ export function ElFabriXLaptopManagerView({
               runningActionId={runningActionId}
               onRunAction={handleRunAction}
               onOpenSettings={() => setNav('settings')}
+              fixerConnected={fixerConnectedToLocalAgent}
+              onOpenFixer={() => setNav('fixer')}
             />
           )}
 
@@ -878,6 +880,8 @@ export function ElFabriXLaptopManagerView({
               runningActionId={runningActionId}
               onRunAction={handleRunAction}
               onOpenSettings={() => setNav('settings')}
+              fixerConnected={fixerConnectedToLocalAgent}
+              onOpenFixer={() => setNav('fixer')}
               approvedDirs={approvedDirs}
               onListFiles={handleListFiles}
               onCreateFolder={handleCreateFolder}
@@ -899,6 +903,8 @@ export function ElFabriXLaptopManagerView({
               runningActionId={runningActionId}
               onRunAction={handleRunAction}
               onOpenSettings={() => setNav('settings')}
+              fixerConnected={fixerConnectedToLocalAgent}
+              onOpenFixer={() => setNav('fixer')}
             />
           )}
 

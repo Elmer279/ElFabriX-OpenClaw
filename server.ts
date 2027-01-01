@@ -528,11 +528,20 @@ function loadState(): ServerState {
               : step
           ),
         }));
+      const mergedTasks = migrateRenamedTasks(mergeById(parsed.tasks, fallback.tasks));
+      const agentsWithActiveTasks = new Set(
+        mergedTasks
+          .filter((task) => task.status === 'Running' || task.status === 'Queued')
+          .map((task) => task.agentId)
+      );
       const migrateAgenticProfiles = (agents: AgentRecord[]): AgentRecord[] =>
         agents.map((agent) => {
           const normalized = ensureOpenClawAgentProfile(agent);
           if (agent.id === 'ag-delta' && !agent.isAgentic && agent.status === 'Paused') {
             return { ...normalized, status: 'Active' as const };
+          }
+          if (normalized.status === 'Idle' && agentsWithActiveTasks.has(normalized.id)) {
+            return { ...normalized, status: 'Active' as const, lastActive: 'Just now' };
           }
           return normalized;
         });
@@ -546,7 +555,7 @@ function loadState(): ServerState {
         applications: Array.isArray(parsed.applications)
           ? parsed.applications
           : fallback.applications,
-        tasks: migrateRenamedTasks(mergeById(parsed.tasks, fallback.tasks)),
+        tasks: mergedTasks,
         workflows: migrateRenamedWorkflows(mergeById(parsed.workflows, fallback.workflows)),
         activity: Array.isArray(parsed.activity) ? parsed.activity : fallback.activity,
         routes: Array.isArray(parsed.routes) ? parsed.routes : fallback.routes,
