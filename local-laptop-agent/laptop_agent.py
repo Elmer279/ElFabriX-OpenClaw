@@ -58,6 +58,10 @@ def _normalize_origin(raw: str) -> str:
 ALLOWED_ORIGINS = {
     "http://localhost:3000",
     "http://127.0.0.1:3000",
+    # Production dashboard origins — allowed out of the box so the
+    # "Connect & Verify Live Telemetry" pairing works without extra env setup.
+    "https://elfabrix.com",
+    "https://www.elfabrix.com",
 }
 extra_origin = os.environ.get("LAPTOP_ALLOWED_ORIGIN", "").strip()
 if extra_origin:

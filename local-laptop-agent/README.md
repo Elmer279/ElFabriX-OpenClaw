@@ -8,7 +8,7 @@ This local service connects the **ElFabriX AI Laptop Manager** web page to your 
    ```powershell
    pip install -r requirements.txt
    ```
-2. Allow your ElFabriX Dashboard origin (copy the exact command shown in **ElFabriX AI Laptop Manager → Settings**):
+2. (Optional) Allow a custom dashboard origin — `https://elfabrix.com` and `https://www.elfabrix.com` are already allowed by default, so no action is needed for the live ElFabriX Dashboard. For any other origin, copy the exact command shown in **ElFabriX AI Laptop Manager → Settings**:
    ```powershell
    $env:LAPTOP_ALLOWED_ORIGIN="https://YOUR-DASHBOARD-URL"
    ```
