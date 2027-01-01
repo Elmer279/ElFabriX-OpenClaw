@@ -644,6 +644,9 @@ export function McpNotebookLmView({ onBack, onToast }: McpNotebookLmViewProps) {
             <h1 className="text-sm sm:text-base font-bold text-white truncate">
               MCP · Notebook LM
             </h1>
+            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono bg-fuchsia-500/15 text-fuchsia-200 border border-fuchsia-400/30 shrink-0">
+              Agent: Sage · claw-nlm-01
+            </span>
           </div>
         </div>
 

@@ -3,8 +3,8 @@ import {
   Activity,
   AppWindow,
   ArrowLeft,
+  ArrowUpRight,
   BatteryCharging,
-  Bell,
   Bot,
   CalendarClock,
   Download,
@@ -13,33 +13,31 @@ import {
   LayoutDashboard,
   Moon,
   Network,
-  ScrollText,
-  Settings,
+  PlugZap,
   ShieldCheck,
+  Stethoscope,
   Sun,
   Wrench,
   X,
 } from 'lucide-react';
 import {
   DEFAULT_LAPTOP_SCHEDULES,
-  DEFAULT_TELEGRAM_SETTINGS,
   findAllowlistAction,
   type LaptopActivityLog,
   type LaptopCommandResult,
   type LaptopNavId,
   type LaptopRepairTicket,
   type LaptopScheduleItem,
-  type LaptopTelegramSettings,
   type LaptopTelemetrySnapshot,
 } from '../data/laptopManagerData';
+import type { NavSection } from '../types';
 import { downloadJson } from '../utils/export';
+import { DiagnosticsFixView } from './commandCenter/DiagnosticsFixView';
 import {
   LaptopAutomationPanel,
   LaptopCommandCenterPanel,
   LaptopFixRepairPanel,
-  LaptopLogsPanel,
   LaptopSettingsPanel,
-  LaptopTelegramPanel,
 } from './laptop/LaptopFixCommandPanels';
 import {
   LaptopDomainModulePanel,
@@ -51,32 +49,57 @@ import {
 } from './laptop/LaptopOpsPanels';
 
 interface ElFabriXLaptopManagerViewProps {
+  initialTab?: LaptopNavId;
+  onNavigate?: (section: NavSection) => void;
   onBackToCommandCenter: () => void;
 }
 
-const NAV_ITEMS: Array<{ id: LaptopNavId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'system-monitor', label: 'System Monitor', icon: Activity },
-  { id: 'performance', label: 'Performance Optimizer', icon: Gauge },
-  { id: 'storage', label: 'Storage Manager', icon: HardDrive },
-  { id: 'applications', label: 'Application Manager', icon: AppWindow },
-  { id: 'security', label: 'Security Center', icon: ShieldCheck },
-  { id: 'battery', label: 'Battery Manager', icon: BatteryCharging },
-  { id: 'network', label: 'Network Manager', icon: Network },
-  { id: 'windows', label: 'Windows Manager', icon: AppWindow },
-  { id: 'fix-repair', label: 'AI Fix & Repair', icon: Wrench },
-  { id: 'command-center', label: 'AI Command Center', icon: Bot },
-  { id: 'automation', label: 'Automation & Scheduling', icon: CalendarClock },
-  { id: 'telegram', label: 'Telegram Notifications', icon: Bell },
-  { id: 'logs', label: 'Activity Logs', icon: ScrollText },
-  { id: 'settings', label: 'Settings', icon: Settings },
+const NAV_GROUPS: Array<{
+  title: string;
+  items: Array<{ id: LaptopNavId; label: string; icon: React.ComponentType<{ className?: string }> }>;
+}> = [
+  {
+    title: 'Platform & Cloud',
+    items: [
+      { id: 'diagnostics', label: 'Platform Diagnostics', icon: Stethoscope },
+      { id: 'automation', label: 'Automation & Scheduling', icon: CalendarClock },
+    ],
+  },
+  {
+    title: 'Host & Device Management',
+    items: [
+      { id: 'overview', label: 'Device Overview', icon: LayoutDashboard },
+      { id: 'system-monitor', label: 'System Monitor', icon: Activity },
+      { id: 'performance', label: 'Performance Optimizer', icon: Gauge },
+      { id: 'storage', label: 'Storage Manager', icon: HardDrive },
+      { id: 'applications', label: 'Application Manager', icon: AppWindow },
+      { id: 'security', label: 'Security Center', icon: ShieldCheck },
+      { id: 'battery', label: 'Battery Manager', icon: BatteryCharging },
+      { id: 'network', label: 'Network Manager', icon: Network },
+      { id: 'windows', label: 'Windows Manager', icon: AppWindow },
+    ],
+  },
+  {
+    title: 'Recovery & Host Agent',
+    items: [
+      { id: 'fix-repair', label: 'AI Fix & Repair', icon: Wrench },
+      { id: 'command-center', label: 'AI Command Center', icon: Bot },
+      { id: 'settings', label: 'Host Agent Setup', icon: PlugZap },
+    ],
+  },
 ];
 
 export function ElFabriXLaptopManagerView({
+  initialTab = 'diagnostics',
+  onNavigate,
   onBackToCommandCenter,
 }: ElFabriXLaptopManagerViewProps) {
-  const [nav, setNav] = useState<LaptopNavId>('overview');
+  const [nav, setNav] = useState<LaptopNavId>(initialTab);
   const [light, setLight] = useState(false);
+
+  useEffect(() => {
+    setNav(initialTab);
+  }, [initialTab]);
 
   // Local Windows Agent pairing (token kept strictly in memory!)
   const [agentUrl, setAgentUrl] = useState('http://127.0.0.1:8787');
@@ -93,10 +116,6 @@ export function ElFabriXLaptopManagerView({
   const [logs, setLogs] = useState<LaptopActivityLog[]>([]);
   const [repairs, setRepairs] = useState<LaptopRepairTicket[]>([]);
   const [schedules, setSchedules] = useState<LaptopScheduleItem[]>(DEFAULT_LAPTOP_SCHEDULES);
-  const [telegramConfigured, setTelegramConfigured] = useState(false);
-  const [telegramSettings, setTelegramSettings] = useState<LaptopTelegramSettings>(
-    DEFAULT_TELEGRAM_SETTINGS
-  );
 
   // Interactive workflow state
   const [commandResults, setCommandResults] = useState<LaptopCommandResult[]>([]);
@@ -129,8 +148,6 @@ export function ElFabriXLaptopManagerView({
       ]);
       if (statusRes.ok) {
         const s = await statusRes.json();
-        setTelegramConfigured(Boolean(s.telegramConfigured));
-        if (s.telegramSettings) setTelegramSettings(s.telegramSettings);
         if (Array.isArray(s.approvedDirs)) setApprovedDirs(s.approvedDirs);
       }
       if (logsRes.ok) {
@@ -452,30 +469,6 @@ export function ElFabriXLaptopManagerView({
     showNotice('ok', 'Maintenance schedules updated.');
   };
 
-  const handleSaveTelegramSettings = async (next: LaptopTelegramSettings) => {
-    setTelegramSettings(next);
-    await fetch('/api/laptop-manager/telegram/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(next),
-    });
-  };
-
-  const handleSendTelegram = async (title: string, message: string) => {
-    const res = await fetch('/api/laptop-manager/telegram/send', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title, message }),
-    });
-    const data = await res.json().catch(() => ({}));
-    await loadBackendState();
-    if (res.ok) {
-      showNotice('ok', 'Telegram notification sent.');
-    } else {
-      showNotice('err', data.error || 'Telegram notification could not be sent.');
-    }
-  };
-
   const handleListFiles = async (dirPath: string): Promise<FileEntry[]> => {
     if (!agentConnected) return [];
     const res = await fetch(`${normalizeAgentBase()}/files/list`, {
@@ -552,13 +545,13 @@ export function ElFabriXLaptopManagerView({
             <ArrowLeft className="w-3.5 h-3.5" />
             Back to ElFabriX Command Center
           </button>
-          <h1 className="text-2xl font-bold tracking-tight">ElFabriX AI Laptop Manager</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Diagnostics, Fix &amp; Devices</h1>
           <p className={`text-xs ${light ? 'text-slate-600' : 'text-slate-300'}`}>
-            Intelligent Laptop Monitoring, Management &amp; Repair · Agentic Agent: <strong className={light ? 'text-slate-900' : 'text-white'}>Yoda</strong> · Windows Laptop · Python / PowerShell / Windows Utilities
+            Unified Platform Health, Windows Host Monitoring &amp; Allowlisted Recovery · Operated by <strong className={light ? 'text-slate-900' : 'text-white'}>Yoda</strong>
           </p>
           <div className="pt-0.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/35 text-[10.5px] font-medium text-emerald-300">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            Agentic Agent: <strong className={light ? 'text-emerald-900' : 'text-white'}>Yoda</strong>
+            Operations · IT &amp; Repair Office
             <span className="font-mono opacity-80">· claw-diag-01</span>
           </div>
         </div>
@@ -571,7 +564,7 @@ export function ElFabriXLaptopManagerView({
                 : 'bg-amber-500/15 text-amber-400'
             }`}
           >
-            {agentConnected ? 'Live Agent Connected' : 'Local Agent Offline'}
+            {agentConnected ? 'Host Agent Connected' : 'Host Agent Offline'}
           </span>
           <button
             type="button"
@@ -612,38 +605,96 @@ export function ElFabriXLaptopManagerView({
         </div>
       )}
 
-      {/* 15-section layout */}
+      {/* Unified single-page navigation */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         <nav
-          aria-label="Laptop Manager Sections"
-          className={`xl:col-span-3 rounded-2xl border p-2.5 flex xl:flex-col gap-1 overflow-x-auto ${
+          aria-label="Diagnostics, Fix & Devices Sections"
+          className={`xl:col-span-3 rounded-2xl border p-2.5 flex xl:flex-col gap-3 overflow-x-auto ${
             light ? 'border-slate-200 bg-white' : 'border-white/10 bg-[#0b1836]'
           }`}
         >
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = nav === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setNav(item.id)}
-                className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 text-left transition-colors ${
-                  active
-                    ? 'bg-sky-500 text-slate-950 font-semibold'
-                    : light
-                    ? 'text-slate-700 hover:bg-slate-100'
-                    : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+          {NAV_GROUPS.map((group) => (
+            <div key={group.title} className="flex xl:flex-col gap-1 shrink-0">
+              <p
+                className={`hidden xl:block px-2.5 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+                  light ? 'text-slate-500' : 'text-slate-400'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{item.label}</span>
+                {group.title}
+              </p>
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = nav === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setNav(item.id)}
+                    className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 text-left transition-colors ${
+                      active
+                        ? 'bg-sky-500 text-slate-950 font-semibold'
+                        : light
+                        ? 'text-slate-700 hover:bg-slate-100'
+                        : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+
+          {onNavigate && (
+            <div
+              className={`hidden xl:flex flex-col gap-1 pt-2 mt-1 border-t ${
+                light ? 'border-slate-200' : 'border-white/10'
+              }`}
+            >
+              <p
+                className={`px-2.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+                  light ? 'text-slate-500' : 'text-slate-400'
+                }`}
+              >
+                Related Pages
+              </p>
+              <button
+                type="button"
+                onClick={() => onNavigate('telegram')}
+                className={`flex items-center justify-between px-3 py-1.5 rounded-lg text-[11.5px] font-medium transition-colors ${
+                  light ? 'text-slate-600 hover:bg-slate-100' : 'text-slate-400 hover:bg-white/[0.05] hover:text-white'
+                }`}
+              >
+                <span>Telegram Alerts</span>
+                <ArrowUpRight className="w-3 h-3" />
               </button>
-            );
-          })}
+              <button
+                type="button"
+                onClick={() => onNavigate('logs')}
+                className={`flex items-center justify-between px-3 py-1.5 rounded-lg text-[11.5px] font-medium transition-colors ${
+                  light ? 'text-slate-600 hover:bg-slate-100' : 'text-slate-400 hover:bg-white/[0.05] hover:text-white'
+                }`}
+              >
+                <span>Activity &amp; Logs</span>
+                <ArrowUpRight className="w-3 h-3" />
+              </button>
+            </div>
+          )}
         </nav>
 
         <main className="xl:col-span-9 min-w-0">
+          {nav === 'diagnostics' && (
+            <DiagnosticsFixView
+              embedded
+              light={light}
+              agentConnected={agentConnected}
+              agentHostname={telemetry?.hostname ?? null}
+              onOpenTab={(tab) => setNav(tab)}
+              onNavigate={(section) => (onNavigate ? onNavigate(section) : onBackToCommandCenter())}
+            />
+          )}
+
           {nav === 'overview' && (
             <LaptopOverviewPanel
               light={light}
@@ -734,18 +785,6 @@ export function ElFabriXLaptopManagerView({
               onSaveSchedules={(next) => void handleSaveSchedules(next)}
             />
           )}
-
-          {nav === 'telegram' && (
-            <LaptopTelegramPanel
-              light={light}
-              configured={telegramConfigured}
-              settings={telegramSettings}
-              onSaveSettings={(next) => void handleSaveTelegramSettings(next)}
-              onSendTest={handleSendTelegram}
-            />
-          )}
-
-          {nav === 'logs' && <LaptopLogsPanel light={light} logs={logs} />}
 
           {nav === 'settings' && (
             <LaptopSettingsPanel

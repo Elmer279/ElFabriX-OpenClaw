@@ -904,6 +904,267 @@ export const OPENCLAW_AGENT_PROFILES: Record<string, OpenClawAgentProfileSeed> =
     approvalGate: 'Read-only telemetry and web advisory lookups; displays transparent tool traces and source links.',
     maxSelfCorrectRetries: 2,
   },
+  'ag-chronos': {
+    primaryTask:
+      'Manage the ElFabriX Calendar, recurring schedules, reminders, conflict detection, and cross-agent cron coordination across Asia/Manila and UTC timezones.',
+    skills: [
+      {
+        id: 'sk-chronos-schedule',
+        name: 'Conflict-Aware Scheduling',
+        openClawSkill: 'openclaw-calendar-scheduler',
+        purpose: 'Detect overlapping events, propose open slots, and enforce timezone-safe timestamps.',
+      },
+      {
+        id: 'sk-chronos-remind',
+        name: 'Proactive Reminder & Digest',
+        openClawSkill: 'openclaw-reminder-dispatch',
+        purpose: 'Queue timed reminders and coordinate daily briefing dispatches with Hermes and The Master.',
+      },
+      {
+        id: 'sk-chronos-cron',
+        name: 'Agent Run Cadence Sync',
+        openClawSkill: 'openclaw-cron-orchestrator',
+        purpose: 'Align scheduled workflow runs (Marites news, audits, backups) without resource contention.',
+      },
+    ],
+    integrations: [
+      'Calendar & Reminders MCP',
+      'Task Queue Engine',
+      'OpenClaw Workflow Bus',
+      'Vector KB (MEMORY.md)',
+      'Telegram Bot API',
+    ],
+    memoryFilePath: 'memory/claw-cal-01.md',
+    memoryRetention: 'Persistent operator scheduling preferences, holidays & recurring cadence rules',
+    memoryEntries: [
+      {
+        id: 'mem-chronos-1',
+        title: 'Timezone alignment rule',
+        detail: 'Display and confirm operator-facing meetings and daily scans in Asia/Manila while storing ISO timestamps consistently.',
+        kind: 'decision',
+        recordedAt: DEFAULT_DATE,
+      },
+      {
+        id: 'mem-chronos-2',
+        title: 'Conflict prevention guard',
+        detail: 'Never overwrite an existing confirmed event; flag overlaps and ask for approval before rescheduling.',
+        kind: 'lesson',
+        recordedAt: DEFAULT_DATE,
+      },
+    ],
+    autonomyLevel: 'Approval-Gated',
+    approvalGate: 'Operator confirmation required before deleting, moving, or sending external calendar invites.',
+    maxSelfCorrectRetries: 2,
+  },
+  'ag-sage': {
+    primaryTask:
+      'Bridge NotebookLM MCP workflows: organize source notebooks, perform strictly source-grounded Q&A with inline citations, generate study/briefing packs, and prepare Audio Overview scripts.',
+    skills: [
+      {
+        id: 'sk-sage-grounding',
+        name: 'Source-Grounded Research QA',
+        openClawSkill: 'openclaw-notebooklm-qa',
+        purpose: 'Answer questions strictly from attached notebook sources with verifiable citations and zero hallucinations.',
+      },
+      {
+        id: 'sk-sage-curation',
+        name: 'Notebook & Drive Curation',
+        openClawSkill: 'openclaw-source-curator',
+        purpose: 'Structure source packs, deduplicate documents, and maintain linked Drive folder exports.',
+      },
+      {
+        id: 'sk-sage-audio',
+        name: 'Audio Overview & Study Briefs',
+        openClawSkill: 'openclaw-brief-synthesis',
+        purpose: 'Convert multi-source notebooks into executive briefings, FAQs, and audio overview outlines.',
+      },
+    ],
+    integrations: [
+      'NotebookLM MCP Bridge',
+      'Doc Store',
+      'Vector KB (MEMORY.md)',
+      'Gemini API',
+      'Google Sheets',
+    ],
+    memoryFilePath: 'memory/claw-nlm-01.md',
+    memoryRetention: 'Persistent notebook source indexes, citation maps & export manifests',
+    memoryEntries: [
+      {
+        id: 'mem-sage-1',
+        title: 'Strict source grounding',
+        detail: 'Quote and cite only attached notebook sources; state clearly when a requested fact is absent from the notebook.',
+        kind: 'decision',
+        recordedAt: DEFAULT_DATE,
+      },
+      {
+        id: 'mem-sage-2',
+        title: 'Handover collaboration',
+        detail: 'Accept verified web briefs from Vesper and Marites and hand polished notes to Quill for operator archiving.',
+        kind: 'context',
+        recordedAt: DEFAULT_DATE,
+      },
+    ],
+    autonomyLevel: 'Bounded-Autonomous',
+    approvalGate: 'Read/synthesize attached sources autonomously; ask approval before exporting or overwriting shared Drive files.',
+    maxSelfCorrectRetries: 2,
+  },
+  'ag-hermes': {
+    primaryTask:
+      'Operate the @Master_ElFabriX_bot Telegram bridge: manage pairing verification, enforce authorized user/chat allowlists, route critical alerts from Yoda/Sable/Vaultkeeper, and relay approved two-way commands.',
+    skills: [
+      {
+        id: 'sk-hermes-routing',
+        name: 'Priority Alert Routing',
+        openClawSkill: 'openclaw-channel-notify',
+        purpose: 'Format and deliver severity-tagged alerts (critical errors, security, repairs, disk/battery, digests).',
+      },
+      {
+        id: 'sk-hermes-pairing',
+        name: 'Bot Pairing & Allowlist Guard',
+        openClawSkill: 'openclaw-telegram-allowlist',
+        purpose: 'Enforce strict user/chat ID allowlists and reject unapproved inbound command attempts.',
+      },
+      {
+        id: 'sk-hermes-relay',
+        name: 'Two-Way Command Relay',
+        openClawSkill: 'openclaw-command-relay',
+        purpose: 'Forward allowlisted inbound Telegram messages to The Master and return concise status replies.',
+      },
+    ],
+    integrations: [
+      'Telegram Bot API',
+      'Task Queue Engine',
+      'OpenClaw Workflow Bus',
+      'Vector KB (MEMORY.md)',
+    ],
+    memoryFilePath: 'memory/claw-tg-01.md',
+    memoryRetention: 'Persistent delivery audit summaries, alert deduplication windows & pairing state',
+    memoryEntries: [
+      {
+        id: 'mem-hermes-1',
+        title: 'Allowlist-first security rule',
+        detail: 'Keep inbound commands disabled unless the sender Telegram user/chat ID matches the verified allowlist.',
+        kind: 'decision',
+        recordedAt: DEFAULT_DATE,
+      },
+      {
+        id: 'mem-hermes-2',
+        title: 'No secret leakage in messages',
+        detail: 'Redact API keys, tokens, passwords, and private government IDs before sending any Telegram notification.',
+        kind: 'decision',
+        recordedAt: DEFAULT_DATE,
+      },
+    ],
+    autonomyLevel: 'Approval-Gated',
+    approvalGate: 'Authorized outbound alert categories only; operator approval required for inbound command execution or broadcasts.',
+    maxSelfCorrectRetries: 2,
+  },
+  'ag-vanguard': {
+    primaryTask:
+      'Drive the WebApp Project Studio lifecycle: generate web app architecture blueprints, verify TypeScript/Vite builds, coordinate GitHub repository sync, prepare Hostinger deployments, and enforce Gate #8 release checks.',
+    skills: [
+      {
+        id: 'sk-vanguard-blueprint',
+        name: 'WebApp Architecture Blueprint',
+        openClawSkill: 'office-architect',
+        purpose: 'Translate product briefs into modular React/Vite/Node blueprints, routes, and responsive layout specs.',
+      },
+      {
+        id: 'sk-vanguard-build',
+        name: 'Build & Preview Verification',
+        openClawSkill: 'office-builder',
+        purpose: 'Validate compilation, responsive desktop/mobile previews, and asset integrity before handoff.',
+      },
+      {
+        id: 'sk-vanguard-deploy',
+        name: 'GitHub & Hostinger Deployment',
+        openClawSkill: 'office-deployer',
+        purpose: 'Prepare clean release bundles, GitHub sync steps, and Hostinger deployment checks behind Gate #8.',
+      },
+    ],
+    integrations: [
+      'WebApp Build & Deploy MCP',
+      'GitHub REST API',
+      'Terminal Sandbox',
+      'Test Runner & Linter',
+      'Gemini API',
+      'Task Queue Engine',
+    ],
+    memoryFilePath: 'memory/claw-web-01.md',
+    memoryRetention: 'Persistent webapp draft specs, deployment checklists & build failure resolutions',
+    memoryEntries: [
+      {
+        id: 'mem-vanguard-1',
+        title: 'Gate #8 deployment control',
+        detail: 'Require passing Cinder security checks, Marrow E2E verification, and explicit operator Gate #8 approval before live deploy.',
+        kind: 'decision',
+        recordedAt: DEFAULT_DATE,
+      },
+      {
+        id: 'mem-vanguard-2',
+        title: 'Environment variable hygiene',
+        detail: 'Keep all server tokens (GitHub, Hostinger, Supabase) strictly server-side and never bundle private keys into client builds.',
+        kind: 'lesson',
+        recordedAt: DEFAULT_DATE,
+      },
+    ],
+    autonomyLevel: 'Approval-Gated',
+    approvalGate: 'Gate #8 human sign-off required before pushing production releases or live Hostinger deployments.',
+    maxSelfCorrectRetries: 3,
+  },
+  'ag-vaultkeeper': {
+    primaryTask:
+      'Safeguard Settings, API Integrations, Supabase 4-table sync (Account, ElFabriX Operator Profile & Government IDs, LLM, List of API Discovered), Google Sheets 4-tab sync, RLS policy audits, and credential vault hygiene.',
+    skills: [
+      {
+        id: 'sk-vault-supabase',
+        name: 'Supabase 4-Table Sync Guard',
+        openClawSkill: 'openclaw-supabase-sync',
+        purpose: 'Verify schemas, RLS status, safe non-destructive upserts, and zero plaintext password exposure.',
+      },
+      {
+        id: 'sk-vault-sheets',
+        name: 'Google Sheets Sync & Reconciliation',
+        openClawSkill: 'openclaw-sheets-append',
+        purpose: 'Keep Sheet tabs aligned with dashboard tables while preventing accidental row overwrites.',
+      },
+      {
+        id: 'sk-vault-rls',
+        name: 'RLS & Credential Vault Audit',
+        openClawSkill: 'openclaw-secret-guard',
+        purpose: 'Audit table RLS status, mask sensitive keys, and coordinate secret-rotation alerts with Cinder.',
+      },
+    ],
+    integrations: [
+      'Supabase Vault & Sync MCP',
+      'Supabase',
+      'Google Sheets',
+      'Secret Scanner',
+      'Vector KB (MEMORY.md)',
+      'Task Queue Engine',
+    ],
+    memoryFilePath: 'memory/claw-db-01.md',
+    memoryRetention: 'Persistent schema metadata, RLS audit logs & sync checksums (zero secret values stored)',
+    memoryEntries: [
+      {
+        id: 'mem-vault-1',
+        title: 'Zero-secret memory rule',
+        detail: 'Never write API keys, access tokens, passwords, or raw government IDs into memory files, logs, or API responses.',
+        kind: 'decision',
+        recordedAt: DEFAULT_DATE,
+      },
+      {
+        id: 'mem-vault-2',
+        title: 'Exact 4-table Supabase scope',
+        detail: 'Manage strictly Account (omit password on upsert), ElFabriX Operator Profile & Government IDs, LLM, and List of API Discovered with RLS enabled.',
+        kind: 'context',
+        recordedAt: DEFAULT_DATE,
+      },
+    ],
+    autonomyLevel: 'Approval-Gated',
+    approvalGate: 'Read-only schema/RLS checks autonomous; explicit approval required for destructive deletes, migrations, or credential rotation.',
+    maxSelfCorrectRetries: 2,
+  },
 };
 
 export function getDefaultSkillsForRole(role: AgentRole): AgentSkill[] {

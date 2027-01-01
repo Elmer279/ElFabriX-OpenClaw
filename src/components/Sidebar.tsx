@@ -8,7 +8,6 @@ import {
   FolderKanban,
   Globe,
   Home,
-  Laptop,
   Plug,
   Send,
   Settings,
@@ -71,8 +70,7 @@ export function Sidebar({
     { id: 'agents', label: 'Single Agent Monitor', icon: Bot, count: activeAgentCount },
     { id: 'logs', label: 'Activity & Logs', icon: Activity },
     { id: 'telegram', label: 'Telegram', icon: Send },
-    { id: 'diagnostics', label: 'Diagnostics & Fix', icon: Wrench },
-    { id: 'efx-mod-i', label: 'Laptop & Server Management', icon: Laptop },
+    { id: 'diagnostics', label: 'Diagnostics, Fix & Devices', icon: Wrench },
     { id: 'api', label: 'Integrations', icon: Plug },
   ];
 
@@ -166,7 +164,9 @@ export function Sidebar({
           <nav className="space-y-1" aria-label="ELFABRIX COMMAND CENTER">
             {chiefExecutiveNavItems.map((item) => {
               const Icon = item.icon;
-              const isActive = activeSection === item.id;
+              const isActive =
+                activeSection === item.id ||
+                (item.id === 'diagnostics' && activeSection === 'efx-mod-i');
               const hasSub = Boolean(item.subItems?.length);
               const isOpen = Boolean(expanded[item.id]);
               return (

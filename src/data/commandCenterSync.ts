@@ -89,10 +89,10 @@ export const COMMAND_CENTER_AREAS: CommandCenterArea[] = [
   {
     order: 7,
     id: 'cc-diagnostics',
-    name: 'Diagnostics & Fix',
-    purpose: 'Live backend, AI provider (Gemini/Groq/Cohere), external API, MCP probe, Telegram, and 8-step allowlisted recovery operated by Yoda.',
+    name: 'Diagnostics, Fix & Devices',
+    purpose: 'Unified live backend, Supabase, Google Sheets, AI keys, MCP probe, Windows host monitoring, and allowlisted 8-step recovery operated by Yoda.',
     targetSection: 'diagnostics',
-    sourceLabel: '/api/health · /api/secrets/status · /api/laptop-manager/*',
+    sourceLabel: '/api/health · /api/supabase/schema · /api/secrets/status · /api/laptop-manager/*',
     defaultStatus: 'Live Verified',
     category: 'Operations',
     linkedOffice: 'IT & Repair Office',

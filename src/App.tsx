@@ -37,7 +37,6 @@ import { PortfolioAppView } from './components/PortfolioAppView';
 import { PlatformArchitectureView } from './components/PlatformArchitectureView';
 import { LiveActivityView } from './components/commandCenter/LiveActivityView';
 import { TelegramView } from './components/commandCenter/TelegramView';
-import { DiagnosticsFixView } from './components/commandCenter/DiagnosticsFixView';
 import { PersistentOrbLauncher } from './components/PersistentOrbLauncher';
 import { isArchitectureSection } from './data/architectureData';
 import { Sidebar } from './components/Sidebar';
@@ -1253,15 +1252,11 @@ export default function App() {
               />
             )}
 
-            {activeSection === 'diagnostics' && (
-              <DiagnosticsFixView
-                onNavigate={(section) => setActiveSection(section)}
-              />
-            )}
-
-            {activeSection === 'efx-mod-i' && (
+            {(activeSection === 'diagnostics' || activeSection === 'efx-mod-i') && (
               <ElFabriXLaptopManagerView
-                key="efx-laptop-manager"
+                key="efx-diagnostics-devices"
+                initialTab={activeSection === 'efx-mod-i' ? 'overview' : 'diagnostics'}
+                onNavigate={(section) => setActiveSection(section)}
                 onBackToCommandCenter={() => setActiveSection('elfabrix')}
               />
             )}

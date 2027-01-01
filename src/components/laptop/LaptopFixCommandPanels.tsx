@@ -23,6 +23,7 @@ import {
   type LaptopScheduleItem,
   type LaptopTelegramSettings,
 } from '../../data/laptopManagerData';
+import { DIAGNOSTIC_RECOVERY_STEPS } from '../../data/commandCenterSync';
 import { cardClass, mutedText, subCardClass } from './LaptopOpsPanels';
 
 export function LaptopFixRepairPanel({
@@ -185,6 +186,25 @@ export function LaptopFixRepairPanel({
             ))}
           </div>
         )}
+      </div>
+
+      <div className={`${cardClass(light)} p-5 space-y-3`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">Standard 8-Step Recovery Sequence</h3>
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-sky-400">
+            <ShieldCheck className="w-3.5 h-3.5" /> No arbitrary shell commands allowed
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {DIAGNOSTIC_RECOVERY_STEPS.map((st) => (
+            <div key={st.step} className={`${subCardClass(light)} p-3 space-y-1`}>
+              <p className="text-[10.5px] font-mono text-sky-400">
+                STEP {st.step} · {st.name.toUpperCase()}
+              </p>
+              <p className={`text-[11px] leading-relaxed ${mutedText(light)}`}>{st.detail}</p>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

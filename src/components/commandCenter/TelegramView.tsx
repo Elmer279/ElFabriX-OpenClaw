@@ -78,7 +78,7 @@ const DEFAULT_PAIRING: TelegramPairingState = {
   botDescription: DEFAULT_BOT_DESCRIPTION,
 };
 
-export function TelegramView({ onNavigate: _onNavigate }: TelegramViewProps) {
+export function TelegramView({ onNavigate }: TelegramViewProps) {
   const [status, setStatus] = useState<TelegramStatusPayload | null>(null);
   const [settings, setSettings] = useState<TelegramSettings>(DEFAULT_SETTINGS);
   const [pairing, setPairing] = useState<TelegramPairingState>(DEFAULT_PAIRING);
@@ -298,6 +298,14 @@ export function TelegramView({ onNavigate: _onNavigate }: TelegramViewProps) {
             >
               {status === null ? 'Status Unavailable' : status.telegramConfigured ? 'Server Configured' : 'Needs Setup'}
             </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('agents')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-medium bg-cyan-500/12 text-cyan-200 border border-cyan-400/30 hover:bg-cyan-500/20 transition-colors"
+              title="Open Agent Registry"
+            >
+              <span>Agent: Hermes · claw-tg-01</span>
+            </button>
           </div>
           <p className="text-xs text-slate-400">
             Secure server-side Bot API bridge, notification routing, allowlist safeguards, test alerts, and delivery audit logs.

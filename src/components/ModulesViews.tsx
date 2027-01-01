@@ -2127,6 +2127,16 @@ export function SettingsView({
       <SectionHeader
         title="Settings"
         subtitle="Configure OpenClaw workspace identity, concurrency defaults, and alert policies."
+        action={
+          <button
+            type="button"
+            onClick={() => onNavigateSection?.('agents')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-mono font-medium bg-emerald-500/12 text-emerald-200 border border-emerald-400/30 hover:bg-emerald-500/20 transition-colors"
+            title="Open Agent Registry"
+          >
+            <span>Agent: Vaultkeeper · claw-db-01</span>
+          </button>
+        }
       />
 
       <nav

@@ -7228,11 +7228,11 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
 
     let preferred: string[];
     if (upper === 'GEMINI_API_KEY1') {
-      preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-marrow', 'ag-quill', 'ag-marites', 'ag-mayweather'];
+      preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-marrow', 'ag-quill', 'ag-marites', 'ag-mayweather', 'ag-sage', 'ag-vanguard'];
     } else if (upper === 'GEMINI_API_KEY2') {
-      preferred = ['ag-yoda', 'ag-marites', 'ag-harvester', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
+      preferred = ['ag-yoda', 'ag-marites', 'ag-harvester', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi', 'ag-chronos'];
     } else if (upper === 'GEMINI_API_KEY3') {
-      preferred = ['ag-mayweather', 'ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-review', 'ag-store-deploy'];
+      preferred = ['ag-mayweather', 'ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-review', 'ag-store-deploy', 'ag-hermes', 'ag-vaultkeeper'];
     } else if (
       upper.startsWith('GEMINI_') ||
       upper.startsWith('OPENAI_') ||
@@ -7242,28 +7242,30 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       upper.startsWith('NVIDIA_') ||
       upper.startsWith('FREELLMAPI_')
     ) {
-      preferred = ['ag-the-master', 'ag-yoda', 'ag-marites', 'ag-mayweather', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-vesper', 'ag-quill'];
+      preferred = ['ag-the-master', 'ag-yoda', 'ag-marites', 'ag-mayweather', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-kestrel', 'ag-vesper', 'ag-quill', 'ag-sage', 'ag-vanguard'];
     } else if (
       upper.startsWith('COHERE_') ||
       upper.startsWith('FIRECRAWL_') ||
       upper.startsWith('PERPLEXITY_') ||
       upper.startsWith('SERPER_')
     ) {
-      preferred = ['ag-the-master', 'ag-marites', 'ag-mayweather', 'ag-harvester', 'ag-atlas', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi'];
+      preferred = ['ag-the-master', 'ag-marites', 'ag-mayweather', 'ag-harvester', 'ag-atlas', 'ag-vesper', 'ag-harbor', 'ag-scout-single', 'ag-scout-multi', 'ag-sage'];
     } else if (upper.startsWith('AGNES_')) {
       preferred = ['ag-harvester', 'ag-atlas', 'ag-delta', 'ag-quill', 'ag-vesper'];
     } else if (upper.startsWith('BLAZE')) {
-      preferred = ['ag-kestrel', 'ag-marrow', 'ag-sable', 'ag-lumen'];
+      preferred = ['ag-kestrel', 'ag-marrow', 'ag-sable', 'ag-lumen', 'ag-vanguard'];
     } else if (upper.startsWith('SUPABASE_')) {
-      preferred = ['ag-the-master', 'ag-atlas', 'ag-kestrel', 'ag-marrow', 'ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-deploy'];
+      preferred = ['ag-vaultkeeper', 'ag-the-master', 'ag-atlas', 'ag-kestrel', 'ag-marrow', 'ag-sable', 'ag-cinder', 'ag-lumen', 'ag-store-deploy'];
     } else if (upper.startsWith('TELEGRAM_')) {
-      preferred = ['ag-the-master', 'ag-yoda', 'ag-atlas', 'ag-sable', 'ag-lumen'];
+      preferred = ['ag-hermes', 'ag-chronos', 'ag-the-master', 'ag-yoda', 'ag-atlas', 'ag-sable', 'ag-lumen'];
     } else if (upper.startsWith('GITHUB_') || upper.startsWith('HOSTINGER_')) {
-      preferred = ['ag-yoda', 'ag-kestrel', 'ag-marrow', 'ag-store-deploy'];
+      preferred = ['ag-vanguard', 'ag-yoda', 'ag-kestrel', 'ag-marrow', 'ag-store-deploy'];
+    } else if (upper.startsWith('NOTEBOOKLM_')) {
+      preferred = ['ag-sage', 'ag-vesper', 'ag-quill'];
     } else if (upper.startsWith('STRIPE_') || upper.startsWith('RESEND_')) {
-      preferred = ['ag-the-master', 'ag-atlas', 'ag-sable', 'ag-lumen'];
-    } else if (upper.startsWith('GOOGLE_CLOUD_')) {
-      preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-delta'];
+      preferred = ['ag-the-master', 'ag-atlas', 'ag-sable', 'ag-lumen', 'ag-chronos'];
+    } else if (upper.startsWith('GOOGLE_CLOUD_') || upper.includes('SHEET')) {
+      preferred = ['ag-vaultkeeper', 'ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-delta', 'ag-sage'];
     } else {
       preferred = ['ag-the-master', 'ag-harvester', 'ag-atlas', 'ag-delta'];
     }

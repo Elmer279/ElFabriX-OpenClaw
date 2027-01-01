@@ -1623,8 +1623,11 @@ export function InternalChatWorkspaceView({
             {/* Monthly Calendar Grid */}
             <section className="lg:col-span-8 panel-surface rounded-2xl p-5 space-y-4">
               <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-base font-bold text-white">{monthLabel}</h2>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-cyan-500/12 text-cyan-200 border border-cyan-400/30">
+                    Agent: Chronos · claw-cal-01
+                  </span>
                   {eventsLoading && <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-300" />}
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -1855,9 +1858,14 @@ export function InternalChatWorkspaceView({
           <aside className="md:col-span-4 lg:col-span-3 border-r border-white/[0.08] bg-[#071128]/60 flex flex-col min-h-0">
             <div className="p-3.5 border-b border-white/[0.06] space-y-2.5 shrink-0">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Notes ({notes.length})
-                </h2>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300 truncate">
+                    Notes ({notes.length})
+                  </h2>
+                  <span className="px-1.5 py-0.5 rounded-full text-[9px] font-mono bg-indigo-500/15 text-indigo-200 border border-indigo-400/30 shrink-0">
+                    Quill
+                  </span>
+                </div>
                 <button
                   type="button"
                   disabled={noteSaving}

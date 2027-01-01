@@ -541,9 +541,14 @@ export function WebAppProjectApplicationView({
       <section className="relative rounded-2xl overflow-hidden border border-sky-400/28 shadow-xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <HeroBannerBackdrop />
         <div className="relative z-10 max-w-2xl space-y-1.5">
-          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-300">
-            <Globe className="w-3.5 h-3.5" />
-            <span>WebApp Studio</span>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-sky-300">
+            <span className="inline-flex items-center gap-1.5">
+              <Globe className="w-3.5 h-3.5" />
+              <span>WebApp Studio</span>
+            </span>
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-sky-500/15 text-sky-200 border border-sky-400/30">
+              Agent: Vanguard · claw-web-01
+            </span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
             WebApp Project Application

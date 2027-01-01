@@ -4,28 +4,28 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  Database,
   KeyRound,
   PlugZap,
-  Plus,
   RefreshCw,
   Server,
   ShieldCheck,
   Wrench,
-  XCircle,
 } from 'lucide-react';
 import {
-  DIAGNOSTIC_RECOVERY_STEPS,
   IT_REPAIR_PLAYBOOKS,
   type ItRepairPlaybook,
 } from '../../data/commandCenterSync';
-import {
-  LAPTOP_ALLOWLIST_ACTIONS,
-  type LaptopRepairTicket,
-} from '../../data/laptopManagerData';
+import type { LaptopNavId } from '../../data/laptopManagerData';
 import type { NavSection } from '../../types';
 
 interface DiagnosticsFixViewProps {
   onNavigate: (section: NavSection) => void;
+  agentConnected?: boolean;
+  agentHostname?: string | null;
+  onOpenTab?: (tab: LaptopNavId) => void;
+  embedded?: boolean;
+  light?: boolean;
 }
 
 interface DiagnosticProbe {
@@ -55,9 +55,15 @@ interface SetupChecklistItem {
   actionType?: 'verify-keys' | 'focus-mcp';
 }
 
-export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
+export function DiagnosticsFixView({
+  onNavigate,
+  agentConnected = false,
+  agentHostname = null,
+  onOpenTab,
+  embedded = false,
+  light = false,
+}: DiagnosticsFixViewProps) {
   const [probes, setProbes] = useState<DiagnosticProbe[]>([]);
-  const [repairs, setRepairs] = useState<LaptopRepairTicket[]>([]);
   const [secrets, setSecrets] = useState<SecretStatusItem[]>([]);
   const [counts, setCounts] = useState<{
     pendingApprovals: number;
@@ -87,17 +93,20 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
     allowlistReady: false,
     githubConfigured: false,
     hostingerConfigured: false,
+    supabaseReady: false,
+    sheetsSynced: false,
     providerCount: 0,
   });
 
-  // Queue allowlisted action state
-  const [selectedActionId, setSelectedActionId] = useState<string>(
-    LAPTOP_ALLOWLIST_ACTIONS[0]?.id ?? ''
-  );
-  const [issueNotes, setIssueNotes] = useState('');
-  const [queuing, setQueuing] = useState(false);
-  const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const openDeviceTab = (tab: LaptopNavId) => {
+    if (onOpenTab) {
+      onOpenTab(tab);
+    } else {
+      onNavigate('efx-mod-i');
+    }
+  };
 
   const runReadOnlyChecks = useCallback(async () => {
     setIsScanning(true);
@@ -110,6 +119,8 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
       allowlistReady: false,
       githubConfigured: false,
       hostingerConfigured: false,
+      supabaseReady: false,
+      sheetsSynced: false,
       providerCount: 0,
     };
 
@@ -279,21 +290,85 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
     }
 
     try {
+      const sbRes = await fetch('/api/supabase/schema');
+      if (sbRes.ok) {
+        const sbData = (await sbRes.json()) as {
+          supabaseHost?: string;
+          tables?: Array<{ name: string; rowCount: number; rlsEnabled: boolean }>;
+          error?: string;
+        };
+        const tables = Array.isArray(sbData.tables) ? sbData.tables : [];
+        const allRls = tables.length > 0 && tables.every((t) => t.rlsEnabled);
+        nextFlags.supabaseReady = tables.length > 0 && allRls;
+        results.push({
+          name: 'Supabase Database (ElFabriX Database OpenClaw)',
+          source: '/api/supabase/schema',
+          status: tables.length > 0 ? (allRls ? 'Healthy' : 'Needs Setup') : 'Needs Setup',
+          detail:
+            tables.length > 0
+              ? `${tables.length} table(s) live on ${sbData.supabaseHost || 'Supabase'} (${tables
+                  .map((t) => `${t.name}: ${t.rowCount}`)
+                  .join(', ')}) · ${allRls ? 'RLS enabled on all tables.' : 'Check RLS settings.'}`
+              : sbData.error || 'No schema metadata available yet — check Supabase credentials.',
+        });
+      }
+    } catch {
+      results.push({
+        name: 'Supabase Database (ElFabriX Database OpenClaw)',
+        source: '/api/supabase/schema',
+        status: 'Unavailable',
+        detail: 'Could not reach Supabase schema inspection endpoint.',
+      });
+    }
+
+    try {
+      const gsRes = await fetch('/api/api-integrations/env-rows');
+      if (gsRes.ok) {
+        const gsData = (await gsRes.json()) as {
+          rows?: unknown[];
+          sheetConfig?: {
+            title?: string;
+            tabName?: string;
+            sheetSynced?: boolean;
+            lastSheetSyncedAt?: string;
+          };
+        };
+        const cfg = gsData.sheetConfig;
+        const synced = Boolean(cfg?.sheetSynced);
+        nextFlags.sheetsSynced = synced;
+        results.push({
+          name: 'Google Sheets Sync (Environment OpenClaw - LLM)',
+          source: '/api/api-integrations/env-rows',
+          status: synced ? 'Healthy' : 'Needs Setup',
+          detail: synced
+            ? `Tab "${cfg?.tabName || 'LLM'}" synced (${Array.isArray(gsData.rows) ? gsData.rows.length : 0} row(s))${
+                cfg?.lastSheetSyncedAt ? ` · ${cfg.lastSheetSyncedAt}` : ''
+              }.`
+            : 'Sheet sync has not completed yet — open Settings → API Integrations.',
+          actionLabel: 'Settings',
+          actionSection: 'settings',
+        });
+      }
+    } catch {
+      // Optional probe
+    }
+
+    try {
       const pRes = await fetch('/api/provider-discovery/status');
       if (pRes.ok) {
         const pData = (await pRes.json()) as { providers?: unknown[] };
         const count = Array.isArray(pData.providers) ? pData.providers.length : 0;
         nextFlags.providerCount = count;
         results.push({
-          name: 'LLM Provider Discovery Registry',
+          name: 'Free LLM Provider API and Free API Discovery Agent',
           source: '/api/provider-discovery/status',
           status: count > 0 ? 'Healthy' : 'Needs Setup',
           detail:
             count > 0
-              ? `${count} discovered provider(s) cached in registry.`
-              : 'No cached provider inventory yet — open Discovery to refresh.',
-          actionLabel: 'Open Discovery',
-          actionSection: 'provider-discovery',
+              ? `${count} discovered free API/LLM provider(s) cached in registry.`
+              : 'No cached discovery inventory yet — run a scan in Settings.',
+          actionLabel: 'Open Settings',
+          actionSection: 'settings',
         });
       }
     } catch {
@@ -302,29 +377,20 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
 
     results.push({
       name: 'Local Windows Laptop Agent',
-      source: 'local-laptop-agent',
-      status: 'Needs Setup',
-      detail:
-        'Optional companion Python agent for live Windows CPU/RAM/battery telemetry and approved host repairs.',
-      actionLabel: 'Laptop Manager',
+      source: 'http://127.0.0.1:8787',
+      status: agentConnected ? 'Healthy' : 'Needs Setup',
+      detail: agentConnected
+        ? `Live host telemetry connected${agentHostname ? ` (${agentHostname})` : ''}. Allowlisted repairs execute directly.`
+        : 'Optional companion Python agent — pair in Host Agent Setup for live hardware telemetry and repairs.',
+      actionLabel: agentConnected ? 'Device Overview' : 'Host Agent Setup',
       actionSection: 'efx-mod-i',
     });
-
-    try {
-      const rRes = await fetch('/api/laptop-manager/repairs');
-      if (rRes.ok) {
-        const rData = await rRes.json();
-        setRepairs(Array.isArray(rData.repairs) ? rData.repairs.slice(0, 20) : []);
-      }
-    } catch {
-      setRepairs([]);
-    }
 
     setSetupFlags(nextFlags);
     setProbes(results);
     setLastScanned(new Date().toLocaleTimeString());
     setIsScanning(false);
-  }, []);
+  }, [agentConnected, agentHostname]);
 
   useEffect(() => {
     void runReadOnlyChecks();
@@ -421,93 +487,19 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
     }
   };
 
-  const handleQueueRepair = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedActionId || queuing) return;
-    setQueuing(true);
-    setFeedback(null);
-    try {
-      const res = await fetch('/api/laptop-manager/repairs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          actionId: selectedActionId,
-          rootCause: issueNotes.trim() || undefined,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        repair?: LaptopRepairTicket;
-        error?: string;
-      };
-      if (!res.ok || !data.repair) {
-        setFeedback({
-          ok: false,
-          text: data.error || `Failed to queue action (HTTP ${res.status}).`,
-        });
-        return;
-      }
-      setIssueNotes('');
-      setFeedback({
-        ok: true,
-        text: `Queued "${data.repair.title}" (${data.repair.status}).`,
-      });
-      await runReadOnlyChecks();
-    } catch {
-      setFeedback({ ok: false, text: 'Could not reach the repair queue endpoint.' });
-    } finally {
-      setQueuing(false);
-    }
-  };
-
-  const handleUpdateRepairStatus = async (
-    id: string,
-    status: LaptopRepairTicket['status'],
-    verificationResult?: string
-  ) => {
-    setUpdatingId(id);
-    setFeedback(null);
-    try {
-      const res = await fetch(`/api/laptop-manager/repairs/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          status,
-          ...(verificationResult ? { verificationResult } : {}),
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        repair?: LaptopRepairTicket;
-        error?: string;
-      };
-      if (!res.ok || !data.repair) {
-        setFeedback({ ok: false, text: data.error || 'Could not update ticket status.' });
-        return;
-      }
-      setRepairs((prev) => prev.map((r) => (r.id === id ? data.repair! : r)));
-      setFeedback({
-        ok: true,
-        text: `Ticket "${data.repair.title}" marked ${data.repair.status}.`,
-      });
-      void runReadOnlyChecks();
-    } catch {
-      setFeedback({ ok: false, text: 'Could not update repair ticket.' });
-    } finally {
-      setUpdatingId(null);
-    }
-  };
-
   const handlePlaybookAction = (pb: ItRepairPlaybook) => {
     if (pb.actionType === 'verify-keys') {
       void handleVerifyCoreKeys();
     } else if (pb.actionType === 'focus-mcp') {
       mcpInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       window.setTimeout(() => mcpInputRef.current?.focus(), 200);
+    } else if (pb.targetSection === 'efx-mod-i') {
+      openDeviceTab(agentConnected ? 'overview' : 'settings');
     } else if (pb.targetSection) {
       onNavigate(pb.targetSection);
     }
   };
 
-  const selectedSpec = LAPTOP_ALLOWLIST_ACTIONS.find((a) => a.id === selectedActionId);
   const healthyCount = probes.filter((p) => p.status === 'Healthy').length;
   const setupNeededCount = probes.filter((p) => p.status === 'Needs Setup').length;
   const coreReady =
@@ -535,6 +527,26 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
       actionType: 'verify-keys',
     },
     {
+      id: 'chk-supabase',
+      label: 'Supabase Database (RLS Enabled)',
+      detail: setupFlags.supabaseReady
+        ? 'All connected Supabase tables verified with Row Level Security.'
+        : 'Check Supabase credentials and table RLS status.',
+      done: setupFlags.supabaseReady,
+      actionLabel: 'Re-check',
+      actionSection: 'diagnostics',
+    },
+    {
+      id: 'chk-sheets',
+      label: 'Google Sheets Sync',
+      detail: setupFlags.sheetsSynced
+        ? 'Environment OpenClaw - LLM sheet is synced.'
+        : 'Sync Google Sheets from Settings → API Integrations.',
+      done: setupFlags.sheetsSynced,
+      actionLabel: 'Settings',
+      actionSection: 'settings',
+    },
+    {
       id: 'chk-tg',
       label: 'Telegram Bot Bridge (@Master_ElFabriX_bot)',
       detail: setupFlags.telegramOk
@@ -555,17 +567,6 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
       actionSection: 'api',
     },
     {
-      id: 'chk-gh-hs',
-      label: 'GitHub & Hostinger Deploy Bridge',
-      detail:
-        setupFlags.githubConfigured && setupFlags.hostingerConfigured
-          ? 'Both deployment tokens configured.'
-          : 'Optional — add GITHUB_TOKEN / HOSTINGER_API_TOKEN for one-click deploy.',
-      done: setupFlags.githubConfigured && setupFlags.hostingerConfigured,
-      actionLabel: 'WebApp Studio',
-      actionSection: 'webapp-application',
-    },
-    {
       id: 'chk-mcp',
       label: 'MCP Server HTTPS Endpoint',
       detail: 'Test any external HTTPS MCP server URL with the live probe below.',
@@ -576,9 +577,11 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
     {
       id: 'chk-laptop',
       label: 'Windows Companion Laptop Agent',
-      detail: 'Optional — install Python agent on your laptop for live hardware stats.',
-      done: false,
-      actionLabel: 'Open Setup',
+      detail: agentConnected
+        ? `Connected${agentHostname ? ` to ${agentHostname}` : ''} — live telemetry & execution active.`
+        : 'Optional — install Python agent on your laptop for live hardware stats.',
+      done: agentConnected,
+      actionLabel: agentConnected ? 'Device Overview' : 'Host Agent Setup',
       actionSection: 'efx-mod-i',
     },
   ];
@@ -587,31 +590,33 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
 
   return (
     <div className="space-y-4">
-      <section className="panel-surface rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <section
+        className={`rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 border ${
+          embedded
+            ? light
+              ? 'bg-white border-slate-200'
+              : 'bg-[#0b1836] border-white/10'
+            : 'panel-surface'
+        }`}
+      >
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Wrench className="w-5 h-5 text-cyan-300" />
-            <h1 className="text-xl font-bold text-white tracking-tight">
-              Diagnostics, Fix &amp; Recovery
-            </h1>
+            <Wrench className="w-4 h-4 text-cyan-300" />
+            <h2 className={`text-base font-bold tracking-tight ${light ? 'text-slate-900' : 'text-white'}`}>
+              Platform Diagnostics &amp; Live Probes
+            </h2>
             <span
               className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono border ${
                 coreReady
-                  ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35'
-                  : 'bg-amber-500/15 text-amber-200 border-amber-400/35'
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
+                  : 'bg-amber-500/15 text-amber-300 border-amber-400/35'
               }`}
             >
               {coreReady ? 'Live Verified' : 'Needs Setup'}
             </span>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-sky-500/15 text-sky-200 border border-sky-400/30">
-              Operations · IT &amp; Repair Office
-            </span>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-emerald-500/15 text-emerald-200 border border-emerald-400/35">
-              Yoda · claw-diag-01
-            </span>
           </div>
-          <p className="text-xs text-slate-400">
-            Operated by <span className="text-emerald-300 font-semibold">Yoda</span> — live backend, external API, AI key, MCP, and Telegram probes with allowlisted 8-step recovery.
+          <p className={`text-xs ${light ? 'text-slate-600' : 'text-slate-400'}`}>
+            Live backend, Supabase, Google Sheets, external API, AI key, MCP, and Telegram probes.
             {lastScanned ? ` · Last check: ${lastScanned}` : ''}
           </p>
         </div>
@@ -621,7 +626,7 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
             type="button"
             onClick={() => void handleVerifyCoreKeys()}
             disabled={isVerifyingKeys}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
           >
             <KeyRound className={`w-3.5 h-3.5 ${isVerifyingKeys ? 'animate-pulse' : ''}`} />
             <span>{isVerifyingKeys ? 'Verifying…' : 'Verify Core Keys'}</span>
@@ -637,11 +642,11 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
           </button>
           <button
             type="button"
-            onClick={() => onNavigate('efx-mod-i')}
+            onClick={() => openDeviceTab('fix-repair')}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400"
           >
-            <Wrench className="w-3.5 h-3.5" />
-            <span>Open AI Laptop Manager</span>
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>AI Fix &amp; Repair</span>
           </button>
         </div>
       </section>
@@ -723,7 +728,11 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
                   {probe.actionLabel && probe.actionSection && (
                     <button
                       type="button"
-                      onClick={() => onNavigate(probe.actionSection!)}
+                      onClick={() =>
+                        probe.actionSection === 'efx-mod-i'
+                          ? openDeviceTab(agentConnected ? 'overview' : 'settings')
+                          : onNavigate(probe.actionSection!)
+                      }
                       className="inline-flex items-center gap-0.5 text-[10.5px] font-semibold text-cyan-300 hover:text-cyan-200"
                     >
                       <span>{probe.actionLabel}</span>
@@ -791,6 +800,8 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
                       mcpInputRef.current?.focus();
                     } else if (item.actionSection === 'diagnostics') {
                       void runReadOnlyChecks();
+                    } else if (item.actionSection === 'efx-mod-i') {
+                      openDeviceTab(agentConnected ? 'overview' : 'settings');
                     } else if (item.actionSection) {
                       onNavigate(item.actionSection);
                     }
@@ -909,183 +920,30 @@ export function DiagnosticsFixView({ onNavigate }: DiagnosticsFixViewProps) {
         </div>
       </section>
 
-      {/* Queue Allowlisted Diagnostic / Repair Action */}
-      <section className="panel-surface rounded-2xl p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-white">Queue Allowlisted Action</h2>
-            <p className="text-[11px] text-slate-400 mt-0.5">
-              Actions requiring approval enter the approval gate before execution on your connected host.
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1.5 text-[11px] text-cyan-300">
-            <ShieldCheck className="w-3.5 h-3.5" /> Strict allowlist enforced server-side
-          </span>
+      {/* Single source of truth handoff to AI Fix & Repair (no duplicate queue) */}
+      <section className="panel-surface rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+            <Database className="w-4 h-4 text-cyan-300" />
+            Unified Repair Queue &amp; Execution
+          </h2>
+          <p className="text-xs text-slate-400">
+            All {counts ? counts.allowlistCount : 20} allowlisted repair actions, the{' '}
+            <strong className="text-slate-200">
+              {counts ? counts.repairs : 0} ticket(s)
+            </strong>{' '}
+            ({counts ? counts.pendingApprovals : 0} pending approval), and the 8-step recovery sequence live in one place under{' '}
+            <strong className="text-cyan-300">AI Fix &amp; Repair</strong> so approved actions actually execute on your paired host agent.
+          </p>
         </div>
-
-        <form onSubmit={handleQueueRepair} className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
-          <div className="lg:col-span-5">
-            <label className="block text-[11px] font-medium text-slate-300 mb-1">
-              Allowlisted Action
-            </label>
-            <select
-              value={selectedActionId}
-              onChange={(e) => setSelectedActionId(e.target.value)}
-              className="w-full h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white focus:outline-none focus:border-cyan-400/70"
-            >
-              {LAPTOP_ALLOWLIST_ACTIONS.map((action) => (
-                <option key={action.id} value={action.id}>
-                  {action.label} ({action.riskLevel === 'requires_approval' ? 'Approval Required' : 'Safe Auto'})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="lg:col-span-5">
-            <label className="block text-[11px] font-medium text-slate-300 mb-1">
-              Context / Observed Symptom (optional)
-            </label>
-            <input
-              type="text"
-              value={issueNotes}
-              onChange={(e) => setIssueNotes(e.target.value)}
-              maxLength={400}
-              placeholder="e.g. High memory after Docker build"
-              className="w-full h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/70"
-            />
-          </div>
-          <div className="lg:col-span-2">
-            <button
-              type="submit"
-              disabled={queuing || !selectedActionId}
-              className="w-full h-9 rounded-lg text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{queuing ? 'Queueing…' : 'Queue Ticket'}</span>
-            </button>
-          </div>
-          {selectedSpec && (
-            <div className="lg:col-span-12 rounded-xl bg-[#050c1d] border border-white/[0.08] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <span className="text-slate-300">{selectedSpec.description}</span>
-              <code className="font-mono text-cyan-300">{selectedSpec.commandPreview}</code>
-            </div>
-          )}
-        </form>
-      </section>
-
-      {/* 8-Step Sequence */}
-      <section className="panel-surface rounded-2xl p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-white">Standard 8-Step Recovery Sequence</h2>
-          <span className="inline-flex items-center gap-1.5 text-[11px] text-cyan-300">
-            <ShieldCheck className="w-3.5 h-3.5" /> No arbitrary shell commands allowed
-          </span>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          {DIAGNOSTIC_RECOVERY_STEPS.map((st) => (
-            <div
-              key={st.step}
-              className="rounded-xl bg-[#07122a]/70 border border-white/[0.08] p-3 space-y-1"
-            >
-              <p className="text-[10.5px] font-mono text-cyan-300">
-                STEP {st.step} · {st.name.toUpperCase()}
-              </p>
-              <p className="text-[11px] text-slate-300 leading-relaxed">{st.detail}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Recent Repair Queue */}
-      <section className="panel-surface rounded-2xl overflow-hidden">
-        <div className="px-5 py-3 border-b border-white/[0.08] flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-white">Recent Repair &amp; Approval Records</h2>
-          <span className="text-[11px] font-mono text-slate-400">{repairs.length} record(s)</span>
-        </div>
-        {repairs.length === 0 ? (
-          <div className="p-8 text-center text-xs text-slate-400">
-            No repair requests queued yet. Queue an allowlisted action above or launch ElFabriX AI Laptop Manager.
-          </div>
-        ) : (
-          <div className="divide-y divide-white/[0.06]">
-            {repairs.map((item) => {
-              const busy = updatingId === item.id;
-              return (
-                <div
-                  key={item.id}
-                  className="px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs"
-                >
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="font-semibold text-white truncate">{item.title || item.actionId}</p>
-                      <span className="text-[10.5px] font-mono text-slate-400">{item.category}</span>
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
-                          item.status === 'Verified Fixed'
-                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
-                            : item.status === 'Awaiting Approval'
-                            ? 'bg-amber-500/15 text-amber-200 border-amber-400/30'
-                            : item.status === 'Rejected' || item.status === 'Failed'
-                            ? 'bg-rose-500/15 text-rose-300 border-rose-400/30'
-                            : 'bg-sky-500/15 text-sky-200 border-sky-400/30'
-                        }`}
-                      >
-                        {item.status}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-400">{item.rootCause}</p>
-                    <p className="text-[10.5px] font-mono text-cyan-300/80 truncate">
-                      {item.actionId} · {item.commandPreview}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    {item.status === 'Awaiting Approval' && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleUpdateRepairStatus(item.id, 'Approved')}
-                          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50 inline-flex items-center gap-1"
-                        >
-                          <CheckCircle2 className="w-3 h-3" />
-                          Approve
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleUpdateRepairStatus(item.id, 'Rejected')}
-                          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-500/15 border border-rose-400/35 text-rose-200 hover:bg-rose-500/25 disabled:opacity-50 inline-flex items-center gap-1"
-                        >
-                          <XCircle className="w-3 h-3" />
-                          Reject
-                        </button>
-                      </>
-                    )}
-                    {(item.status === 'Detected' || item.status === 'Approved') && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() =>
-                          void handleUpdateRepairStatus(
-                            item.id,
-                            'Verified Fixed',
-                            'Verified by operator in Diagnostics, Fix & Recovery.'
-                          )
-                        }
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-sky-500/20 border border-sky-400/35 text-sky-200 hover:bg-sky-500/30 disabled:opacity-50"
-                      >
-                        Mark Verified
-                      </button>
-                    )}
-                    <span className="text-[10.5px] font-mono text-slate-500 pl-1">
-                      {new Date(item.createdAt).toLocaleTimeString()}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={() => openDeviceTab('fix-repair')}
+          className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400"
+        >
+          <Wrench className="w-3.5 h-3.5" />
+          <span>Open AI Fix &amp; Repair</span>
+        </button>
       </section>
     </div>
   );

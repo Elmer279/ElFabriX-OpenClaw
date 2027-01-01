@@ -1,4 +1,5 @@
 export type LaptopNavId =
+  | 'diagnostics'
   | 'overview'
   | 'system-monitor'
   | 'performance'
