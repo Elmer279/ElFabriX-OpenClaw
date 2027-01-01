@@ -308,6 +308,13 @@ export function Sidebar({
           </nav>
         </div>
 
+        {/* WEB APPLICATION WORK RELATED Group */}
+        <div className="pt-2 border-t border-white/[0.07]">
+          <p className="px-3 mb-1 text-[11px] font-semibold tracking-wider text-slate-400">
+            WEB APPLICATION WORK RELATED
+          </p>
+        </div>
+
         {/* PORTFOLIO Group */}
         <div className="pt-2 border-t border-white/[0.07]">
           <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-400">
