@@ -722,12 +722,12 @@ export function AppProjectApplicationView({
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-white/[0.08] text-slate-400 font-medium">
-                    <th className="px-5 py-3">AC</th>
-                    <th className="px-4 py-3">Category</th>
-                    <th className="px-4 py-3">Requirement &amp; Device Coverage</th>
-                    <th className="px-4 py-3">Module</th>
-                    <th className="px-4 py-3">Stage</th>
-                    <th className="px-5 py-3 text-right">Verdict</th>
+                    <th className="px-5 py-3 text-center">AC</th>
+                    <th className="px-4 py-3 text-center">Category</th>
+                    <th className="px-4 py-3 text-center">Requirement &amp; Device Coverage</th>
+                    <th className="px-4 py-3 text-center">Module</th>
+                    <th className="px-4 py-3 text-center">Stage</th>
+                    <th className="px-5 py-3 text-center">Verdict</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.06]">

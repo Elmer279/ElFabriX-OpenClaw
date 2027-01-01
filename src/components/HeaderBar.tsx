@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, ChevronDown, Menu, Search, Settings, ShieldCheck } from 'lucide-react';
+import { Bell, Camera, ChevronDown, Loader2, Menu, Search, Settings, ShieldCheck, UserCircle2 } from 'lucide-react';
 import type {
   AgentRecord,
   AgentTask,
@@ -9,6 +9,11 @@ import type {
   WorkflowPipeline,
 } from '../types';
 import { OpenClawEmblem, OperatorAvatar, TopBannerBackdrop } from './OpenClawArt';
+import {
+  ALLOWED_IMAGE_TYPES,
+  MAX_UPLOAD_BYTES,
+  cropAndResizeToDataUrl,
+} from './OperatorPhotoCard';
 
 interface HeaderBarProps {
   workspaceName: string;
@@ -25,6 +30,8 @@ interface HeaderBarProps {
   onInspectAgent: (agent: AgentRecord) => void;
   onMarkAllNotificationsRead: () => void;
   onMarkNotificationRead: (id: string) => void;
+  onUpdateOperatorPhoto?: (dataUrl: string) => void;
+  onOpenAccountSettings?: () => void;
 }
 
 export function HeaderBar({
@@ -42,15 +49,45 @@ export function HeaderBar({
   onInspectAgent,
   onMarkAllNotificationsRead,
   onMarkNotificationRead,
+  onUpdateOperatorPhoto,
+  onOpenAccountSettings,
 }: HeaderBarProps) {
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
 
   const searchRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onUpdateOperatorPhoto) return;
+    setPhotoError(null);
+    if (!ALLOWED_IMAGE_TYPES.has(file.type.toLowerCase())) {
+      setPhotoError('Select a PNG, JPG, WebP, or GIF image.');
+      return;
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setPhotoError('Image must be under 8 MB.');
+      return;
+    }
+    setUploadingPhoto(true);
+    try {
+      const dataUrl = await cropAndResizeToDataUrl(file);
+      onUpdateOperatorPhoto(dataUrl);
+      setProfileOpen(false);
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Unable to process image.');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -407,14 +444,61 @@ export function HeaderBar({
       {profileOpen && (
         <div
           onMouseDown={(e) => e.stopPropagation()}
-          className="absolute right-4 lg:right-6 top-[84px] z-50 w-[220px] rounded-xl bg-[#0c1a3a] border border-sky-400/25 shadow-2xl p-1.5"
+          className="absolute right-4 lg:right-6 top-[84px] z-50 w-[240px] rounded-xl bg-[#0c1a3a] border border-sky-400/25 shadow-2xl p-1.5"
         >
-          <div className="px-3 py-2 border-b border-white/[0.07] mb-1">
-            <p className="text-xs font-semibold text-white">{operatorName}</p>
-            <p className="text-[11px] text-slate-400">
-              {operatorRole ? `${operatorRole} · ${workspaceName}` : workspaceName}
-            </p>
+          <input
+            ref={photoInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            onChange={(e) => void handlePhotoSelect(e)}
+            className="sr-only"
+            aria-label="Upload owner photo"
+          />
+          <div className="px-3 py-2 border-b border-white/[0.07] mb-1 flex items-center gap-2.5">
+            <OperatorAvatar
+              name={operatorName}
+              photoUrl={operatorPhoto}
+              sizeClassName="w-9 h-9 text-xs"
+              ringClassName="ring-2 ring-sky-400/35"
+            />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-white truncate">{operatorName}</p>
+              <p className="text-[11px] text-slate-400 truncate">
+                {operatorRole ? `${operatorRole} · ${workspaceName}` : workspaceName}
+              </p>
+            </div>
           </div>
+          {onUpdateOperatorPhoto && (
+            <button
+              type="button"
+              disabled={uploadingPhoto}
+              onClick={() => photoInputRef.current?.click()}
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-sky-200 hover:bg-sky-500/15 hover:text-white disabled:opacity-60"
+            >
+              {uploadingPhoto ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-300" />
+              ) : (
+                <Camera className="w-3.5 h-3.5 text-sky-300" />
+              )}
+              {operatorPhoto ? 'Replace Owner Photo' : 'Upload Owner Photo'}
+            </button>
+          )}
+          {photoError && (
+            <p className="px-3 py-1 text-[10.5px] text-rose-300">{photoError}</p>
+          )}
+          {onOpenAccountSettings && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenAccountSettings();
+                setProfileOpen(false);
+              }}
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-slate-200 hover:bg-white/[0.06] hover:text-white"
+            >
+              <UserCircle2 className="w-3.5 h-3.5 text-slate-400" />
+              Owner Account &amp; Photo
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

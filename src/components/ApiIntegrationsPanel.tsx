@@ -451,6 +451,9 @@ export function ApiIntegrationsPanel({
           <span className="font-semibold text-white">
             {envSheetConfig.title} · {envSheetConfig.tabName}
           </span>
+          <span className="font-mono text-[10.5px] text-slate-400">
+            Columns: <span className="text-sky-300">id</span> | <span className="text-sky-300">name_of_apikey</span> | <span className="text-sky-300">api_key_value</span>
+          </span>
           <span
             className={`px-2 py-0.5 rounded border text-[10px] font-medium ${
               envSheetConfig.sheetSynced
@@ -547,7 +550,7 @@ export function ApiIntegrationsPanel({
         </div>
       )}
 
-      {/* Add API Integration Table (No. | Key | Value) */}
+      {/* Add API Integration Table (id | name_of_apikey | api_key_value) */}
       {showAdd && (
         <AddApiIntegrationTable
           onClose={() => setShowAdd(false)}

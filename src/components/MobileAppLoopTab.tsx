@@ -349,11 +349,11 @@ export function MobileAppLoopTab({
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-white/[0.08] text-slate-400 font-medium">
-                <th className="px-5 py-3">Workload</th>
-                <th className="px-4 py-3">Primary Model</th>
-                <th className="px-4 py-3">Fallback Model</th>
-                <th className="px-4 py-3">Max Latency</th>
-                <th className="px-5 py-3 text-right">Auto-Fallback</th>
+                <th className="px-5 py-3 text-center">Workload</th>
+                <th className="px-4 py-3 text-center">Primary Model</th>
+                <th className="px-4 py-3 text-center">Fallback Model</th>
+                <th className="px-4 py-3 text-center">Max Latency</th>
+                <th className="px-5 py-3 text-center">Auto-Fallback</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">

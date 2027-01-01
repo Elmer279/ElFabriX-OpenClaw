@@ -379,6 +379,23 @@ interface ServerState {
   };
   operatorProfileSyncConfig: OperatorProfileSyncConfig;
   accountsSheetConfig: AccountsSheetConfig;
+  discoveredApiRows: Array<{
+    id: number;
+    name_of_apikey: string;
+    api_key_value_masked: string;
+    description?: string;
+    hasValue: boolean;
+    updatedAt?: string;
+  }>;
+  discoveredApisSheetConfig: {
+    title: string;
+    tabName: string;
+    spreadsheetUrl: string;
+    sheetSynced?: boolean;
+    lastSheetSyncedAt?: string;
+    lastSheetSyncMessage?: string;
+    autoSyncSheet?: boolean;
+  };
 }
 
 function createInitialState(): ServerState {
@@ -422,7 +439,7 @@ function createInitialState(): ServerState {
       title: 'Environment OpenClaw - LLM',
       tabName: 'ElFabriX Operator Profile & Government IDs',
       spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/15NXKc87QVE-kXrPnx4UX-jlU-xU7n_YNOUGLgM6yUSg/edit',
-      supabaseTable: 'operator_profile',
+      supabaseTable: 'ElFabriX Operator Profile & Government IDs',
       sheetSynced: false,
       autoSyncSheet: true,
       supabaseSynced: false,
@@ -430,6 +447,14 @@ function createInitialState(): ServerState {
     accountsSheetConfig: {
       title: 'Environment OpenClaw - LLM',
       tabName: 'Account',
+      spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/15NXKc87QVE-kXrPnx4UX-jlU-xU7n_YNOUGLgM6yUSg/edit',
+      sheetSynced: false,
+      autoSyncSheet: true,
+    },
+    discoveredApiRows: [],
+    discoveredApisSheetConfig: {
+      title: 'Environment OpenClaw - LLM',
+      tabName: 'List of API Discovered',
       spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/15NXKc87QVE-kXrPnx4UX-jlU-xU7n_YNOUGLgM6yUSg/edit',
       sheetSynced: false,
       autoSyncSheet: true,
@@ -545,7 +570,16 @@ function loadState(): ServerState {
           ? parsed.freeLlmSources
           : [],
         freeLlmResolvedModel: parsed.freeLlmResolvedModel,
-        freeLlmSheetSync: parsed.freeLlmSheetSync,
+        freeLlmSheetSync:
+          parsed.freeLlmSheetSync && typeof parsed.freeLlmSheetSync === 'object'
+            ? {
+                ...parsed.freeLlmSheetSync,
+                tabName:
+                  !parsed.freeLlmSheetSync.tabName || parsed.freeLlmSheetSync.tabName === 'LLM'
+                    ? 'List of API Discovered'
+                    : parsed.freeLlmSheetSync.tabName,
+              }
+            : undefined,
         freeLlmAgenticSteps: Array.isArray(parsed.freeLlmAgenticSteps)
           ? parsed.freeLlmAgenticSteps
           : undefined,
@@ -574,6 +608,36 @@ function loadState(): ServerState {
                 ...parsed.accountsSheetConfig,
               }
             : fallback.accountsSheetConfig,
+        discoveredApiRows: Array.isArray(parsed.discoveredApiRows)
+          ? parsed.discoveredApiRows
+              .filter(
+                (r): r is NonNullable<typeof r> =>
+                  Boolean(r) &&
+                  typeof r === 'object' &&
+                  Number.isInteger(r.id) &&
+                  typeof r.name_of_apikey === 'string'
+              )
+              .map((r) => ({
+                id: r.id,
+                name_of_apikey: r.name_of_apikey.slice(0, 120),
+                api_key_value_masked:
+                  typeof r.api_key_value_masked === 'string'
+                    ? r.api_key_value_masked.slice(0, 220)
+                    : '',
+                description:
+                  typeof r.description === 'string' ? r.description.slice(0, 400) : '',
+                hasValue: Boolean(r.hasValue),
+                updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : undefined,
+              }))
+          : [],
+        discoveredApisSheetConfig:
+          parsed.discoveredApisSheetConfig && typeof parsed.discoveredApisSheetConfig === 'object'
+            ? {
+                ...fallback.discoveredApisSheetConfig,
+                ...parsed.discoveredApisSheetConfig,
+                tabName: 'List of API Discovered',
+              }
+            : fallback.discoveredApisSheetConfig,
       };
     }
   } catch (err) {
@@ -653,6 +717,9 @@ async function startServer() {
   const app = express();
   // In-memory store for newly submitted plaintext env row values (never written to JSON or returned via GET)
   const runtimeEnvRowValues = new Map<number, string>();
+  // In-memory store for plaintext values fetched/added on the "List of API Discovered" tab (never written to JSON or returned via GET)
+  const runtimeDiscoveredApiValues = new Map<number, string>();
+  const LIST_OF_API_DISCOVERED_TAB = 'List of API Discovered';
   let hydrateEnvRowsIfCold: (() => Promise<void>) | null = null;
 
   const normalizeSecretKey = (value: string): string =>
@@ -6078,6 +6145,14 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
               try {
                 const parsed = new URL(rawPhoto);
                 if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+                  const driveMatch =
+                    rawPhoto.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) ||
+                    rawPhoto.match(/drive\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i);
+                  if (driveMatch?.[1]) {
+                    return {
+                      operatorPhoto: `https://drive.google.com/thumbnail?id=${driveMatch[1]}&sz=w512`,
+                    };
+                  }
                   return { operatorPhoto: parsed.toString() };
                 }
               } catch {
@@ -6471,8 +6546,99 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
   const DEFAULT_REMOTE_STORAGE_URL = 'https://elfabrixopenclaw.site/api/api-integrations';
 
   const DEFAULT_SUPABASE_URL = 'https://dfvepzojahgpgcrrxvlj.supabase.co';
+  const getRuntimeEnvByName = (names: string[]): string => {
+    const targets = new Set(names.map((n) => n.trim().toUpperCase()));
+    for (const row of state.envRows) {
+      const upperKey = row.key.trim().toUpperCase();
+      if (!targets.has(upperKey)) continue;
+      const val = runtimeEnvRowValues.get(row.no)?.trim();
+      if (val && !val.startsWith('PENDING_KEY')) return val;
+    }
+    return '';
+  };
   const getSupabaseUrl = (): string =>
-    (process.env.SUPABASE_URL?.trim() || DEFAULT_SUPABASE_URL).replace(/\/+$/, '');
+    (
+      process.env.SUPABASE_URL?.trim() ||
+      getRuntimeEnvByName(['SUPABASE_URL']) ||
+      DEFAULT_SUPABASE_URL
+    ).replace(/\/+$/, '');
+  const getSupabaseSecretKey = (): string =>
+    (
+      process.env.SUPABASE_SECRET_KEY?.trim() ||
+      process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+      process.env.SUPABASE_SECRET_API_KEY?.trim() ||
+      getRuntimeEnvByName([
+        'SUPABASE_SECRET_KEY',
+        'SUPABASE_SERVICE_ROLE_KEY',
+        'SUPABASE_SECRET_API_KEY',
+      ])
+    ).trim();
+  const getSupabaseAccessToken = (): string =>
+    (
+      process.env.SUPABASE_ACCESS_TOKEN?.trim() ||
+      getRuntimeEnvByName(['SUPABASE_ACCESS_TOKEN'])
+    ).trim();
+  const getSupabaseProjectRef = (rawUrl: string): string => {
+    try {
+      const host = new URL(rawUrl).host;
+      const m = host.match(/^([a-z0-9]{10,40})\.supabase\.co$/i);
+      return m ? m[1] : '';
+    } catch {
+      return '';
+    }
+  };
+  const runSupabaseManagementSql = async (
+    query: string
+  ): Promise<{ ok: true; rows: unknown[] } | { ok: false; status: number; message: string }> => {
+    const accessToken = getSupabaseAccessToken();
+    const projectRef = getSupabaseProjectRef(getSupabaseUrl());
+    if (!accessToken || !projectRef) {
+      return {
+        ok: false,
+        status: 400,
+        message: 'Supabase Management API token (SUPABASE_ACCESS_TOKEN) or project ref is not available.',
+      };
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch(
+        `https://api.supabase.com/v1/projects/${encodeURIComponent(projectRef)}/database/query`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ query }),
+          signal: controller.signal,
+          redirect: 'manual',
+        }
+      );
+      if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        return {
+          ok: false,
+          status: response.status,
+          message: `Supabase Management API returned HTTP ${response.status}${text ? `: ${text.slice(0, 180)}` : ''}`,
+        };
+      }
+      const data = await response.json().catch(() => []);
+      return { ok: true, rows: Array.isArray(data) ? data : [] };
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      return {
+        ok: false,
+        status: 502,
+        message: isTimeout
+          ? 'Supabase Management API request timed out.'
+          : 'Could not reach Supabase Management API.',
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   const syncIntegrationToSupabase = async (
     integration: ApiIntegrationRecord
@@ -6485,10 +6651,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         return 'Supabase';
       }
     })();
-    const supabaseKey =
-      process.env.SUPABASE_SECRET_KEY?.trim() ||
-      process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-      '';
+    const supabaseKey = getSupabaseSecretKey();
     if (!supabaseKey) {
       return {
         target: supabaseHost,
@@ -6757,10 +6920,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         return 'Supabase';
       }
     })();
-    const supabaseKey =
-      process.env.SUPABASE_SECRET_KEY?.trim() ||
-      process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-      '';
+    const supabaseKey = getSupabaseSecretKey();
     if (!rawSupabaseUrl || !supabaseKey) {
       return {
         synced: false,
@@ -6781,10 +6941,9 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     }
 
     const payload = rowsToSync.map((r) => ({
-      no: r.no,
-      key: r.key,
-      ...(typeof r.value === 'string' && r.value.length > 0 ? { value: r.value } : {}),
-      updated_at: r.updated_at,
+      id: r.no,
+      name_of_apikey: r.key,
+      api_key_value: typeof r.value === 'string' && r.value.length > 0 ? r.value : '',
     }));
     if (payload.length === 0) {
       return {
@@ -6795,7 +6954,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       };
     }
 
-    const endpoint = `${safeBaseUrl.origin}/rest/v1/environment_openclaw_llm?on_conflict=no`;
+    const endpoint = `${safeBaseUrl.origin}/rest/v1/${encodeURIComponent('LLM')}?on_conflict=id`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
@@ -6818,12 +6977,12 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         const missingTable =
           response.status === 404 ||
           errText.includes('PGRST205') ||
-          /relation .*environment_openclaw_llm.* does not exist/i.test(errText);
+          /relation .*LLM.* does not exist/i.test(errText);
         return {
           synced: false,
           target: safeBaseUrl.host,
           message: missingTable
-            ? 'Create table public.environment_openclaw_llm (no int primary key, key text, value text, updated_at timestamptz) in Supabase, then click Sync.'
+            ? 'Create table public."LLM" (id bigint primary key, name_of_apikey text, api_key_value text) in Supabase, then click Sync.'
             : `Supabase rejected sync (HTTP ${response.status}).`,
           syncedCount: 0,
         };
@@ -6832,7 +6991,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       return {
         synced: true,
         target: safeBaseUrl.host,
-        message: `Auto-synced ${payload.length} row(s) to Supabase (${safeBaseUrl.host}).`,
+        message: `Auto-synced ${payload.length} row(s) to Supabase table "LLM" (${safeBaseUrl.host}).`,
         syncedCount: payload.length,
       };
     } catch (err) {
@@ -7003,21 +7162,41 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
   ): Array<{ no: number; key: string; value: string }> => {
     const lines = csvText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
     const byNo = new Map<number, { no: number; key: string; value: string }>();
+    let idIdx = 0;
+    let keyIdx = 1;
+    let valIdx = 2;
+    let headerChecked = false;
     for (const rawLine of lines) {
       const line = rawLine.trim();
       if (!line) continue;
       const cols = parseCsvLineServer(line);
-      const col0 = (cols[0] || '').trim();
-      if (/^no\.?$/i.test(col0)) continue;
+      if (!headerChecked) {
+        const lowerCols = cols.map((c) => c.trim().toLowerCase().replace(/\s+/g, '_'));
+        const foundId = lowerCols.findIndex((h) => h === 'id' || h === 'no' || h === 'no.');
+        const foundKey = lowerCols.findIndex(
+          (h) => h === 'name_of_apikey' || h === 'name_of_api_key' || h === 'key'
+        );
+        const foundVal = lowerCols.findIndex(
+          (h) => h === 'api_key_value' || h === 'value'
+        );
+        headerChecked = true;
+        if (foundId !== -1 || foundKey !== -1 || foundVal !== -1) {
+          if (foundId !== -1) idIdx = foundId;
+          if (foundKey !== -1) keyIdx = foundKey;
+          if (foundVal !== -1) valIdx = foundVal;
+          continue;
+        }
+      }
+      const col0 = (cols[idIdx] || '').trim();
       const noMatch = col0.match(/(\d+)/);
       const no = noMatch ? Number(noMatch[1]) : NaN;
       if (!Number.isInteger(no) || no < 1 || no > 1000) continue;
-      const key = (cols[1] || '')
+      const key = (cols[keyIdx] || '')
         .trim()
         .toUpperCase()
         .replace(/[^A-Z0-9_]/g, '')
         .slice(0, 64);
-      const value = (cols[2] || '').trim().slice(0, 2000);
+      const value = (cols[valIdx] || '').trim().slice(0, 2000);
       if (!key && !value) continue;
       byNo.set(no, { no, key, value });
     }
@@ -7026,10 +7205,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
 
   app.get('/api/api-integrations/env-rows', (_req: Request, res: Response) => {
     const rawSupabaseUrl = getSupabaseUrl();
-    const supabaseConfigured = Boolean(
-      rawSupabaseUrl &&
-        (process.env.SUPABASE_SECRET_KEY?.trim() || process.env.SUPABASE_SERVICE_ROLE_KEY?.trim())
-    );
+    const supabaseConfigured = Boolean(rawSupabaseUrl && getSupabaseSecretKey());
     const supabaseHost = (() => {
       try {
         return rawSupabaseUrl ? new URL(rawSupabaseUrl).host : 'Supabase';
@@ -7171,7 +7347,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
 
     const parsedRows = parseEnvCsvRows(fetchResult.text);
     if (parsedRows.length === 0) {
-      const emptyMsg = `Connected to "${title}", but no valid No. | Key | Value rows were found in tab "${tabName}".`;
+      const emptyMsg = `Connected to "${title}", but no valid id | name_of_apikey | api_key_value rows were found in tab "${tabName}".`;
       state.envSheetConfig = {
         ...state.envSheetConfig,
         title,
@@ -7445,16 +7621,21 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
     const workspaceName = readSafe(['workspace_name', 'workspace'], 160);
     const operatorName = readSafe(['operator_name', 'full_name', 'name'], 120);
     const operatorRole = readSafe(['operator_role', 'role'], 120);
-    const rawPhotoUrl = readSafe(['photo_url', 'avatar_url', 'photo', 'avatar'], 1000);
+    const rawPhotoUrl = readSafe(['photo', 'photo_url', 'avatar_url', 'avatar'], 1000);
     let operatorPhoto: string | undefined;
     if (rawPhotoUrl) {
       try {
         const parsedPhoto = new URL(rawPhotoUrl);
         if (parsedPhoto.protocol === 'https:' || parsedPhoto.protocol === 'http:') {
-          operatorPhoto = parsedPhoto.toString();
+          const driveMatch =
+            rawPhotoUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) ||
+            rawPhotoUrl.match(/drive\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i);
+          operatorPhoto = driveMatch?.[1]
+            ? `https://drive.google.com/thumbnail?id=${driveMatch[1]}&sz=w512`
+            : parsedPhoto.toString();
         }
       } catch {
-        warnings.push(`Column "photo_url" ("${rawPhotoUrl}") is not a valid http(s) URL and was ignored.`);
+        warnings.push(`Column "photo" ("${rawPhotoUrl}") is not a valid http(s) URL and was ignored.`);
       }
     }
     const rawDob = readSafe(['date_of_birth', 'dob', 'birthday', 'birthdate'], 64);
@@ -7524,10 +7705,7 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
         return 'Supabase';
       }
     })();
-    const supabaseKey =
-      process.env.SUPABASE_SECRET_KEY?.trim() ||
-      process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-      '';
+    const supabaseKey = getSupabaseSecretKey();
     if (!rawSupabaseUrl || !supabaseKey) {
       return {
         synced: false,
@@ -7545,30 +7723,37 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
       };
     }
 
+    const parseBigIntOrNull = (raw?: string): number | null => {
+      const digits = (raw || '').replace(/\D+/g, '');
+      if (!digits || digits.length > 15) return null;
+      const num = Number(digits);
+      return Number.isSafeInteger(num) ? num : null;
+    };
+
     const payload = {
       id: rowId,
+      photo: (profileSettings.operatorPhoto || '').slice(0, 600),
       workspace_name: (profileSettings.workspaceName || '').slice(0, 160),
       operator_name: (profileSettings.operatorName || '').slice(0, 120),
       operator_role: (profileSettings.operatorRole || '').slice(0, 120),
       date_of_birth: (profileSettings.operatorDateOfBirth || '').slice(0, 32),
       email: (profileSettings.operatorEmail || '').slice(0, 160),
-      cellphone_number: (profileSettings.operatorCellphone || '').slice(0, 40),
+      cellphone_number: parseBigIntOrNull(profileSettings.operatorCellphone),
       address: (profileSettings.operatorAddress || '').slice(0, 400),
       position: (profileSettings.operatorPosition || '').slice(0, 120),
-      deped_employee_number: (profileSettings.operatorDepEdEmployeeNumber || '').slice(0, 64),
+      deped_employee_number: parseBigIntOrNull(profileSettings.operatorDepEdEmployeeNumber),
       employer: (profileSettings.operatorEmployer || '').slice(0, 200),
       employer_address: (profileSettings.operatorEmployerAddress || '').slice(0, 400),
       tin_no: (profileSettings.operatorTinNo || '').slice(0, 64),
       sss_no: (profileSettings.operatorSssNo || '').slice(0, 64),
-      gsis_no: (profileSettings.operatorGsisNo || '').slice(0, 64),
+      gsis_no: parseBigIntOrNull(profileSettings.operatorGsisNo),
       umid_no: (profileSettings.operatorUmidNo || '').slice(0, 64),
       philhealth_no: (profileSettings.operatorPhilHealthNo || '').slice(0, 64),
       pagibig_no: (profileSettings.operatorPagIbigNo || '').slice(0, 64),
-      updated_at: new Date().toISOString(),
     };
 
-    const tableName = 'operator_profile';
-    const endpoint = `${safeBaseUrl.origin}/rest/v1/${tableName}?on_conflict=id`;
+    const tableName = 'ElFabriX Operator Profile & Government IDs';
+    const endpoint = `${safeBaseUrl.origin}/rest/v1/${encodeURIComponent(tableName)}?on_conflict=id`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
@@ -7591,12 +7776,12 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
         const missingTable =
           response.status === 404 ||
           errText.includes('PGRST205') ||
-          /relation .*operator_profile.* does not exist/i.test(errText);
+          /relation .*ElFabriX Operator Profile.* does not exist/i.test(errText);
         return {
           synced: false,
           target: safeBaseUrl.host,
           message: missingTable
-            ? 'Create the public.operator_profile table in Supabase using the SQL snippet below, then click Sync Supabase.'
+            ? `Table public."${tableName}" was not found in Supabase.`
             : `Supabase rejected operator profile sync (HTTP ${response.status}).`,
           ...(missingTable ? { missingTableSql: OPERATOR_PROFILE_TABLE_SQL } : {}),
         };
@@ -7605,7 +7790,7 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
       return {
         synced: true,
         target: safeBaseUrl.host,
-        message: `Synchronized operator profile to Supabase (${safeBaseUrl.host} · public.${tableName}).`,
+        message: `Synchronized operator profile to Supabase (${safeBaseUrl.host} · "${tableName}").`,
       };
     } catch (err) {
       const isTimeout = err instanceof Error && err.name === 'AbortError';
@@ -7727,7 +7912,7 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
       title,
       tabName,
       spreadsheetUrl: normalizedUrl,
-      supabaseTable: 'operator_profile',
+      supabaseTable: 'ElFabriX Operator Profile & Government IDs',
       sheetSynced: true,
       lastSheetSyncedAt: syncedTime,
       lastSheetSyncMessage: sheetMsg,
@@ -7759,10 +7944,7 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
 
   app.get('/api/settings/operator-profile/sync-status', (_req: Request, res: Response) => {
     const rawSupabaseUrl = getSupabaseUrl();
-    const supabaseConfigured = Boolean(
-      rawSupabaseUrl &&
-        (process.env.SUPABASE_SECRET_KEY?.trim() || process.env.SUPABASE_SERVICE_ROLE_KEY?.trim())
-    );
+    const supabaseConfigured = Boolean(rawSupabaseUrl && getSupabaseSecretKey());
     const supabaseHost = (() => {
       try {
         return rawSupabaseUrl ? new URL(rawSupabaseUrl).host : 'Supabase';
@@ -7990,6 +8172,123 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
       rows: state.envRows,
       sheetConfig: state.envSheetConfig,
       supabaseSync,
+    });
+  });
+
+  app.get('/api/supabase/schema', async (_req: Request, res: Response) => {
+    const rawSupabaseUrl = getSupabaseUrl();
+    const projectRef = getSupabaseProjectRef(rawSupabaseUrl);
+    const hasSecretKey = Boolean(getSupabaseSecretKey());
+    const hasManagementToken = Boolean(getSupabaseAccessToken());
+    const supabaseHost = (() => {
+      try {
+        return new URL(rawSupabaseUrl).host;
+      } catch {
+        return 'Supabase';
+      }
+    })();
+
+    if (hasManagementToken && projectRef) {
+      const schemaResult = await runSupabaseManagementSql(`
+        SELECT
+          c.table_name,
+          c.column_name,
+          c.data_type,
+          c.is_nullable,
+          c.ordinal_position
+        FROM information_schema.columns c
+        JOIN information_schema.tables t
+          ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+        WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
+        ORDER BY c.table_name, c.ordinal_position;
+      `);
+      if (!schemaResult.ok) {
+        res.status(schemaResult.status >= 400 && schemaResult.status < 600 ? schemaResult.status : 502).json({
+          supabaseHost,
+          projectRef,
+          hasSecretKey,
+          hasManagementToken,
+          error: schemaResult.message,
+        });
+        return;
+      }
+      const countsResult = await runSupabaseManagementSql(`
+        SELECT
+          c.relname AS table_name,
+          GREATEST(c.reltuples::bigint, 0) AS est_rows,
+          c.relrowsecurity AS rls_enabled,
+          (SELECT count(*)::int FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname) AS policy_count
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relkind = 'r'
+        ORDER BY c.relname;
+      `);
+      const estMap = new Map<string, { estRows: number; rlsEnabled: boolean; policyCount: number }>();
+      if (countsResult.ok) {
+        for (const r of countsResult.rows as Array<{ table_name?: string; est_rows?: number | string; rls_enabled?: boolean; policy_count?: number | string }>) {
+          if (r.table_name) {
+            estMap.set(r.table_name, {
+              estRows: Number(r.est_rows ?? 0),
+              rlsEnabled: Boolean(r.rls_enabled),
+              policyCount: Number(r.policy_count ?? 0),
+            });
+          }
+        }
+      }
+      const tableMap = new Map<string, { name: string; estimatedRows: number; rlsEnabled: boolean; policyCount: number; columns: Array<{ name: string; type: string; nullable: boolean }> }>();
+      for (const r of schemaResult.rows as Array<{ table_name?: string; column_name?: string; data_type?: string; is_nullable?: string }>) {
+        if (!r.table_name || !r.column_name) continue;
+        if (!tableMap.has(r.table_name)) {
+          const meta = estMap.get(r.table_name);
+          tableMap.set(r.table_name, {
+            name: r.table_name,
+            estimatedRows: meta?.estRows ?? 0,
+            rlsEnabled: meta?.rlsEnabled ?? false,
+            policyCount: meta?.policyCount ?? 0,
+            columns: [],
+          });
+        }
+        tableMap.get(r.table_name)!.columns.push({
+          name: r.column_name,
+          type: String(r.data_type || 'text'),
+          nullable: r.is_nullable === 'YES',
+        });
+      }
+      const tables = Array.from(tableMap.values());
+      const exactCounts: Record<string, number> = {};
+      if (tables.length > 0 && tables.length <= 20) {
+        const unionParts = tables.map((t) => {
+          const safeIdent = t.name.replace(/"/g, '""');
+          const safeLit = t.name.replace(/'/g, "''");
+          return `SELECT '${safeLit}' AS table_name, count(*)::bigint AS exact_rows FROM public."${safeIdent}"`;
+        });
+        const exactRes = await runSupabaseManagementSql(unionParts.join(' UNION ALL '));
+        if (exactRes.ok) {
+          for (const r of exactRes.rows as Array<{ table_name?: string; exact_rows?: number | string }>) {
+            if (r.table_name) exactCounts[r.table_name] = Number(r.exact_rows ?? 0);
+          }
+        }
+      }
+      res.json({
+        supabaseHost,
+        projectRef,
+        hasSecretKey,
+        hasManagementToken,
+        tables: tables.map((t) => ({
+          ...t,
+          rowCount: exactCounts[t.name] ?? t.estimatedRows,
+        })),
+      });
+      return;
+    }
+
+    res.json({
+      supabaseHost,
+      projectRef,
+      hasSecretKey,
+      hasManagementToken,
+      tables: [],
+      message: 'SUPABASE_ACCESS_TOKEN is not available for schema inspection.',
     });
   });
 
@@ -8399,10 +8698,7 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
     persistState();
 
     const rawSupabaseUrl = getSupabaseUrl();
-    const supabaseKey =
-      process.env.SUPABASE_SECRET_KEY?.trim() ||
-      process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-      '';
+    const supabaseKey = getSupabaseSecretKey();
     if (rawSupabaseUrl && supabaseKey) {
       const safeBaseUrl = await validatePublicHttpsUrl(rawSupabaseUrl);
       if (safeBaseUrl) {
@@ -8410,7 +8706,7 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
         const timer = setTimeout(() => controller.abort(), 6000);
         try {
           await fetch(
-            `${safeBaseUrl.origin}/rest/v1/environment_openclaw_llm?no=eq.${encodeURIComponent(String(no))}`,
+            `${safeBaseUrl.origin}/rest/v1/${encodeURIComponent('LLM')}?id=eq.${encodeURIComponent(String(no))}`,
             {
               method: 'DELETE',
               headers: {
@@ -9402,15 +9698,135 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
       authScheme: 'bearer',
       envVarName: 'CLOUDFLARE_API_TOKEN',
     },
+    {
+      name: 'NVIDIA NIM Free Developer Tier',
+      provider: 'NVIDIA',
+      models: ['meta/llama-3.3-70b-instruct', 'deepseek-ai/deepseek-r1'],
+      freeTierSummary: 'Free NVIDIA Developer Program API access for prototyping open-weight models.',
+      rateLimitSummary: 'Prototyping/evaluation tier (no card required)',
+      endpointUrl: 'https://integrate.api.nvidia.com/v1/models',
+      docsUrl: 'https://docs.api.nvidia.com/nim/reference/llm-apis',
+      signupUrl: 'https://build.nvidia.com/',
+      authScheme: 'bearer',
+      envVarName: 'NVIDIA_NIM_API_KEY',
+    },
+    {
+      name: 'Cohere Trial API',
+      provider: 'Cohere',
+      models: ['command-a-03-2025', 'embed-v4.0'],
+      freeTierSummary: 'Free non-commercial trial key covering Command chat, Embed, and Rerank models.',
+      rateLimitSummary: '~1,000 calls/month (no card required)',
+      endpointUrl: 'https://api.cohere.com/v1/models',
+      docsUrl: 'https://docs.cohere.com/',
+      signupUrl: 'https://dashboard.cohere.com/api-keys',
+      authScheme: 'bearer',
+      envVarName: 'COHERE_API_KEY',
+    },
+    {
+      name: 'Currents API (News)',
+      provider: 'Currents',
+      models: ['latest-news', 'search'],
+      freeTierSummary: 'Free global news headlines API for the News Update (Marites) view.',
+      rateLimitSummary: '250–1,000 req/day on free tier (no card)',
+      endpointUrl: 'https://api.currentsapi.services/v1/latest-news',
+      docsUrl: 'https://currentsapi.services/en/docs/',
+      signupUrl: 'https://currentsapi.services/',
+      authScheme: 'query-key',
+      envVarName: 'CURRENTS_API_KEY',
+    },
+    {
+      name: 'GNews API (News)',
+      provider: 'GNews',
+      models: ['top-headlines', 'search'],
+      freeTierSummary: 'Free news headlines API (up to 10 articles/request, ~12h delay on free plan).',
+      rateLimitSummary: '100 req/day (no card required)',
+      endpointUrl: 'https://gnews.io/api/v4/top-headlines',
+      docsUrl: 'https://gnews.io/docs/v4',
+      signupUrl: 'https://gnews.io/',
+      authScheme: 'query-key',
+      envVarName: 'GNEWS_API_KEY',
+    },
+    {
+      name: 'NewsData.io (News)',
+      provider: 'NewsData.io',
+      models: ['latest', 'archive'],
+      freeTierSummary: 'Free multilingual news feed with 200 credits/day for headlines and monitoring.',
+      rateLimitSummary: '200 credits/day (~12h delay, no card)',
+      endpointUrl: 'https://newsdata.io/api/1/latest',
+      docsUrl: 'https://newsdata.io/documentation',
+      signupUrl: 'https://newsdata.io/',
+      authScheme: 'query-key',
+      envVarName: 'NEWSDATA_API_KEY',
+    },
+    {
+      name: 'Open-Meteo (Weather)',
+      provider: 'Open-Meteo',
+      models: ['forecast', 'current'],
+      freeTierSummary: 'Free non-commercial weather & forecast API requiring no API key (Live Weather view).',
+      rateLimitSummary: '10,000 calls/day (no key, non-commercial)',
+      endpointUrl: 'https://api.open-meteo.com/v1/forecast',
+      docsUrl: 'https://open-meteo.com/en/docs',
+      signupUrl: 'https://open-meteo.com/en/docs',
+      authScheme: 'none',
+      envVarName: 'OPEN_METEO_API',
+    },
+    {
+      name: 'Tavily AI Search API',
+      provider: 'Tavily',
+      models: ['search-basic', 'extract'],
+      freeTierSummary: 'Free AI-native web search API returning clean Markdown chunks for RAG agents.',
+      rateLimitSummary: '1,000 credits/month (no card required)',
+      endpointUrl: 'https://api.tavily.com/search',
+      docsUrl: 'https://docs.tavily.com/',
+      signupUrl: 'https://app.tavily.com/',
+      authScheme: 'bearer',
+      envVarName: 'TAVILY_API_KEY',
+    },
+    {
+      name: 'Firecrawl Scraping API',
+      provider: 'Firecrawl',
+      models: ['scrape', 'crawl'],
+      freeTierSummary: 'Converts web pages into clean LLM-ready Markdown or structured JSON.',
+      rateLimitSummary: '1,000 credits/month on free plan',
+      endpointUrl: 'https://api.firecrawl.dev/v1/scrape',
+      docsUrl: 'https://docs.firecrawl.dev/',
+      signupUrl: 'https://www.firecrawl.dev/',
+      authScheme: 'bearer',
+      envVarName: 'FIRECRAWL_API_KEY',
+    },
+    {
+      name: 'Resend Transactional Email',
+      provider: 'Resend',
+      models: ['emails'],
+      freeTierSummary: 'Free transactional email API for alerts, digests, and workflow notifications.',
+      rateLimitSummary: '3,000 emails/month (100/day, 3 domains)',
+      endpointUrl: 'https://api.resend.com/domains',
+      docsUrl: 'https://resend.com/docs/introduction',
+      signupUrl: 'https://resend.com/api-keys',
+      authScheme: 'bearer',
+      envVarName: 'RESEND_API_KEY',
+    },
+    {
+      name: 'Frankfurter Currency API',
+      provider: 'Frankfurter',
+      models: ['latest', 'historical'],
+      freeTierSummary: 'Free ECB reference currency exchange rates with no API key required.',
+      rateLimitSummary: 'Fair-use open API (no key, no card)',
+      endpointUrl: 'https://api.frankfurter.app/latest',
+      docsUrl: 'https://www.frankfurter.app/docs/',
+      signupUrl: 'https://www.frankfurter.app/',
+      authScheme: 'none',
+      envVarName: 'FRANKFURTER_API',
+    },
   ];
 
   const APPS_SCRIPT_APPEND_ONLY_SNIPPET = `function doPost(e) {
   var body = JSON.parse(e.postData.contents || '{}');
   var ss = SpreadsheetApp.openById(body.spreadsheetId);
-  var sheet = ss.getSheetByName(body.tabName || 'LLM');
+  var sheet = ss.getSheetByName(body.tabName || 'List of API Discovered');
   if (!sheet) return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Tab not found' })).setMimeType(ContentService.MimeType.JSON);
   var lastRow = Math.max(sheet.getLastRow(), 1);
-  var existing = sheet.getRange(1, 1, lastRow, 3).getValues();
+  var existing = sheet.getRange(1, 1, lastRow, 4).getValues();
   var existingKeys = {};
   var emptySlots = [];
   for (var i = 1; i < existing.length; i++) {
@@ -9434,6 +9850,7 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
     sheet.getRange(rowNum, 1).setValue(rowNo);
     sheet.getRange(rowNum, 2).setValue(key);
     sheet.getRange(rowNum, 3).setValue(String(item.value || ''));
+    sheet.getRange(rowNum, 4).setValue(String(item.description || ''));
     existingKeys[key.toUpperCase()] = true;
     written.push({ sheetRow: rowNum, no: rowNo, key: key });
   });
@@ -9545,9 +9962,9 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
     discoveries: FreeLlmDiscoveryRecord[],
     assignedAgentIds?: string[]
   ): Promise<FreeLlmSheetSyncResult> => {
-    const title = state.envSheetConfig.title || 'Environment OpenClaw - LLM';
-    const tabName = state.envSheetConfig.tabName || 'LLM';
-    const spreadsheetUrl = state.envSheetConfig.spreadsheetUrl;
+    const title = state.discoveredApisSheetConfig.title || state.envSheetConfig.title || 'Environment OpenClaw - LLM';
+    const tabName = LIST_OF_API_DISCOVERED_TAB;
+    const spreadsheetUrl = state.discoveredApisSheetConfig.spreadsheetUrl || state.envSheetConfig.spreadsheetUrl;
     const spreadsheetId = extractGoogleSpreadsheetId(spreadsheetUrl);
 
     // 1. Read live Google Sheet rows first so we NEVER touch rows with existing data
@@ -9583,11 +10000,16 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
       }
     }
 
-    const plannedRows: Array<{ sheetRow: number; no: number; key: string; value: string }> = [];
+    const plannedRows: Array<{
+      sheetRow: number;
+      no: number;
+      key: string;
+      value: string;
+      description: string;
+    }> = [];
     let skippedExistingCount = 0;
 
     for (const item of discoveries) {
-      if (item.authScheme === 'none') continue;
       const key = item.envVarName.trim().toUpperCase();
       if (!key) continue;
       if (existingKeys.has(key)) {
@@ -9612,13 +10034,27 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
 
       const targetSheetRow = slot ? slot.sheetRow : nextSheetRow++;
       const targetNo = slot ? slot.no : nextNo++;
-      const safeRefValue = item.signupUrl ? `PENDING_KEY | ${item.signupUrl}` : `PENDING_KEY | ${item.endpointUrl}`;
+      const safeRefValue =
+        item.authScheme === 'none'
+          ? `NO_KEY_REQUIRED | ${item.docsUrl || item.endpointUrl}`
+          : item.signupUrl
+          ? `PENDING_KEY | ${item.signupUrl}`
+          : `PENDING_KEY | ${item.endpointUrl}`;
+      const description = [
+        item.provider,
+        item.freeTierSummary,
+        item.rateLimitSummary ? `Limits: ${item.rateLimitSummary}` : '',
+      ]
+        .filter(Boolean)
+        .join(' — ')
+        .slice(0, 400);
 
       plannedRows.push({
         sheetRow: targetSheetRow,
         no: targetNo,
         key,
         value: safeRefValue,
+        description,
       });
       existingKeys.add(key);
       occupiedSheetRows.add(targetSheetRow);
@@ -9646,6 +10082,7 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
           assignedAgentIds: mergedAgents,
         });
       }
+
     }
     state.envRows.sort((a, b) => a.no - b.no);
 
@@ -9696,8 +10133,8 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
                   body: JSON.stringify({
                     valueInputOption: 'USER_ENTERED',
                     data: verifiedEmptyRows.map((r) => ({
-                      range: `${tabName}!A${r.sheetRow}:C${r.sheetRow}`,
-                      values: [[r.no, r.key, r.value]],
+                      range: `${tabName}!A${r.sheetRow}:D${r.sheetRow}`,
+                      values: [[r.no, r.key, r.value, r.description]],
                     })),
                   }),
                 }
@@ -9744,7 +10181,12 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
               action: 'append_empty_rows',
               spreadsheetId,
               tabName,
-              rows: plannedRows.map((r) => ({ no: r.no, key: r.key, value: r.value })),
+              rows: plannedRows.map((r) => ({
+                no: r.no,
+                key: r.key,
+                value: r.value,
+                description: r.description,
+              })),
             }),
           });
           if (hookRes.ok) {
@@ -9822,7 +10264,235 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
       agenticSteps: state.freeLlmAgenticSteps,
       writeWebhookConfigured: Boolean(state.envSheetConfig.writeWebhookUrl || process.env.GOOGLE_SHEETS_WEBHOOK_URL),
       writeWebhookUrl: state.envSheetConfig.writeWebhookUrl || '',
+      discoveredApiRows: state.discoveredApiRows,
+      discoveredApisSheetConfig: state.discoveredApisSheetConfig,
     });
+  });
+
+  const formatDiscoveredApiValueForDisplay = (rawVal: string): { masked: string; hasValue: boolean } => {
+    const trimmed = rawVal.trim();
+    if (!trimmed) return { masked: '', hasValue: false };
+    const upper = trimmed.toUpperCase();
+    if (upper.startsWith('PENDING_KEY') || upper.startsWith('NO_KEY_REQUIRED')) {
+      return { masked: trimmed.slice(0, 220), hasValue: false };
+    }
+    return { masked: maskEnvValue(trimmed), hasValue: true };
+  };
+
+  const parseDiscoveredApisCsv = (
+    csvText: string
+  ): Array<{ id: number; name_of_apikey: string; api_key_value: string; description: string }> => {
+    const lines = csvText
+      .replace(/^\uFEFF/, '')
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .split('\n');
+    let idIdx = 0;
+    let nameIdx = 1;
+    let valueIdx = 2;
+    let descIdx = 3;
+    let headerProcessed = false;
+    const rows: Array<{ id: number; name_of_apikey: string; api_key_value: string; description: string }> = [];
+    let autoId = 1;
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const cols = parseCsvLineServer(line);
+      if (!headerProcessed) {
+        const lowerCols = cols.map((c) => c.trim().toLowerCase().replace(/\s+/g, '_'));
+        const matchedId = lowerCols.findIndex((c) => c === 'id' || c === 'no' || c === 'no.');
+        const matchedName = lowerCols.findIndex(
+          (c) => c === 'name_of_apikey' || c === 'name_of_api_key' || c === 'key' || c === 'api_key_name'
+        );
+        const matchedValue = lowerCols.findIndex(
+          (c) => c === 'api_key_value' || c === 'value' || c === 'api_key'
+        );
+        const matchedDesc = lowerCols.findIndex(
+          (c) => c === 'description' || c === 'desc' || c === 'notes' || c === 'details'
+        );
+        if (matchedId !== -1 || matchedName !== -1 || matchedValue !== -1 || matchedDesc !== -1) {
+          if (matchedId !== -1) idIdx = matchedId;
+          if (matchedName !== -1) nameIdx = matchedName;
+          if (matchedValue !== -1) valueIdx = matchedValue;
+          if (matchedDesc !== -1) descIdx = matchedDesc;
+          headerProcessed = true;
+          continue;
+        }
+        headerProcessed = true;
+      }
+
+      const rawId = (cols[idIdx] ?? '').trim();
+      const rawName = (cols[nameIdx] ?? '').trim().slice(0, 120);
+      const rawValue = (cols[valueIdx] ?? '').trim().slice(0, 2000);
+      const rawDesc = (cols[descIdx] ?? '').trim().slice(0, 400);
+      if (!rawName && !rawValue && !rawDesc) continue;
+      const parsedId = Number(rawId);
+      const id = Number.isInteger(parsedId) && parsedId > 0 && parsedId <= 100000 ? parsedId : autoId;
+      autoId = Math.max(autoId, id + 1);
+      rows.push({
+        id,
+        name_of_apikey: rawName,
+        api_key_value: rawValue,
+        description: rawDesc,
+      });
+    }
+    return rows.sort((a, b) => a.id - b.id);
+  };
+
+  const syncDiscoveredApisFromGoogleSheet = async (): Promise<
+    | { ok: true; fetchedCount: number; message: string }
+    | { ok: false; status: number; error: string }
+  > => {
+    const title = state.discoveredApisSheetConfig.title || state.envSheetConfig.title || 'Environment OpenClaw - LLM';
+    const tabName = LIST_OF_API_DISCOVERED_TAB;
+    const spreadsheetUrl =
+      state.discoveredApisSheetConfig.spreadsheetUrl || state.envSheetConfig.spreadsheetUrl;
+    const spreadsheetId = extractGoogleSpreadsheetId(spreadsheetUrl);
+    if (!spreadsheetId) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Configure a valid Google Sheet URL for "Environment OpenClaw - LLM" first.',
+      };
+    }
+
+    const gvizUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
+    const fetchResult = await fetchGoogleSheetCsvSafe(gvizUrl);
+    if (!fetchResult.ok) {
+      state.discoveredApisSheetConfig = {
+        ...state.discoveredApisSheetConfig,
+        title,
+        tabName,
+        spreadsheetUrl,
+        sheetSynced: false,
+        lastSheetSyncMessage: fetchResult.message,
+      };
+      persistState();
+      return {
+        ok: false,
+        status: fetchResult.status >= 400 && fetchResult.status < 600 ? fetchResult.status : 502,
+        error: fetchResult.message,
+      };
+    }
+
+    const parsedRows = parseDiscoveredApisCsv(fetchResult.text);
+    const nowIso = new Date().toISOString();
+    const syncedTime = new Date().toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    if (parsedRows.length > 0) {
+      const nextRows = parsedRows.map((row) => {
+        const display = formatDiscoveredApiValueForDisplay(row.api_key_value);
+        if (display.hasValue) {
+          runtimeDiscoveredApiValues.set(row.id, row.api_key_value);
+        } else {
+          runtimeDiscoveredApiValues.delete(row.id);
+        }
+        return {
+          id: row.id,
+          name_of_apikey: row.name_of_apikey,
+          api_key_value_masked: display.masked,
+          description: row.description,
+          hasValue: display.hasValue,
+          updatedAt: nowIso,
+        };
+      });
+      state.discoveredApiRows = nextRows;
+    }
+
+    const message =
+      parsedRows.length > 0
+        ? `Synced ${parsedRows.length} row(s) from "${title}" (${tabName}). Secret values are masked and kept in server memory only.`
+        : `Connected to "${title}" (${tabName}) — columns verified (id, name_of_apikey, api_key_value, description). Run the Free LLM API Discovery Agent scan to populate scraped and searched results.`;
+
+    state.discoveredApisSheetConfig = {
+      ...state.discoveredApisSheetConfig,
+      title,
+      tabName,
+      spreadsheetUrl,
+      sheetSynced: true,
+      lastSheetSyncedAt: syncedTime,
+      lastSheetSyncMessage: message,
+    };
+    persistState();
+
+    return { ok: true, fetchedCount: parsedRows.length, message };
+  };
+
+  app.get('/api/free-llm-agent/discovered-apis', (_req: Request, res: Response) => {
+    res.json({
+      rows: state.discoveredApiRows,
+      sheetConfig: state.discoveredApisSheetConfig,
+    });
+  });
+
+  app.post('/api/free-llm-agent/discovered-apis/fetch-sheet', async (_req: Request, res: Response) => {
+    const result = await syncDiscoveredApisFromGoogleSheet();
+    if (!result.ok) {
+      res.status(result.status).json({
+        error: result.error,
+        sheetConfig: state.discoveredApisSheetConfig,
+      });
+      return;
+    }
+    res.json({
+      rows: state.discoveredApiRows,
+      sheetConfig: state.discoveredApisSheetConfig,
+      fetchedCount: result.fetchedCount,
+      message: result.message,
+    });
+  });
+
+  app.post('/api/free-llm-agent/discovered-apis', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      name_of_apikey?: unknown;
+      api_key_value?: unknown;
+      description?: unknown;
+    };
+    const name = typeof body.name_of_apikey === 'string' ? body.name_of_apikey.trim().slice(0, 120) : '';
+    const value = typeof body.api_key_value === 'string' ? body.api_key_value.trim().slice(0, 2000) : '';
+    const description = typeof body.description === 'string' ? body.description.trim().slice(0, 400) : '';
+    if (!name) {
+      res.status(400).json({ error: 'Enter a valid name_of_apikey.' });
+      return;
+    }
+    const nextId = state.discoveredApiRows.reduce((max, r) => Math.max(max, r.id), 0) + 1;
+    const display = formatDiscoveredApiValueForDisplay(value);
+    if (display.hasValue) {
+      runtimeDiscoveredApiValues.set(nextId, value);
+    }
+    const row = {
+      id: nextId,
+      name_of_apikey: name,
+      api_key_value_masked: display.masked,
+      description,
+      hasValue: display.hasValue,
+      updatedAt: new Date().toISOString(),
+    };
+    state.discoveredApiRows.push(row);
+    state.discoveredApiRows.sort((a, b) => a.id - b.id);
+    persistState();
+    res.status(201).json({ row, rows: state.discoveredApiRows });
+  });
+
+  app.delete('/api/free-llm-agent/discovered-apis/:id', (req: Request, res: Response) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid row id.' });
+      return;
+    }
+    const idx = state.discoveredApiRows.findIndex((r) => r.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Row not found.' });
+      return;
+    }
+    state.discoveredApiRows.splice(idx, 1);
+    runtimeDiscoveredApiValues.delete(id);
+    persistState();
+    res.json({ ok: true, id, rows: state.discoveredApiRows });
   });
 
   app.post('/api/free-llm-agent/sheet-webhook', (req: Request, res: Response) => {
@@ -9896,20 +10566,20 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
     const serperKey = resolveSerperKeyFromApiIntegrations();
 
     const searchPrompt = [
-      'Search for genuine, currently active Large Language Model (LLM) API providers that offer a FREE tier API key (no upfront payment required).',
-      focus ? `Prioritize providers/models focused on: ${focus}.` : 'Cover a diverse set of strong providers (such as Google Gemini AI Studio, Groq, Mistral, OpenRouter free models, Cerebras, SambaNova, Cohere, GitHub Models, Hugging Face Inference, NVIDIA NIM, Cloudflare Workers AI, etc.).',
-      'Return ONLY a valid JSON array (no markdown commentary) of 6 to 10 entries. Each object must have these exact keys:',
-      '- name (string, e.g. "Groq Free Tier")',
+      'Search for genuine, currently active FREE or FREE-TIER APIs usable in an AI agent dashboard & web platform: both (1) Large Language Model (LLM) APIs (no credit card / permanent or developer free tier) and (2) Free utility APIs such as News APIs, Weather APIs, Web Search/Grounding APIs, Scraping/Markdown APIs, Transactional Email APIs, Currency Exchange APIs, Speech-to-Text/TTS, Vector Databases, and Geolocation.',
+      focus ? `Prioritize providers/models focused on: ${focus}.` : 'Cover strong verified providers (e.g., Google Gemini AI Studio, Groq, OpenRouter :free models, Cloudflare Workers AI, NVIDIA NIM, Cohere trial, Mistral, Cerebras, SambaNova, Hugging Face, Currents/GNews/NewsData news APIs, Open-Meteo/OpenWeather, Serper/Tavily search, Firecrawl/Jina scraping, Resend email, Frankfurter currency, AssemblyAI STT, Qdrant/Upstash Vector, ip-api). Exclude retired services like GitHub Models.',
+      'Return ONLY a valid JSON array (no markdown commentary) of 8 to 14 entries. Each object must have these exact keys:',
+      '- name (string, e.g. "Groq Free Tier" or "Currents News API")',
       '- provider (string, e.g. "Groq")',
-      '- models (array of up to 4 short model ID strings currently available on the free tier)',
-      '- freeTierSummary (string, concise 1-sentence summary of what is free)',
-      '- rateLimitSummary (string, concise rate limit or daily quota if documented, otherwise "Check provider console")',
-      '- endpointUrl (string, official public HTTPS GET models/health endpoint such as https://api.groq.com/openai/v1/models or https://openrouter.ai/api/v1/models)',
-      '- docsUrl (string, official HTTPS documentation URL for API / free tier)',
-      '- signupUrl (string, official HTTPS URL where a developer signs up and generates a free API key)',
+      '- models (array of up to 4 short model/endpoint ID strings)',
+      '- freeTierSummary (string, concise 1-sentence summary of what is free and where in the dashboard it can be used)',
+      '- rateLimitSummary (string, concise rate limit or daily/monthly quota if documented, otherwise "Check provider console")',
+      '- endpointUrl (string, official public HTTPS endpoint URL)',
+      '- docsUrl (string, official HTTPS documentation URL)',
+      '- signupUrl (string, official HTTPS signup/API-key portal URL)',
       '- authScheme (one of "bearer", "x-api-key", "query-key", "none")',
-      '- envVarName (string, UPPER_SNAKE_CASE ending in _KEY or _TOKEN, e.g. "GROQ_API_KEY")',
-      'Never include fake endpoints, invented keys, or paid-only providers.',
+      '- envVarName (string, UPPER_SNAKE_CASE ending in _KEY, _TOKEN, or _API, e.g. "GROQ_API_KEY" or "CURRENTS_API_KEY")',
+      'Never include fake endpoints, invented API keys, retired services, or paid-only providers.',
     ].join('\n');
 
     try {
@@ -10158,13 +10828,43 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
       }
 
       state.freeLlmDiscoveries = enriched;
+      // Populate "List of API Discovered" exclusively from this scan's scraped & searched results
+      const nowIso = new Date().toISOString();
+      state.discoveredApiRows = enriched.map((item, idx) => {
+        const safeRefValue =
+          item.authScheme === 'none'
+            ? `NO_KEY_REQUIRED | ${item.docsUrl || item.endpointUrl}`
+            : item.signupUrl
+            ? `PENDING_KEY | ${item.signupUrl}`
+            : `PENDING_KEY | ${item.endpointUrl}`;
+        const scrapedNote = item.pageReachable
+          ? `Live${item.pageHttpStatus ? ` HTTP ${item.pageHttpStatus}` : ''}${item.scrapedTitle ? ` (${item.scrapedTitle})` : ''}`
+          : 'Unverified docs';
+        const description = [
+          `${item.name} (${item.provider})`,
+          item.freeTierSummary,
+          item.rateLimitSummary ? `Limits: ${item.rateLimitSummary}` : '',
+          scrapedNote,
+        ]
+          .filter(Boolean)
+          .join(' — ')
+          .slice(0, 400);
+        return {
+          id: idx + 1,
+          name_of_apikey: item.envVarName.trim().toUpperCase(),
+          api_key_value_masked: safeRefValue.slice(0, 220),
+          description,
+          hasValue: false,
+          updatedAt: nowIso,
+        };
+      });
       state.freeLlmLastScannedAt = new Date().toLocaleString('en-US', {
         month: 'short',
         day: 'numeric',
         hour: '2-digit',
         minute: '2-digit',
       });
-      state.freeLlmLastQuery = focus || 'All free-tier LLM APIs';
+      state.freeLlmLastQuery = focus || 'All free-tier LLM & utility APIs';
       state.freeLlmSources = groundedSources;
       state.freeLlmResolvedModel = resolvedModel;
       state.freeLlmSheetSync = sheetSync;
@@ -10190,6 +10890,8 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
         agenticSteps,
         writeWebhookConfigured: Boolean(state.envSheetConfig.writeWebhookUrl || process.env.GOOGLE_SHEETS_WEBHOOK_URL),
         writeWebhookUrl: state.envSheetConfig.writeWebhookUrl || '',
+        discoveredApiRows: state.discoveredApiRows,
+        discoveredApisSheetConfig: state.discoveredApisSheetConfig,
       });
     } catch {
       res.status(502).json({
@@ -11135,7 +11837,7 @@ Response rules:
       { label: 'Messaging Sender ID', value: fbConfig.messagingSenderId || 'Not configured' },
       { label: 'Firebase App ID', value: fbConfig.appId || 'Not configured' },
       { label: 'Google OAuth Client ID', value: fbConfig.oAuthClientId || 'Not configured' },
-      { label: 'Supabase Project URL', value: `${supabaseUrl} (tables: environment_openclaw_llm, operator_profile)` },
+      { label: 'Supabase Project URL', value: `${supabaseUrl} (tables: Account, ElFabriX Operator Profile & Government IDs, LLM, List of API Discovered)` },
       {
         label: 'Google Sheet Source',
         value: sheetId
@@ -11189,9 +11891,11 @@ Response rules:
       platform: string;
       platformName: string;
       username: string;
+      hasPassword: boolean;
       link: string;
       status: string;
     }>;
+    hasPasswordColumn: boolean;
     blankRowCount: number;
   } | null => {
     const lines = csvText
@@ -11206,9 +11910,12 @@ Response rules:
     const hasAccountHeaders = headers.some(
       (h) =>
         h === 'platform' ||
+        h === 'name_or_description' ||
+        h === 'description' ||
         h === 'name_of_platform' ||
         h === 'platform_name' ||
         h === 'username' ||
+        h === 'password' ||
         h === 'link' ||
         h === 'url'
     );
@@ -11218,6 +11925,9 @@ Response rules:
     const noIdx = idxOf(['no', 'id']);
     const platformIdx = idxOf(['platform', 'account', 'service']);
     const platformNameIdx = idxOf([
+      'name_or_description',
+      'name_description',
+      'description',
       'name_of_platform',
       'platform_name',
       'name',
@@ -11227,6 +11937,7 @@ Response rules:
       'title',
     ]);
     const usernameIdx = idxOf(['username', 'user', 'email', 'login']);
+    const passwordIdx = idxOf(['password', 'pass', 'pwd']);
     const linkIdx = idxOf(['link', 'url', 'website']);
     const statusIdx = idxOf(['status', 'state']);
 
@@ -11242,6 +11953,7 @@ Response rules:
       platform: string;
       platformName: string;
       username: string;
+      hasPassword: boolean;
       link: string;
       status: string;
     }> = [];
@@ -11256,10 +11968,12 @@ Response rules:
       const platform = cleanCell(cols, platformIdx, 60);
       const platformName = cleanCell(cols, platformNameIdx, 120);
       const username = cleanCell(cols, usernameIdx, 120);
+      // Only check presence — never store, log, or return plaintext sheet passwords
+      const hasPassword = cleanCell(cols, passwordIdx, 256).length > 0;
       const link = cleanCell(cols, linkIdx, 300);
       const status = cleanCell(cols, statusIdx, 40);
 
-      if (!platform && !platformName && !username && !link && !status) {
+      if (!platform && !platformName && !username && !hasPassword && !link && !status) {
         if (rawNo) blankRowCount++;
         continue;
       }
@@ -11269,12 +11983,13 @@ Response rules:
         platform: platform || 'Account',
         platformName,
         username,
+        hasPassword,
         link,
         status,
       });
     }
 
-    return { rows, blankRowCount };
+    return { rows, hasPasswordColumn: passwordIdx >= 0, blankRowCount };
   };
 
   const inferServerPlatform = (hint: string, username: string, link: string): string => {
@@ -11416,7 +12131,7 @@ Response rules:
 
     const parsed = parseAccountsCsv(fetchResult.text);
     if (!parsed) {
-      const emptyMsg = `Connected to "${title}", but could not find expected id | platform | Name of Platform | username | link | status headers in tab "${tabName}".`;
+      const emptyMsg = `Connected to "${title}", but could not find expected id | platform | name_or_description | username | password | link | status headers in tab "${tabName}".`;
       state.accountsSheetConfig = {
         ...state.accountsSheetConfig,
         title,
@@ -11458,7 +12173,7 @@ Response rules:
         url: safeLink,
         accountType: inferServerAccountType(autoPlatform, safeLink),
         status,
-        hasPassword: prev?.hasPassword ?? false,
+        hasPassword: parsed.hasPasswordColumn ? row.hasPassword : (prev?.hasPassword ?? false),
         createdAt: prev?.createdAt ?? nowIso,
       });
     }
@@ -11474,7 +12189,7 @@ Response rules:
       parsed.rows.length > 0
         ? `Fetched ${parsed.rows.length} account row(s) from Google Sheet "${title}" (${tabName}).`
         : parsed.blankRowCount > 0
-        ? `Connected to "${title}" (${tabName}) — ${parsed.blankRowCount} numbered row(s) are currently blank in the sheet. Add Platform, Name of Platform, Username, or Link values in Google Sheets and click Fetch & Sync.`
+        ? `Connected to "${title}" (${tabName}) — ${parsed.blankRowCount} numbered row(s) are currently blank in the sheet. Add platform, name_or_description, username, password, or link values in Google Sheets and click Fetch & Sync.`
         : `Connected to "${title}" (${tabName}), but no populated account rows were found yet.`;
 
     state.accountsSheetConfig = {
@@ -11558,7 +12273,7 @@ Response rules:
     const platformName =
       typeof body.platformName === 'string' ? body.platformName.trim().slice(0, 120) : '';
     if (!rawName && !rawPlatform && !platformName && !username && !rawUrl) {
-      res.status(400).json({ error: 'Provide a Name of Platform, Username, or Link.' });
+      res.status(400).json({ error: 'Provide a name or description, username, or link.' });
       return;
     }
     const normalizedUrl = normalizeAccountUrl(rawUrl);
@@ -11631,6 +12346,7 @@ Response rules:
       platform?: unknown;
       platformName?: unknown;
       username?: unknown;
+      password?: unknown;
     };
     const nextPlatformName =
       typeof body.platformName === 'string'
@@ -11642,6 +12358,12 @@ Response rules:
         : nextPlatformName || existing.name;
     const nextUsername =
       typeof body.username === 'string' ? body.username.trim().slice(0, 120) : existing.username;
+    let nextHasPassword = existing.hasPassword ?? false;
+    if (typeof body.password === 'string' && body.password.length > 0) {
+      const salt = nodeCrypto.randomBytes(16).toString('hex');
+      nodeCrypto.pbkdf2Sync(body.password, salt, 100000, 32, 'sha256');
+      nextHasPassword = true;
+    }
     let nextUrl = existing.url;
     if (typeof body.url === 'string') {
       const normalized = normalizeAccountUrl(body.url);
@@ -11662,6 +12384,7 @@ Response rules:
       platform: nextPlatform,
       ...(nextPlatformName ? { platformName: nextPlatformName } : {}),
       ...(nextUsername ? { username: nextUsername } : {}),
+      hasPassword: nextHasPassword,
       url: nextUrl,
       accountType: inferServerAccountType(nextPlatform, nextUrl),
       status: verifiedStatus,
@@ -11708,6 +12431,324 @@ Response rules:
       }
     },
     rootDir: __dirname,
+  });
+
+  // Unified Supabase full schema alignment, RLS hardening, sheet refresh & table sync
+  app.post('/api/supabase/sync-all', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { refreshSheets?: unknown };
+    const refreshSheets = body.refreshSheets !== false;
+
+    const refreshedSheets: Record<string, { ok: boolean; message: string }> = {};
+    if (refreshSheets) {
+      try {
+        const r = await syncEnvRowsFromGoogleSheet();
+        refreshedSheets.envRows = r.ok
+          ? { ok: true, message: `Refreshed ${r.fetchedCount} row(s) from LLM tab.` }
+          : { ok: false, message: r.error };
+      } catch {
+        refreshedSheets.envRows = { ok: false, message: 'Failed to refresh LLM tab.' };
+      }
+      try {
+        const r = await syncOperatorProfileFromGoogleSheet();
+        refreshedSheets.operatorProfile = r.ok
+          ? { ok: true, message: `Refreshed ${r.populatedCount} operator profile field(s).` }
+          : { ok: false, message: r.error };
+      } catch {
+        refreshedSheets.operatorProfile = { ok: false, message: 'Failed to refresh operator profile tab.' };
+      }
+      try {
+        const r = await syncAccountsFromGoogleSheet();
+        refreshedSheets.accounts = r.ok
+          ? { ok: true, message: `Refreshed ${r.fetchedCount} account row(s).` }
+          : { ok: false, message: r.error };
+      } catch {
+        refreshedSheets.accounts = { ok: false, message: 'Failed to refresh Account tab.' };
+      }
+      try {
+        const r = await syncDiscoveredApisFromGoogleSheet();
+        refreshedSheets.discoveredApis = r.ok
+          ? { ok: true, message: `Refreshed ${r.fetchedCount} row(s) from List of API Discovered tab.` }
+          : { ok: false, message: r.error };
+      } catch {
+        refreshedSheets.discoveredApis = { ok: false, message: 'Failed to refresh List of API Discovered tab.' };
+      }
+    }
+
+    const rawSupabaseUrl = getSupabaseUrl();
+    const supabaseKey = getSupabaseSecretKey();
+    const accessToken = getSupabaseAccessToken();
+    const projectRef = getSupabaseProjectRef(rawSupabaseUrl);
+    const supabaseHost = (() => {
+      try {
+        return new URL(rawSupabaseUrl).host;
+      } catch {
+        return 'Supabase';
+      }
+    })();
+
+    if (!supabaseKey) {
+      res.status(400).json({
+        ok: false,
+        supabaseHost,
+        projectRef,
+        error: `Add SUPABASE_SECRET_KEY (or SUPABASE_SECRET_API_KEY) to sync with ${supabaseHost}.`,
+        refreshedSheets,
+      });
+      return;
+    }
+
+    const safeBaseUrl = await validatePublicHttpsUrl(rawSupabaseUrl);
+    if (!safeBaseUrl) {
+      res.status(400).json({
+        ok: false,
+        supabaseHost,
+        projectRef,
+        error: 'Configured SUPABASE_URL must be a valid public HTTPS URL.',
+        refreshedSheets,
+      });
+      return;
+    }
+
+    // Step 1: Ensure primary keys & Row Level Security on the 4 exact Supabase tables (no extra tables created)
+    let ddlOk = false;
+    let ddlMessage = 'Skipped DDL (SUPABASE_ACCESS_TOKEN not configured).';
+    if (accessToken && projectRef) {
+      const ddlSql = `
+        DO $$
+        DECLARE
+          t text;
+        BEGIN
+          FOREACH t IN ARRAY ARRAY[
+            'Account',
+            'ElFabriX Operator Profile & Government IDs',
+            'LLM',
+            'List of API Discovered'
+          ] LOOP
+            IF EXISTS (
+              SELECT 1 FROM information_schema.tables
+              WHERE table_schema = 'public' AND table_name = t
+            ) THEN
+              IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conrelid = format('public.%I', t)::regclass AND contype = 'p'
+              ) THEN
+                EXECUTE format('ALTER TABLE public.%I ADD PRIMARY KEY (id)', t);
+              END IF;
+              EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
+            END IF;
+          END LOOP;
+        END $$;
+
+        NOTIFY pgrst, 'reload schema';
+      `;
+      const ddlResult = await runSupabaseManagementSql(ddlSql);
+      if (ddlResult.ok) {
+        ddlOk = true;
+        ddlMessage = 'Primary keys and Row Level Security verified across all 4 tables.';
+      } else {
+        ddlMessage = ddlResult.message;
+      }
+    }
+
+    if (ddlOk) {
+      await new Promise((resolve) => setTimeout(resolve, 900));
+    }
+
+    const parseBigIntOrNull = (raw?: string): number | null => {
+      const digits = (raw || '').replace(/\D+/g, '');
+      if (!digits || digits.length > 15) return null;
+      const num = Number(digits);
+      return Number.isSafeInteger(num) ? num : null;
+    };
+
+    const postgrestUpsert = async (
+      tableName: string,
+      conflictColumn: string,
+      rows: Array<Record<string, unknown>>,
+      clearBeforeInsert = false
+    ): Promise<{ synced: boolean; count: number; message: string }> => {
+      if (rows.length === 0) {
+        return { synced: true, count: 0, message: `No populated rows to save for ${tableName}.` };
+      }
+
+      if (clearBeforeInsert && accessToken && projectRef) {
+        const safeIdent = tableName.replace(/"/g, '""');
+        await runSupabaseManagementSql(`DELETE FROM public."${safeIdent}";`);
+      }
+
+      const endpoint = `${safeBaseUrl.origin}/rest/v1/${encodeURIComponent(tableName)}?on_conflict=${encodeURIComponent(conflictColumn)}`;
+      const attempt = async (): Promise<globalThis.Response> => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12000);
+        try {
+          return await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              apikey: supabaseKey,
+              Authorization: `Bearer ${supabaseKey}`,
+              Prefer: 'resolution=merge-duplicates,return=minimal',
+            },
+            body: JSON.stringify(rows),
+            signal: controller.signal,
+            redirect: 'manual',
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      try {
+        let response = await attempt();
+        if ((response.status === 404 || response.status === 400) && ddlOk) {
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          response = await attempt();
+        }
+        if (!response.ok) {
+          const errText = await response.text().catch(() => '');
+          return {
+            synced: false,
+            count: 0,
+            message: `Supabase rejected "${tableName}" upsert (HTTP ${response.status})${errText ? `: ${errText.slice(0, 140)}` : ''}`,
+          };
+        }
+        return {
+          synced: true,
+          count: rows.length,
+          message: `Saved ${rows.length} row(s) to public."${tableName}".`,
+        };
+      } catch (err) {
+        const isTimeout = err instanceof Error && err.name === 'AbortError';
+        return {
+          synced: false,
+          count: 0,
+          message: isTimeout
+            ? `Supabase sync timed out for "${tableName}".`
+            : `Could not reach Supabase for "${tableName}".`,
+        };
+      }
+    };
+
+    const syncedTime = new Date().toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    // 1. LLM table (API Integrations — preserves all 486 numbered rows while updating populated rows)
+    const llmRows = state.envRows
+      .filter((r) => r.key.trim().length > 0)
+      .sort((a, b) => a.no - b.no)
+      .map((r) => {
+        const memVal = runtimeEnvRowValues.get(r.no);
+        return {
+          id: r.no,
+          name_of_apikey: r.key.trim(),
+          api_key_value: memVal && memVal.length > 0 ? memVal : '',
+        };
+      });
+
+    // 2. List of API Discovered (strictly Free LLM API Discovery Agent output — safe references only)
+    const discoveredRows = state.discoveredApiRows
+      .filter((r) => r.name_of_apikey.trim().length > 0)
+      .sort((a, b) => a.id - b.id)
+      .map((r) => ({
+        id: r.id,
+        name_of_apikey: r.name_of_apikey.trim(),
+        api_key_value: r.api_key_value_masked || '',
+        description: r.description || '',
+      }));
+
+    // 3. ElFabriX Operator Profile & Government IDs (exact 19 columns matching table schema)
+    const operatorRow = [
+      {
+        id: 1,
+        photo: (state.settings.operatorPhoto || '').slice(0, 600),
+        workspace_name: (state.settings.workspaceName || '').slice(0, 160),
+        operator_name: (state.settings.operatorName || '').slice(0, 120),
+        operator_role: (state.settings.operatorRole || '').slice(0, 120),
+        date_of_birth: (state.settings.operatorDateOfBirth || '').slice(0, 32),
+        email: (state.settings.operatorEmail || '').slice(0, 160),
+        cellphone_number: parseBigIntOrNull(state.settings.operatorCellphone),
+        address: (state.settings.operatorAddress || '').slice(0, 400),
+        position: (state.settings.operatorPosition || '').slice(0, 120),
+        deped_employee_number: parseBigIntOrNull(state.settings.operatorDepEdEmployeeNumber),
+        employer: (state.settings.operatorEmployer || '').slice(0, 200),
+        employer_address: (state.settings.operatorEmployerAddress || '').slice(0, 400),
+        tin_no: (state.settings.operatorTinNo || '').slice(0, 64),
+        sss_no: (state.settings.operatorSssNo || '').slice(0, 64),
+        gsis_no: parseBigIntOrNull(state.settings.operatorGsisNo),
+        umid_no: (state.settings.operatorUmidNo || '').slice(0, 64),
+        philhealth_no: (state.settings.operatorPhilHealthNo || '').slice(0, 64),
+        pagibig_no: (state.settings.operatorPagIbigNo || '').slice(0, 64),
+      },
+    ];
+
+    // 4. Account table — omit password column on conflict so existing private values are preserved
+    //    and plaintext passwords are NEVER written, logged, or exposed by this app.
+    const accountRows = state.personalAccounts
+      .map((acc, idx) => ({
+        id: typeof acc.rowNo === 'number' && acc.rowNo > 0 ? acc.rowNo : idx + 1,
+        platform: (acc.platform || acc.platformName || acc.accountType || '').slice(0, 120),
+        name_or_description: (acc.name || '').slice(0, 240),
+        username: (acc.username || '').slice(0, 160),
+        link: (acc.url || '').slice(0, 400),
+        status: (acc.status || 'Active').slice(0, 48),
+      }))
+      .sort((a, b) => a.id - b.id);
+
+    const results = {
+      Account: await postgrestUpsert('Account', 'id', accountRows, false),
+      'ElFabriX Operator Profile & Government IDs': await postgrestUpsert(
+        'ElFabriX Operator Profile & Government IDs',
+        'id',
+        operatorRow,
+        false
+      ),
+      LLM: await postgrestUpsert('LLM', 'id', llmRows, false),
+      'List of API Discovered': await postgrestUpsert(
+        'List of API Discovered',
+        'id',
+        discoveredRows,
+        true
+      ),
+    };
+
+    const envOk = results.LLM.synced;
+    state.envSheetConfig = {
+      ...state.envSheetConfig,
+      supabaseSynced: envOk,
+      lastSupabaseMessage: results.LLM.message,
+      ...(envOk ? { lastSupabaseSyncedAt: syncedTime } : {}),
+    };
+    if (envOk) {
+      const syncedNos = new Set(llmRows.map((r) => r.id));
+      state.envRows = state.envRows.map((r) =>
+        syncedNos.has(r.no) ? { ...r, supabaseSynced: true, lastSyncMessage: results.LLM.message } : r
+      );
+    }
+    state.operatorProfileSyncConfig = {
+      ...state.operatorProfileSyncConfig,
+      supabaseTable: 'ElFabriX Operator Profile & Government IDs',
+      supabaseSynced: results['ElFabriX Operator Profile & Government IDs'].synced,
+      lastSupabaseMessage: results['ElFabriX Operator Profile & Government IDs'].message,
+      ...(results['ElFabriX Operator Profile & Government IDs'].synced
+        ? { lastSupabaseSyncedAt: syncedTime }
+        : {}),
+    };
+    persistState();
+
+    const allOk = Object.values(results).every((r) => r.synced);
+    res.status(allOk ? 200 : 207).json({
+      ok: allOk,
+      supabaseHost,
+      projectRef,
+      ddlOk,
+      ddlMessage,
+      syncedAt: syncedTime,
+      refreshedSheets,
+      tables: results,
+    });
   });
 
   // Serve frontend
@@ -11767,6 +12808,14 @@ Response rules:
     ) {
       void syncAccountsFromGoogleSheet().catch((err) => {
         console.warn('Initial Google Sheet accounts sync failed:', err);
+      });
+    }
+    if (
+      state.discoveredApisSheetConfig.spreadsheetUrl &&
+      state.discoveredApisSheetConfig.autoSyncSheet !== false
+    ) {
+      void syncDiscoveredApisFromGoogleSheet().catch((err) => {
+        console.warn('Initial Google Sheet List of API Discovered sync failed:', err);
       });
     }
   });

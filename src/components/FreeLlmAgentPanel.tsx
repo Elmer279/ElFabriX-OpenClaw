@@ -11,14 +11,18 @@ import {
   FileSpreadsheet,
   Globe,
   KeyRound,
+  Lock,
   Loader2,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import type {
   AgentRecord,
+  DiscoveredApiKeyRow,
+  DiscoveredApisSheetConfig,
   FreeLlmAgenticStep,
   FreeLlmDiscoveryRecord,
   FreeLlmResolvedModel,
@@ -65,6 +69,15 @@ export function FreeLlmAgentPanel({
   const [savingSheet, setSavingSheet] = useState(false);
   const [copiedTsv, setCopiedTsv] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
+  const [discoveredApiRows, setDiscoveredApiRows] = useState<DiscoveredApiKeyRow[]>([]);
+  const [discoveredApisSheetConfig, setDiscoveredApisSheetConfig] = useState<DiscoveredApisSheetConfig | null>(null);
+  const [fetchingDiscoveredSheet, setFetchingDiscoveredSheet] = useState(false);
+  const [showAddDiscoveredRow, setShowAddDiscoveredRow] = useState(false);
+  const [newApiKeyName, setNewApiKeyName] = useState('');
+  const [newApiKeyValue, setNewApiKeyValue] = useState('');
+  const [newApiDescription, setNewApiDescription] = useState('');
+  const [addingDiscoveredRow, setAddingDiscoveredRow] = useState(false);
+  const [deletingDiscoveredId, setDeletingDiscoveredId] = useState<number | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
@@ -103,6 +116,12 @@ export function FreeLlmAgentPanel({
     }
     if (typeof data.writeWebhookUrl === 'string') {
       setWriteWebhookUrl(data.writeWebhookUrl);
+    }
+    if (Array.isArray(data.discoveredApiRows)) {
+      setDiscoveredApiRows(data.discoveredApiRows);
+    }
+    if (data.discoveredApisSheetConfig) {
+      setDiscoveredApisSheetConfig(data.discoveredApisSheetConfig);
     }
   }, []);
 
@@ -186,11 +205,117 @@ export function FreeLlmAgentPanel({
       }
       setSheetSync(data.sheetSync);
       setStatusMessage(data.sheetSync.message);
+      void refreshDiscoveredApiRows();
       onIntegrationsChanged?.();
     } catch {
       setError('Could not reach the Google Sheet sync endpoint.');
     } finally {
       setSavingSheet(false);
+    }
+  };
+
+  const refreshDiscoveredApiRows = useCallback(async () => {
+    try {
+      const res = await fetch('/api/free-llm-agent/discovered-apis');
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        rows?: DiscoveredApiKeyRow[];
+        sheetConfig?: DiscoveredApisSheetConfig;
+      };
+      if (Array.isArray(data.rows)) setDiscoveredApiRows(data.rows);
+      if (data.sheetConfig) setDiscoveredApisSheetConfig(data.sheetConfig);
+    } catch {
+      // Keep UI responsive
+    }
+  }, []);
+
+  const handleFetchDiscoveredApisSheet = async () => {
+    setFetchingDiscoveredSheet(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const res = await fetch('/api/free-llm-agent/discovered-apis/fetch-sheet', {
+        method: 'POST',
+      });
+      const data = (await res.json()) as {
+        rows?: DiscoveredApiKeyRow[];
+        sheetConfig?: DiscoveredApisSheetConfig;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setError(data.error || 'Could not fetch "List of API Discovered" tab.');
+        if (data.sheetConfig) setDiscoveredApisSheetConfig(data.sheetConfig);
+        return;
+      }
+      if (Array.isArray(data.rows)) setDiscoveredApiRows(data.rows);
+      if (data.sheetConfig) setDiscoveredApisSheetConfig(data.sheetConfig);
+      if (data.message) setStatusMessage(data.message);
+    } catch {
+      setError('Could not reach the List of API Discovered sync endpoint.');
+    } finally {
+      setFetchingDiscoveredSheet(false);
+    }
+  };
+
+  const handleAddDiscoveredRow = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = newApiKeyName.trim();
+    if (!trimmedName) {
+      setError('Enter a name_of_apikey value.');
+      return;
+    }
+    setAddingDiscoveredRow(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const res = await fetch('/api/free-llm-agent/discovered-apis', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name_of_apikey: trimmedName,
+          api_key_value: newApiKeyValue.trim(),
+          description: newApiDescription.trim(),
+        }),
+      });
+      const data = (await res.json()) as {
+        rows?: DiscoveredApiKeyRow[];
+        error?: string;
+      };
+      if (!res.ok || !Array.isArray(data.rows)) {
+        setError(data.error || 'Could not add row to List of API Discovered.');
+        return;
+      }
+      setDiscoveredApiRows(data.rows);
+      setNewApiKeyName('');
+      setNewApiKeyValue('');
+      setNewApiDescription('');
+      setShowAddDiscoveredRow(false);
+      setStatusMessage(`Added "${trimmedName}" to List of API Discovered.`);
+    } catch {
+      setError('Could not reach server to add row.');
+    } finally {
+      setAddingDiscoveredRow(false);
+    }
+  };
+
+  const handleDeleteDiscoveredRow = async (id: number) => {
+    setDeletingDiscoveredId(id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/free-llm-agent/discovered-apis/${id}`, {
+        method: 'DELETE',
+      });
+      const data = (await res.json()) as { rows?: DiscoveredApiKeyRow[]; error?: string };
+      if (!res.ok || !Array.isArray(data.rows)) {
+        setError(data.error || 'Could not remove row.');
+        return;
+      }
+      setDiscoveredApiRows(data.rows);
+    } catch {
+      setError('Could not reach server to remove row.');
+    } finally {
+      setDeletingDiscoveredId(null);
     }
   };
 
@@ -255,6 +380,7 @@ export function FreeLlmAgentPanel({
         prev.map((row) => (row.id === discovery.id ? data.discovery! : row))
       );
       if (data.sheetSync) setSheetSync(data.sheetSync);
+      void refreshDiscoveredApiRows();
       setStatusMessage(
         data.alreadyExisted
           ? `${discovery.name} is already registered in API Integrations.`
@@ -290,6 +416,7 @@ export function FreeLlmAgentPanel({
       }
       setDiscoveries(data.discoveries);
       if (data.sheetSync) setSheetSync(data.sheetSync);
+      void refreshDiscoveredApiRows();
       const added = data.addedCount ?? 0;
       setStatusMessage(
         added > 0
@@ -321,7 +448,9 @@ export function FreeLlmAgentPanel({
 
   const copyPlannedRowsTsv = () => {
     if (!sheetSync?.plannedRows?.length) return;
-    const tsv = sheetSync.plannedRows.map((r) => `${r.no}\t${r.key}\t${r.value}`).join('\n');
+    const tsv = sheetSync.plannedRows
+      .map((r) => `${r.no}\t${r.key}\t${r.value}\t${(r.description || '').replace(/[\t\r\n]+/g, ' ')}`)
+      .join('\n');
     navigator.clipboard?.writeText(tsv).catch(() => undefined);
     setCopiedTsv(true);
     window.setTimeout(() => setCopiedTsv(false), 1800);
@@ -366,7 +495,7 @@ export function FreeLlmAgentPanel({
             Powered by agentic worker{' '}
             <span className="text-cyan-300 font-semibold">{harvesterMeta.name}</span>{' '}
             (<span className="font-mono text-slate-300">{harvesterMeta.codename}</span>). Resolves an active model automatically from{' '}
-            <span className="text-sky-300 font-medium">API Integrations</span>, searches &amp; scrapes free-tier LLM docs, and appends only new entries into empty rows of{' '}
+            <span className="text-sky-300 font-medium">API Integrations</span>, searches &amp; scrapes free-tier LLM and utility APIs (News, Weather, Search, Scraping, Email, Currency, Audio, Vector DB, Geo), and appends only new entries into empty rows of{' '}
             <span className="text-emerald-300 font-medium">&ldquo;Environment OpenClaw - LLM&rdquo;</span>.
           </p>
         </div>
@@ -523,10 +652,10 @@ export function FreeLlmAgentPanel({
             <div className="min-w-0 space-y-0.5">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="font-semibold text-white">
-                  Google Sheet: &ldquo;{sheetSync?.spreadsheetTitle || 'Environment OpenClaw - LLM'}&rdquo;
+                  Google Sheet: &ldquo;{sheetSync?.spreadsheetTitle || discoveredApisSheetConfig?.title || 'Environment OpenClaw - LLM'}&rdquo;
                 </span>
                 <span className="font-mono text-[10.5px] text-emerald-300">
-                  Tab: {sheetSync?.tabName || 'LLM'}
+                  Tab: List of API Discovered
                 </span>
                 <span className="text-[10.5px] text-slate-400">
                   · Append-only (existing rows protected)
@@ -535,7 +664,7 @@ export function FreeLlmAgentPanel({
               <p className="text-[11px] text-slate-400">
                 {sheetSync
                   ? sheetSync.message
-                  : 'New scraped API rows are written strictly into blank rows (No. 16+) — rows that already contain data are never modified.'}
+                  : 'New scraped API rows are appended strictly into blank rows (id, name_of_apikey, api_key_value, description) — rows that already contain data are never modified.'}
               </p>
             </div>
           </div>
@@ -646,6 +775,153 @@ export function FreeLlmAgentPanel({
           <span>{error}</span>
         </div>
       )}
+
+      {/* List of API Discovered Table */}
+      <div className="rounded-xl bg-[#061229]/90 border border-white/10 overflow-hidden">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-4 py-3 border-b border-white/[0.08]">
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-semibold text-white">List of API Discovered</h3>
+              <span className="text-[11px] font-mono text-sky-300 tabular-nums">
+                {discoveredApiRows.length} {discoveredApiRows.length === 1 ? 'row' : 'rows'}
+              </span>
+              {discoveredApisSheetConfig?.sheetSynced && (
+                <span className="text-[10.5px] font-mono text-emerald-300">
+                  · Synced{discoveredApisSheetConfig.lastSheetSyncedAt ? ` ${discoveredApisSheetConfig.lastSheetSyncedAt}` : ''}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-400">
+              {discoveredApisSheetConfig?.lastSheetSyncMessage ||
+                'Displays only scraped and searched results from the Free LLM API Discovery Agent (columns: id, name_of_apikey, api_key_value, description).'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={fetchingDiscoveredSheet}
+              onClick={() => void handleFetchDiscoveredApisSheet()}
+              className="px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50 inline-flex items-center gap-1.5"
+            >
+              <RefreshCw className={`w-3 h-3 ${fetchingDiscoveredSheet ? 'animate-spin' : ''}`} />
+              {fetchingDiscoveredSheet ? 'Syncing…' : 'Fetch & Sync'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAddDiscoveredRow((v) => !v)}
+              className="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[#0e1f44] border border-white/15 text-slate-200 hover:bg-white/10 inline-flex items-center gap-1.5"
+            >
+              <Plus className="w-3 h-3" />
+              Add Row
+            </button>
+          </div>
+        </div>
+
+        {showAddDiscoveredRow && (
+          <form
+            onSubmit={handleAddDiscoveredRow}
+            className="grid grid-cols-1 md:grid-cols-12 gap-2 px-4 py-3 bg-[#050c1d]/80 border-b border-white/[0.08]"
+          >
+            <input
+              type="text"
+              value={newApiKeyName}
+              onChange={(e) => setNewApiKeyName(e.target.value)}
+              placeholder="name_of_apikey (e.g. GROQ_API_KEY)"
+              className="md:col-span-3 h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+            />
+            <input
+              type="password"
+              value={newApiKeyValue}
+              onChange={(e) => setNewApiKeyValue(e.target.value)}
+              placeholder="api_key_value (optional, masked)"
+              autoComplete="off"
+              className="md:col-span-3 h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+            />
+            <input
+              type="text"
+              value={newApiDescription}
+              onChange={(e) => setNewApiDescription(e.target.value)}
+              placeholder="description (free tier, usage, dashboard module)"
+              className="md:col-span-4 h-9 px-3 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+            />
+            <button
+              type="submit"
+              disabled={addingDiscoveredRow}
+              className="md:col-span-2 h-9 px-3.5 rounded-lg text-xs font-semibold bg-sky-500/20 border border-sky-400/40 text-sky-200 hover:bg-sky-500/30 disabled:opacity-50 shrink-0"
+            >
+              {addingDiscoveredRow ? 'Saving…' : 'Save Row'}
+            </button>
+          </form>
+        )}
+
+        <div className="overflow-x-auto max-h-[540px] overflow-y-auto">
+          <table className="w-full text-xs border-collapse min-w-[780px]">
+            <thead className="sticky top-0 z-10">
+              <tr className="bg-[#050c1d] border-b border-white/[0.08] text-slate-300">
+                <th className="py-2.5 px-3 font-semibold text-center whitespace-nowrap w-14">
+                  id
+                </th>
+                <th className="py-2.5 px-3 font-semibold text-center whitespace-nowrap w-56">
+                  name_of_apikey
+                </th>
+                <th className="py-2.5 px-3 font-semibold text-center whitespace-nowrap w-64">
+                  api_key_value
+                </th>
+                <th className="py-2.5 px-3 font-semibold text-center whitespace-nowrap">
+                  description
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {discoveredApiRows.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="py-6 px-4 text-center text-[11.5px] text-slate-400">
+                    No scraped results yet. Click{' '}
+                    <span className="text-sky-300 font-medium">Run {harvesterMeta.name} Scan</span>{' '}
+                    to populate <span className="text-slate-200 font-medium">List of API Discovered</span> with live searched &amp; scraped content.
+                  </td>
+                </tr>
+              ) : (
+                discoveredApiRows.map((row) => (
+                  <tr
+                    key={row.id}
+                    className="border-b border-white/[0.05] last:border-b-0 hover:bg-white/[0.02] align-top"
+                  >
+                    <td className="py-2.5 px-3 text-center font-mono text-slate-300 tabular-nums whitespace-nowrap">
+                      {row.id}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-sky-200 break-all">
+                      {row.name_of_apikey}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-slate-300 break-all">
+                      <span className="inline-flex items-center gap-1.5 min-w-0 break-all">
+                        {row.hasValue && <Lock className="w-3 h-3 text-emerald-300 shrink-0" />}
+                        <span className={row.hasValue ? 'text-emerald-200' : 'text-slate-400 text-[11px]'}>
+                          {row.api_key_value_masked || '—'}
+                        </span>
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-300 leading-relaxed">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="min-w-0">{row.description || <span className="text-slate-500">—</span>}</span>
+                        <button
+                          type="button"
+                          disabled={deletingDiscoveredId === row.id}
+                          onClick={() => void handleDeleteDiscoveredRow(row.id)}
+                          aria-label={`Remove ${row.name_of_apikey}`}
+                          className="p-1 rounded text-slate-500 hover:text-rose-300 hover:bg-rose-500/15 disabled:opacity-50 shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
       {/* Discovered LLMs List */}
       {loading ? (

@@ -173,11 +173,11 @@ export function SessionsContextPanel({
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-white/[0.08] text-slate-400 font-medium">
-                <th className="px-5 py-2.5">Session Task</th>
-                <th className="px-4 py-2.5">Agent</th>
-                <th className="px-4 py-2.5">Workflow</th>
-                <th className="px-4 py-2.5">Status</th>
-                <th className="px-5 py-2.5 text-right">Started</th>
+                <th className="px-5 py-2.5 text-center">Session Task</th>
+                <th className="px-4 py-2.5 text-center">Agent</th>
+                <th className="px-4 py-2.5 text-center">Workflow</th>
+                <th className="px-4 py-2.5 text-center">Status</th>
+                <th className="px-5 py-2.5 text-center">Started</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
@@ -471,11 +471,11 @@ export function IntegrationsA2APanel({
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-white/[0.08] text-slate-400 font-medium">
-                <th className="px-5 py-3">Connector</th>
-                <th className="px-4 py-3">Category</th>
-                <th className="px-4 py-3">MCP Endpoint</th>
-                <th className="px-4 py-3 text-right">Enabled Roles</th>
-                <th className="px-5 py-3 text-right">Daily Calls</th>
+                <th className="px-5 py-3 text-center">Connector</th>
+                <th className="px-4 py-3 text-center">Category</th>
+                <th className="px-4 py-3 text-center">MCP Endpoint</th>
+                <th className="px-4 py-3 text-center">Enabled Roles</th>
+                <th className="px-5 py-3 text-center">Daily Calls</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
@@ -785,13 +785,13 @@ export function DiagnosticsUsagePanel({
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-white/[0.08] text-slate-400 font-medium">
-                <th className="px-5 py-3">Agent</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Runs</th>
-                <th className="px-4 py-3 text-right">Pass Rate</th>
-                <th className="px-4 py-3 text-right">Latency</th>
-                <th className="px-4 py-3 text-right">Concurrency</th>
-                <th className="px-5 py-3 text-right">Diagnostic</th>
+                <th className="px-5 py-3 text-center">Agent</th>
+                <th className="px-4 py-3 text-center">Status</th>
+                <th className="px-4 py-3 text-center">Runs</th>
+                <th className="px-4 py-3 text-center">Pass Rate</th>
+                <th className="px-4 py-3 text-center">Latency</th>
+                <th className="px-4 py-3 text-center">Concurrency</th>
+                <th className="px-5 py-3 text-center">Diagnostic</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
@@ -903,9 +903,9 @@ export function StorageBackupsPanel({
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-white/[0.08] text-slate-400 font-medium">
-                <th className="px-5 py-2.5">Collection</th>
-                <th className="px-4 py-2.5">Live API Endpoint</th>
-                <th className="px-5 py-2.5 text-right">Records</th>
+                <th className="px-5 py-2.5 text-center">Collection</th>
+                <th className="px-4 py-2.5 text-center">Live API Endpoint</th>
+                <th className="px-5 py-2.5 text-center">Records</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">

@@ -432,6 +432,7 @@ export interface FreeLlmSheetRowPlan {
   no: number;
   key: string;
   value: string;
+  description?: string;
 }
 
 export interface FreeLlmSheetSyncResult {
@@ -455,6 +456,25 @@ export interface FreeLlmAgenticStep {
   detail: string;
 }
 
+export interface DiscoveredApiKeyRow {
+  id: number;
+  name_of_apikey: string;
+  api_key_value_masked: string;
+  description?: string;
+  hasValue: boolean;
+  updatedAt?: string;
+}
+
+export interface DiscoveredApisSheetConfig {
+  title: string;
+  tabName: string;
+  spreadsheetUrl: string;
+  sheetSynced?: boolean;
+  lastSheetSyncedAt?: string;
+  lastSheetSyncMessage?: string;
+  autoSyncSheet?: boolean;
+}
+
 export interface FreeLlmScanResult {
   scannedAt?: string;
   query?: string;
@@ -472,6 +492,8 @@ export interface FreeLlmScanResult {
   agenticSteps?: FreeLlmAgenticStep[];
   writeWebhookConfigured?: boolean;
   writeWebhookUrl?: string;
+  discoveredApiRows?: DiscoveredApiKeyRow[];
+  discoveredApisSheetConfig?: DiscoveredApisSheetConfig;
 }
 
 export type PersonalAccountStatus = 'Connected' | 'Not Connected';

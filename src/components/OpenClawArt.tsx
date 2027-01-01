@@ -220,6 +220,19 @@ export function KpiSparkline({
   );
 }
 
+export function resolveOperatorPhotoUrl(rawUrl?: string): string {
+  const trimmed = rawUrl?.trim() || '';
+  if (!trimmed) return '';
+  if (trimmed.startsWith('data:image/')) return trimmed;
+  const driveMatch =
+    trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) ||
+    trimmed.match(/drive\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i);
+  if (driveMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${driveMatch[1]}&sz=w512`;
+  }
+  return trimmed;
+}
+
 export function OperatorAvatar({
   name,
   photoUrl,
@@ -233,9 +246,11 @@ export function OperatorAvatar({
 }) {
   const [imgFailed, setImgFailed] = React.useState(false);
 
+  const trimmedPhoto = resolveOperatorPhotoUrl(photoUrl);
+
   React.useEffect(() => {
     setImgFailed(false);
-  }, [photoUrl]);
+  }, [trimmedPhoto]);
 
   const initials = name
     .split(' ')
@@ -244,7 +259,6 @@ export function OperatorAvatar({
     .map((part) => part[0]?.toUpperCase())
     .join('');
 
-  const trimmedPhoto = photoUrl?.trim() || '';
   const showImage = Boolean(trimmedPhoto) && !imgFailed;
 
   if (showImage) {

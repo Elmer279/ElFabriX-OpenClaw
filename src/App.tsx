@@ -1169,6 +1169,13 @@ export default function App() {
           setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
           void fetch(`/api/notifications/${id}/read`, { method: 'PATCH' }).catch(() => {});
         }}
+        onUpdateOperatorPhoto={(dataUrl) => {
+          void handleSaveSettings({ ...settings, operatorPhoto: dataUrl });
+        }}
+        onOpenAccountSettings={() => {
+          setSettingsTab('personal-account');
+          setActiveSection('settings');
+        }}
       />
 
       <div className="flex flex-1 min-h-0">

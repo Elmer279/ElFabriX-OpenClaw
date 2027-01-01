@@ -365,7 +365,7 @@ export function generateHtmlString(p: ReleasePayload): string {
     pre { background: #050d21; border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; padding: 14px; overflow-x: auto; font-size: 12px; white-space: pre-wrap; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,0.08); vertical-align: top; }
-    th { color: #94a3b8; font-weight: 600; font-size: 12px; }
+    th { color: #94a3b8; font-weight: 600; font-size: 12px; text-align: center; }
     .status { font-weight: 600; color: #38bdf8; }
   </style>
 </head>

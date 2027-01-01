@@ -6,6 +6,7 @@ import {
   FileSpreadsheet,
   Link2,
   Loader2,
+  Lock,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -350,6 +351,7 @@ export function PersonalAccountsPanel() {
   const [platformName, setPlatformName] = useState('');
   const [url, setUrl] = useState('');
   const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [sheetConfig, setSheetConfig] = useState<AccountsSheetConfig>({
     title: 'Environment OpenClaw - LLM',
     tabName: 'Account',
@@ -605,6 +607,7 @@ export function PersonalAccountsPanel() {
           platformName: trimmedPlatformName,
           url: trimmedUrl,
           username: trimmedUsername,
+          password,
           accountType: autoAccountType,
         }),
       });
@@ -619,6 +622,7 @@ export function PersonalAccountsPanel() {
       );
       setPlatformName('');
       setUsername('');
+      setPassword('');
       setUrl('');
     } catch (err) {
       setError(formatReadableError(err, 'Could not save account.'));
@@ -673,7 +677,8 @@ export function PersonalAccountsPanel() {
           <p className="text-[11.5px] text-slate-400 mt-0.5">
             Synchronized from Google Sheet{' '}
             <span className="text-slate-200 font-medium">&ldquo;{sheetConfig.title}&rdquo;</span>{' '}
-            (<span className="font-mono text-sky-300">{sheetConfig.tabName}</span>) — id | platform | Name of Platform | username | link | status.
+            (<span className="font-mono text-sky-300">{sheetConfig.tabName}</span>) —{' '}
+            <span className="font-mono text-slate-300">id | platform | name_or_description | username | password | link | status</span>.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -786,8 +791,8 @@ export function PersonalAccountsPanel() {
         </div>
       )}
 
-      <form onSubmit={handleSave} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-        <div className="md:col-span-2">
+      <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+        <div className="lg:col-span-3">
           <div className="flex items-center justify-between gap-1.5 mb-1">
             <label className="block text-xs font-medium text-slate-300">Platform</label>
             <span className="inline-flex items-center gap-1 text-[10px] font-medium text-sky-300">
@@ -804,20 +809,32 @@ export function PersonalAccountsPanel() {
           />
         </div>
 
-        <div className="md:col-span-3">
-          <label className="block text-xs font-medium text-slate-300 mb-1">Name of Platform</label>
+        <div className="lg:col-span-5">
+          <label className="block text-xs font-medium text-slate-300 mb-1">Name or description</label>
           <input
             type="text"
             maxLength={120}
             autoComplete="off"
             value={platformName}
             onChange={(e) => setPlatformName(e.target.value)}
-            placeholder="Page, group, or account name"
+            placeholder="Page, group, account name, or description"
             className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
           />
         </div>
 
-        <div className="md:col-span-2">
+        <div className="lg:col-span-4">
+          <label className="block text-xs font-medium text-slate-300 mb-1">Link</label>
+          <input
+            type="text"
+            maxLength={300}
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://github.com/username"
+            className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+          />
+        </div>
+
+        <div className="lg:col-span-5">
           <label className="block text-xs font-medium text-slate-300 mb-1">Username</label>
           <input
             type="text"
@@ -830,19 +847,20 @@ export function PersonalAccountsPanel() {
           />
         </div>
 
-        <div className="md:col-span-3">
-          <label className="block text-xs font-medium text-slate-300 mb-1">Link</label>
+        <div className="lg:col-span-4">
+          <label className="block text-xs font-medium text-slate-300 mb-1">Password</label>
           <input
-            type="text"
-            maxLength={300}
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://github.com/username"
-            className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+            type="password"
+            maxLength={256}
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Optional (stored hashed only)"
+            className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
           />
         </div>
 
-        <div className="md:col-span-2 flex flex-col gap-1 justify-end">
+        <div className="lg:col-span-3 flex flex-col gap-1 justify-end">
           <span className="inline-flex items-center justify-end gap-1 text-[10px] font-medium text-emerald-300">
             <ShieldCheck className="w-2.5 h-2.5" />
             Auto-verified
@@ -863,21 +881,22 @@ export function PersonalAccountsPanel() {
       </form>
 
       <div className="overflow-x-auto rounded-xl border border-white/[0.08] bg-[#061229]/70">
-        <table className="w-full text-left border-collapse min-w-[780px]">
+        <table className="w-full text-left border-collapse min-w-[920px]">
           <thead>
-            <tr className="border-b border-white/[0.08] bg-[#071633] text-[11px] font-semibold tracking-wider text-slate-300">
-              <th className="py-2.5 px-3.5 w-14">id</th>
-              <th className="py-2.5 px-3.5">platform</th>
-              <th className="py-2.5 px-3.5">Name of Platform</th>
-              <th className="py-2.5 px-3.5">username</th>
-              <th className="py-2.5 px-3.5">link</th>
-              <th className="py-2.5 px-3.5 text-right w-52">status</th>
+            <tr className="border-b border-white/[0.08] bg-[#071633] text-[11px] font-semibold tracking-wider text-slate-300 text-center">
+              <th className="py-2.5 px-3.5 w-14 text-center">id</th>
+              <th className="py-2.5 px-3.5 text-center">platform</th>
+              <th className="py-2.5 px-3.5 text-center">name_or_description</th>
+              <th className="py-2.5 px-3.5 text-center">username</th>
+              <th className="py-2.5 px-3.5 w-32 text-center">password</th>
+              <th className="py-2.5 px-3.5 text-center">link</th>
+              <th className="py-2.5 px-3.5 text-center w-52">status</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-white/[0.06] text-xs">
             {loading ? (
               <tr>
-                <td colSpan={6} className="py-6 px-4 text-center text-slate-400">
+                <td colSpan={7} className="py-6 px-4 text-center text-slate-400">
                   <span className="inline-flex items-center gap-2">
                     <Loader2 className="w-4 h-4 animate-spin text-sky-300" />
                     Loading saved accounts…
@@ -886,8 +905,8 @@ export function PersonalAccountsPanel() {
               </tr>
             ) : accounts.length === 0 ? (
               <tr>
-                <td colSpan={6} className="py-6 px-4 text-center text-slate-400">
-                  No accounts added yet. Enter a <span className="text-slate-200 font-medium">Name of Platform</span>, <span className="text-slate-200 font-medium">username</span>, or <span className="text-slate-200 font-medium">link</span> above and click <span className="text-sky-300 font-semibold">Add</span>.
+                <td colSpan={7} className="py-6 px-4 text-center text-slate-400">
+                  No accounts added yet. Enter a <span className="text-slate-200 font-medium">name_or_description</span>, <span className="text-slate-200 font-medium">username</span>, or <span className="text-slate-200 font-medium">link</span> above and click <span className="text-sky-300 font-semibold">Add</span>.
                 </td>
               </tr>
             ) : (
@@ -913,6 +932,19 @@ export function PersonalAccountsPanel() {
                     </td>
                     <td className="py-3 px-3.5 text-slate-200 max-w-[200px] truncate" title={acc.username || ''}>
                       {acc.username || <span className="text-slate-500">—</span>}
+                    </td>
+                    <td className="py-3 px-3.5 whitespace-nowrap">
+                      {acc.hasPassword ? (
+                        <span
+                          className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-300"
+                          title="Password set (masked — never stored or shown in plaintext)"
+                        >
+                          <Lock className="w-3 h-3 text-emerald-300 shrink-0" />
+                          <span>••••••••</span>
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
                     </td>
                     <td className="py-3 px-3.5 max-w-[250px]">
                       {href ? (

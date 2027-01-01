@@ -441,18 +441,18 @@ export function AgentRegistryView({
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-white/[0.08] text-slate-400 font-medium">
-                <th className="px-5 py-3">Agent</th>
-                <th className="px-4 py-3">Role</th>
-                <th className="px-4 py-3">OpenClaw Profile</th>
-                <th className="px-4 py-3">Model</th>
-                <th className="px-4 py-3">API Integrations</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Synced Load</th>
-                <th className="px-4 py-3 text-right">Concurrency</th>
-                <th className="px-4 py-3 text-right">Runs</th>
-                <th className="px-4 py-3 text-right">Pass Rate</th>
-                <th className="px-4 py-3 text-right">Latency</th>
-                <th className="px-5 py-3 text-right">Actions</th>
+                <th className="px-5 py-3 text-center">Agent</th>
+                <th className="px-4 py-3 text-center">Role</th>
+                <th className="px-4 py-3 text-center">OpenClaw Profile</th>
+                <th className="px-4 py-3 text-center">Model</th>
+                <th className="px-4 py-3 text-center">API Integrations</th>
+                <th className="px-4 py-3 text-center">Status</th>
+                <th className="px-4 py-3 text-center">Synced Load</th>
+                <th className="px-4 py-3 text-center">Concurrency</th>
+                <th className="px-4 py-3 text-center">Runs</th>
+                <th className="px-4 py-3 text-center">Pass Rate</th>
+                <th className="px-4 py-3 text-center">Latency</th>
+                <th className="px-5 py-3 text-center">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
@@ -1065,13 +1065,13 @@ export function TaskQueueView({
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-white/[0.08] text-slate-400 font-medium">
-                <th className="px-5 py-3">Task</th>
-                <th className="px-4 py-3">Agent</th>
-                <th className="px-4 py-3">Priority</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Duration</th>
-                <th className="px-4 py-3 text-right">Created</th>
-                <th className="px-5 py-3 text-right">Controls</th>
+                <th className="px-5 py-3 text-center">Task</th>
+                <th className="px-4 py-3 text-center">Agent</th>
+                <th className="px-4 py-3 text-center">Priority</th>
+                <th className="px-4 py-3 text-center">Status</th>
+                <th className="px-4 py-3 text-center">Duration</th>
+                <th className="px-4 py-3 text-center">Created</th>
+                <th className="px-5 py-3 text-center">Controls</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
@@ -1197,13 +1197,13 @@ export function ModelRoutingView({
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-white/[0.08] text-slate-400 font-medium">
-                <th className="px-5 py-3">Workload</th>
-                <th className="px-4 py-3">Primary Model</th>
-                <th className="px-4 py-3">Fallback</th>
-                <th className="px-4 py-3 text-right">Max Latency</th>
-                <th className="px-4 py-3 text-right">Cost / 1M</th>
-                <th className="px-4 py-3 text-right">Traffic</th>
-                <th className="px-5 py-3 text-right">Auto-Fallback</th>
+                <th className="px-5 py-3 text-center">Workload</th>
+                <th className="px-4 py-3 text-center">Primary Model</th>
+                <th className="px-4 py-3 text-center">Fallback</th>
+                <th className="px-4 py-3 text-center">Max Latency</th>
+                <th className="px-4 py-3 text-center">Cost / 1M</th>
+                <th className="px-4 py-3 text-center">Traffic</th>
+                <th className="px-5 py-3 text-center">Auto-Fallback</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
@@ -1472,14 +1472,14 @@ export function EvaluationsView({ evals }: { evals: EvaluationMetric[] }) {
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-white/[0.08] text-slate-400 font-medium">
-                <th className="px-5 py-3">Suite</th>
-                <th className="px-4 py-3">Agent</th>
-                <th className="px-4 py-3 text-right">Baseline</th>
-                <th className="px-4 py-3 text-right">Current</th>
-                <th className="px-4 py-3 text-right">Delta</th>
-                <th className="px-4 py-3 text-right">Cases Passed</th>
-                <th className="px-4 py-3 text-right">Last Run</th>
-                <th className="px-5 py-3 text-right">Action</th>
+                <th className="px-5 py-3 text-center">Suite</th>
+                <th className="px-4 py-3 text-center">Agent</th>
+                <th className="px-4 py-3 text-center">Baseline</th>
+                <th className="px-4 py-3 text-center">Current</th>
+                <th className="px-4 py-3 text-center">Delta</th>
+                <th className="px-4 py-3 text-center">Cases Passed</th>
+                <th className="px-4 py-3 text-center">Last Run</th>
+                <th className="px-5 py-3 text-center">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
@@ -1741,9 +1741,9 @@ export function MemoryToolsView({
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-white/[0.08] text-slate-400 font-medium">
-                <th className="px-5 py-3">Tool Connector</th>
-                <th className="px-4 py-3 text-right">Daily Calls</th>
-                <th className="px-4 py-3 text-right">Scope</th>
+                <th className="px-5 py-3 text-center">Tool Connector</th>
+                <th className="px-4 py-3 text-center">Daily Calls</th>
+                <th className="px-4 py-3 text-center">Scope</th>
                 {ALL_ROLES.map((role) => (
                   <th key={role} className="px-3 py-3 text-center whitespace-nowrap">
                     {role === 'Orchestrator' ? 'Orch.' : role}
@@ -1857,10 +1857,10 @@ export function AuditLogsView({
         <table className="w-full text-left text-xs">
           <thead>
             <tr className="border-b border-white/[0.08] text-slate-400 font-medium">
-              <th className="px-5 py-3">Event</th>
-              <th className="px-4 py-3">Details</th>
-              <th className="px-4 py-3">Actor</th>
-              <th className="px-5 py-3 text-right">Time</th>
+              <th className="px-5 py-3 text-center">Event</th>
+              <th className="px-4 py-3 text-center">Details</th>
+              <th className="px-4 py-3 text-center">Actor</th>
+              <th className="px-5 py-3 text-center">Time</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-white/[0.06]">
@@ -1951,7 +1951,7 @@ export function SettingsView({
     title: 'Environment OpenClaw - LLM',
     tabName: 'ElFabriX Operator Profile & Government IDs',
     spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/15NXKc87QVE-kXrPnx4UX-jlU-xU7n_YNOUGLgM6yUSg/edit',
-    supabaseTable: 'operator_profile',
+    supabaseTable: 'ElFabriX Operator Profile & Government IDs',
     sheetSynced: false,
     autoSyncSheet: true,
     supabaseSynced: false,
@@ -2099,7 +2099,7 @@ export function SettingsView({
     } catch {
       setProfileSyncNotice({
         tone: 'info',
-        message: 'Select and copy the SQL snippet below to create public.operator_profile in Supabase.',
+        message: 'Select and copy the SQL snippet below to create public."ElFabriX Operator Profile & Government IDs" in Supabase.',
       });
     }
   };
@@ -2214,7 +2214,7 @@ export function SettingsView({
 
             <div className="space-y-4 pt-4 border-t border-white/[0.08]">
               <div>
-                <p className="text-sm font-semibold text-white">LLM Provider Discovery Agent</p>
+                <p className="text-sm font-semibold text-white">Free LLM Provider API and Free API Discovery Agent</p>
                 <p className="text-[11.5px] text-slate-400 mt-1">Maintain approved provider/model inventories and local endpoints. New remote providers remain pending approval.</p>
               </div>
               {[
@@ -2455,7 +2455,7 @@ export function SettingsView({
                 <div className="rounded-xl bg-[#050e21] border border-sky-400/25 p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold text-sky-200">
-                      Supabase SQL Setup (<span className="font-mono">public.operator_profile</span>)
+                      Supabase SQL Setup (<span className="font-mono">public.&quot;ElFabriX Operator Profile &amp; Government IDs&quot;</span>)
                     </span>
                     <button
                       type="button"
@@ -2473,11 +2473,21 @@ export function SettingsView({
               )}
             </div>
 
-            {/* 1. Workspace & Personal Information */}
-            <div className="space-y-3">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-sky-300/90 border-b border-white/[0.08] pb-1.5">
-                1. Personal &amp; Contact Information
-              </h3>
+            {/* 1. Personal & Contact Information (id omitted from display) */}
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-1.5">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-sky-300/90">
+                  1. Personal &amp; Contact Information
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowGovIds((prev) => !prev)}
+                  className="inline-flex items-center gap-1 text-[11px] text-slate-300 hover:text-white transition-colors"
+                >
+                  {showGovIds ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  <span>{showGovIds ? 'Hide IDs' : 'Show IDs'}</span>
+                </button>
+              </div>
               <OperatorPhotoCard
                 operatorName={draft.operatorName}
                 operatorRole={draft.operatorRole}
@@ -2487,7 +2497,7 @@ export function SettingsView({
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Workspace Name</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">workspace_name</label>
                   <input
                     type="text"
                     value={draft.workspaceName}
@@ -2496,7 +2506,7 @@ export function SettingsView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Operator Name</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">operator_name</label>
                   <input
                     type="text"
                     value={draft.operatorName}
@@ -2505,7 +2515,7 @@ export function SettingsView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Operator Role</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">operator_role</label>
                   <input
                     type="text"
                     value={draft.operatorRole}
@@ -2514,7 +2524,7 @@ export function SettingsView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Date of Birth</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">date_of_birth</label>
                   <input
                     type="date"
                     value={draft.operatorDateOfBirth || ''}
@@ -2523,7 +2533,7 @@ export function SettingsView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Email</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">email</label>
                   <input
                     type="email"
                     maxLength={160}
@@ -2534,7 +2544,7 @@ export function SettingsView({
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Cellphone Number</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">cellphone_number</label>
                   <input
                     type="tel"
                     maxLength={40}
@@ -2545,7 +2555,7 @@ export function SettingsView({
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Address</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">address</label>
                   <input
                     type="text"
                     maxLength={400}
@@ -2555,17 +2565,8 @@ export function SettingsView({
                     className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
                   />
                 </div>
-              </div>
-            </div>
-
-            {/* 2. Employment Information */}
-            <div className="space-y-3">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-sky-300/90 border-b border-white/[0.08] pb-1.5">
-                2. Employment Information
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Position</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">position</label>
                   <input
                     type="text"
                     maxLength={120}
@@ -2576,7 +2577,7 @@ export function SettingsView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">DepEd Employee Number</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">deped_employee_number</label>
                   <input
                     type="text"
                     maxLength={64}
@@ -2589,7 +2590,7 @@ export function SettingsView({
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Employer</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">employer</label>
                   <input
                     type="text"
                     maxLength={200}
@@ -2600,7 +2601,7 @@ export function SettingsView({
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Employer Address</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">employer_address</label>
                   <input
                     type="text"
                     maxLength={400}
@@ -2610,27 +2611,8 @@ export function SettingsView({
                     className="w-full px-3 py-2 rounded-lg bg-[#07122a] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
                   />
                 </div>
-              </div>
-            </div>
-
-            {/* 3. Government & Statutory IDs */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-1.5">
-                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-sky-300/90">
-                  3. Government &amp; Statutory IDs
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowGovIds((prev) => !prev)}
-                  className="inline-flex items-center gap-1 text-[11px] text-slate-300 hover:text-white transition-colors"
-                >
-                  {showGovIds ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  <span>{showGovIds ? 'Hide IDs' : 'Show IDs'}</span>
-                </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">TIN No.</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">tin_no</label>
                   <input
                     type={showGovIds ? 'text' : 'password'}
                     autoComplete="off"
@@ -2642,7 +2624,7 @@ export function SettingsView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">SSS No.</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">sss_no</label>
                   <input
                     type={showGovIds ? 'text' : 'password'}
                     autoComplete="off"
@@ -2654,7 +2636,7 @@ export function SettingsView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">GSIS No.</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">gsis_no</label>
                   <input
                     type={showGovIds ? 'text' : 'password'}
                     autoComplete="off"
@@ -2666,7 +2648,7 @@ export function SettingsView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">UMID No.</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">umid_no</label>
                   <input
                     type={showGovIds ? 'text' : 'password'}
                     autoComplete="off"
@@ -2678,7 +2660,7 @@ export function SettingsView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">PhilHealth No.</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">philhealth_no</label>
                   <input
                     type={showGovIds ? 'text' : 'password'}
                     autoComplete="off"
@@ -2690,7 +2672,7 @@ export function SettingsView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Pag-IBIG No.</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">pagibig_no</label>
                   <input
                     type={showGovIds ? 'text' : 'password'}
                     autoComplete="off"

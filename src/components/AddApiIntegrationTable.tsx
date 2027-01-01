@@ -291,17 +291,37 @@ export function AddApiIntegrationTable({ onClose, onSaved }: AddApiIntegrationTa
       const text = await file.text();
       const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
       const byNo = new Map<number, EditableEnvRow>();
+      let idIdx = 0;
+      let keyIdx = 1;
+      let valIdx = 2;
+      let checkedHeader = false;
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i].trim();
         if (!line) continue;
         const cols = parseCsvLine(line);
-        const col0 = (cols[0] || '').trim();
-        if (/^no\.?$/i.test(col0)) continue;
+        if (!checkedHeader) {
+          const normalized = cols.map((c) => c.trim().toLowerCase().replace(/\s+/g, '_'));
+          const foundId = normalized.findIndex((h) => h === 'id' || h === 'no' || h === 'no.');
+          const foundKey = normalized.findIndex(
+            (h) => h === 'name_of_apikey' || h === 'name_of_api_key' || h === 'key'
+          );
+          const foundVal = normalized.findIndex(
+            (h) => h === 'api_key_value' || h === 'value'
+          );
+          checkedHeader = true;
+          if (foundId !== -1 || foundKey !== -1 || foundVal !== -1) {
+            if (foundId !== -1) idIdx = foundId;
+            if (foundKey !== -1) keyIdx = foundKey;
+            if (foundVal !== -1) valIdx = foundVal;
+            continue;
+          }
+        }
+        const col0 = (cols[idIdx] || '').trim();
         const noMatch = col0.match(/(\d+)/);
         const no = noMatch ? Number(noMatch[1]) : NaN;
         if (!Number.isInteger(no) || no < 1 || no > 1000) continue;
-        const key = (cols[1] || '').trim().toUpperCase().replace(/[^A-Z0-9_]/g, '');
-        const value = (cols[2] || '').trim();
+        const key = (cols[keyIdx] || '').trim().toUpperCase().replace(/[^A-Z0-9_]/g, '');
+        const value = (cols[valIdx] || '').trim();
         if (!key && !value && byNo.size >= 20) continue;
         byNo.set(no, {
           no,
@@ -313,7 +333,7 @@ export function AddApiIntegrationTable({ onClose, onSaved }: AddApiIntegrationTa
       }
       const parsed = Array.from(byNo.values()).sort((a, b) => a.no - b.no);
       if (parsed.length === 0) {
-        setError('No valid No., Key, Value rows were found in that CSV file.');
+        setError('No valid id, name_of_apikey, api_key_value rows were found in that CSV file.');
         return;
       }
       setRows((prev) => {
@@ -341,7 +361,7 @@ export function AddApiIntegrationTable({ onClose, onSaved }: AddApiIntegrationTa
   };
 
   const handleExportTemplateCsv = () => {
-    const header = 'No.,Key,Value';
+    const header = 'id,name_of_apikey,api_key_value';
     const body = rows.map((r) => `${r.no},${r.key},${r.hasSavedValue ? r.valueMasked : ''}`).join('\n');
     const blob = new Blob([`${header}\n${body}\n`], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -465,7 +485,7 @@ export function AddApiIntegrationTable({ onClose, onSaved }: AddApiIntegrationTa
             </span>
           </div>
           <p className="text-[11px] text-slate-400">
-            Table structure (<span className="font-mono text-slate-300">No. | Key | Value</span>) synchronized with Google Sheet{' '}
+            Table structure (<span className="font-mono text-slate-300">id | name_of_apikey | api_key_value</span>) synchronized with Google Sheet{' '}
             <span className="text-slate-200 font-medium">&ldquo;{sheetConfig.title}&rdquo;</span> and automatically saved to Supabase on{' '}
             <span className="text-sky-300 font-medium">Add &amp; Save</span>.
           </p>
@@ -619,7 +639,7 @@ export function AddApiIntegrationTable({ onClose, onSaved }: AddApiIntegrationTa
         </div>
       )}
 
-      {/* No. | Key | Value Table */}
+      {/* id | name_of_apikey | api_key_value Table */}
       <div className="rounded-xl border border-white/10 overflow-hidden bg-[#050c1d]">
         {loading ? (
           <div className="py-8 flex items-center justify-center gap-2 text-xs text-slate-400">
@@ -632,13 +652,13 @@ export function AddApiIntegrationTable({ onClose, onSaved }: AddApiIntegrationTa
               <thead className="sticky top-0 z-10 bg-[#154539] text-white text-xs font-semibold">
                 <tr>
                   <th className="w-16 px-3 py-2.5 border-b border-r border-white/15 text-center">
-                    No.
+                    id
                   </th>
-                  <th className="min-w-[200px] w-[36%] px-3 py-2.5 border-b border-r border-white/15">
-                    Key
+                  <th className="min-w-[200px] w-[36%] px-3 py-2.5 border-b border-r border-white/15 text-center">
+                    name_of_apikey
                   </th>
-                  <th className="min-w-[240px] px-3 py-2.5 border-b border-r border-white/15">
-                    Value
+                  <th className="min-w-[240px] px-3 py-2.5 border-b border-r border-white/15 text-center">
+                    api_key_value
                   </th>
                   <th className="w-12 px-2 py-2.5 border-b border-white/15 text-center" aria-label="Row actions" />
                 </tr>

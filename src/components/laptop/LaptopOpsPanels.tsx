@@ -467,13 +467,13 @@ export function LaptopProcessesPanel({
           <table className="w-full text-left text-xs">
             <thead className={light ? 'text-slate-600 border-b border-slate-200' : 'text-slate-400 border-b border-white/10'}>
               <tr>
-                <th className="py-2.5 px-3">PID</th>
-                <th className="py-2.5 px-3">Process</th>
-                <th className="py-2.5 px-3">CPU %</th>
-                <th className="py-2.5 px-3">RAM (MB)</th>
-                <th className="py-2.5 px-3">RAM %</th>
-                <th className="py-2.5 px-3">Status</th>
-                <th className="py-2.5 px-3 text-right">Action</th>
+                <th className="py-2.5 px-3 text-center">PID</th>
+                <th className="py-2.5 px-3 text-center">Process</th>
+                <th className="py-2.5 px-3 text-center">CPU %</th>
+                <th className="py-2.5 px-3 text-center">RAM (MB)</th>
+                <th className="py-2.5 px-3 text-center">RAM %</th>
+                <th className="py-2.5 px-3 text-center">Status</th>
+                <th className="py-2.5 px-3 text-center">Action</th>
               </tr>
             </thead>
             <tbody className={`divide-y ${light ? 'divide-slate-100' : 'divide-white/[0.06]'}`}>

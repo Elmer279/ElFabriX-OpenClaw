@@ -39,6 +39,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Center-align all table column header titles across the entire dashboard */
+table thead th,
+table th {
+  text-align: center;
+}
+
 /* Custom subtle dark scrollbar */
 ::-webkit-scrollbar {
   width: 7px;
