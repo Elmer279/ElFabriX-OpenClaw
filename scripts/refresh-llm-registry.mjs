@@ -24,25 +24,78 @@ function endpoint(base, suffix) { return `${base.replace(/\/+$/, '')}${suffix}`;
 function redact(value) { return String(value).replace(/Bearer\s+[^\s"']+/gi, 'Bearer [REDACTED]'); }
 function log(value) { if (!json) console.log(redact(value)); }
 
+function firstEnv(...names) {
+  for (const name of names) {
+    const val = env(name);
+    if (val && !val.startsWith('PENDING_KEY')) return val;
+  }
+  return null;
+}
+
 function configuredRemoteProviders() {
   const items = [
-    ['Free LLM API', env('FREE_LLM_API_BASE_URL') || 'https://api.freellmapi.com/v1', env('FREELLMAPI_KEY') || env('FREE_LLM_API_KEY') || env('FREELLMAPI_API_KEY')],
-    ['Groq', 'https://api.groq.com/openai/v1', env('GROQ_API_KEY')],
-    ['Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai', env('GEMINI_API_KEY')],
-    ['Mistral', 'https://api.mistral.ai/v1', env('MISTRAL_API_KEY')],
-    ['OpenRouter', 'https://openrouter.ai/api/v1', env('OPENROUTER_API_KEY')],
+    {
+      name: 'Free LLM API',
+      baseUrl: env('FREE_LLM_API_BASE_URL') || 'https://api.freellmapi.com/v1',
+      apiKey: firstEnv('FREELLMAPI_KEY', 'FREE_LLM_API_KEY', 'FREELLMAPI_API_KEY'),
+      authScheme: 'bearer',
+    },
+    {
+      name: 'Groq',
+      baseUrl: 'https://api.groq.com/openai/v1',
+      apiKey: firstEnv('GROQ_API_KEY', 'GROQ_API_KEY1'),
+      authScheme: 'bearer',
+    },
+    {
+      name: 'Gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      apiKey: firstEnv('GEMINI_API_KEY', 'GEMINI_API_KEY1', 'GEMINI_API_KEY2', 'GEMINI_API_KEY3'),
+      authScheme: 'bearer',
+    },
+    {
+      name: 'Cohere',
+      baseUrl: 'https://api.cohere.com/v1',
+      apiKey: firstEnv('COHERE_API_KEY', 'COHERE_API_KEY1'),
+      authScheme: 'bearer',
+    },
+    {
+      name: 'NVIDIA NIM',
+      baseUrl: 'https://integrate.api.nvidia.com/v1',
+      apiKey: firstEnv('NVIDIA_NIM_API_KEY', 'NVDIA_NIM_API_KEY', 'NVIDIA_API_KEY'),
+      authScheme: 'bearer',
+    },
+    {
+      name: 'Mistral',
+      baseUrl: 'https://api.mistral.ai/v1',
+      apiKey: firstEnv('MISTRAL_API_KEY', 'MISTRAL_API_KEY1'),
+      authScheme: 'bearer',
+    },
+    {
+      name: 'OpenRouter',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: firstEnv('OPENROUTER_API_KEY', 'OPENROUTER_API_KEY1'),
+      authScheme: 'bearer',
+    },
   ];
-  return items.filter(([, , key]) => key).map(([name, baseUrl]) => ({ name, baseUrl, local: false, status: 'configured' }));
+  return items
+    .filter((item) => item.apiKey)
+    .map((item) => ({
+      name: item.name,
+      baseUrl: item.baseUrl,
+      apiKey: item.apiKey,
+      local: false,
+      status: 'configured',
+    }));
 }
 
 function localCandidates() {
   return [
-    ['Ollama', 'http://127.0.0.1:11434', 'local'],
-    ['LM Studio', 'http://127.0.0.1:1234', 'local'],
-    ['LocalAI/llama.cpp', 'http://127.0.0.1:8080', 'local'],
-    ['Jan', 'http://127.0.0.1:1337', 'local'],
-    ['vLLM', 'http://127.0.0.1:8000', 'local'],
-  ].map(([name, baseUrl, local]) => ({ name, baseUrl, local, status: 'candidate' }));
+    ['Ollama', 'http://127.0.0.1:11434', true],
+    ['LM Studio', 'http://127.0.0.1:1234', true],
+    ['LocalAI/llama.cpp', 'http://127.0.0.1:8080', true],
+    ['Jan', 'http://127.0.0.1:1337', true],
+    ['vLLM', 'http://127.0.0.1:8000', true],
+  ].map(([name, baseUrl, local]) => ({ name, baseUrl, apiKey: null, local, status: 'candidate' }));
 }
 
 async function fetchJson(url, key = null) {
@@ -86,7 +139,10 @@ async function main() {
   const candidates = [...configuredRemoteProviders(), ...localCandidates()];
   const current = [];
   for (const candidate of candidates) {
-    const result = await fetchJson(endpoint(candidate.baseUrl, '/models'), candidate.local ? null : env(`${candidate.name.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_API_KEY`));
+    const probeUrl = candidate.name === 'Ollama'
+      ? endpoint(candidate.baseUrl, '/api/tags')
+      : endpoint(candidate.baseUrl, '/models');
+    const result = await fetchJson(probeUrl, candidate.local ? null : candidate.apiKey);
     const models = result.ok ? modelIds(result.body) : [];
     current.push({
       name: candidate.name,

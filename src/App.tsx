@@ -33,6 +33,7 @@ import { ElFabriXLaptopManagerView } from './components/ElFabriXLaptopManagerVie
 import { AppProjectApplicationView } from './components/AppProjectApplicationView';
 import { WebAppProjectApplicationView } from './components/WebAppProjectApplicationView';
 import { ProjectApplicationsView } from './components/ProjectApplicationsView';
+import { DataSphereView } from './components/DataSphereView';
 import { PortfolioAppView } from './components/PortfolioAppView';
 import { PlatformArchitectureView } from './components/PlatformArchitectureView';
 import { LiveActivityView } from './components/commandCenter/LiveActivityView';
@@ -1083,6 +1084,7 @@ export default function App() {
   ).length;
 
   const isFullPageWorkspace =
+    activeSection === 'alstein' ||
     activeSection === 'internal-chat' ||
     activeSection === 'calendar' ||
     activeSection === 'notes' ||
@@ -1112,11 +1114,13 @@ export default function App() {
           <InternalChatWorkspaceView
             initialTab={
               internalChatTabOverride ??
-              (activeSection === 'calendar'
-                ? 'calendar'
-                : activeSection === 'notes'
-                  ? 'notes'
-                  : 'chat')
+              (activeSection === 'alstein'
+                ? 'alstein'
+                : activeSection === 'calendar'
+                  ? 'calendar'
+                  : activeSection === 'notes'
+                    ? 'notes'
+                    : 'chat')
             }
             operatorName={settings.operatorName}
             onBack={() => {
@@ -1450,6 +1454,15 @@ export default function App() {
                 );
               })()}
 
+            {activeSection === 'datasphere' && (
+              <DataSphereView
+                onOpenApiIntegrations={() => {
+                  setSettingsTab('api-settings');
+                  setActiveSection('settings');
+                }}
+              />
+            )}
+
             {activeSection === 'workflows' && (
               <WorkflowsView
                 workflows={workflows}
@@ -1603,6 +1616,10 @@ export default function App() {
         onOpenTelegramChat={() => {
           setInternalChatTabOverride('telegram');
           setActiveSection('internal-chat');
+        }}
+        onOpenAlsteinChat={() => {
+          setInternalChatTabOverride('alstein');
+          setActiveSection('alstein');
         }}
       />
 

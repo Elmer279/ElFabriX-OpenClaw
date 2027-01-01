@@ -10,6 +10,7 @@ import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import dotenv from 'dotenv';
 import { registerLaptopManagerRoutes } from './server/laptopManagerRoutes';
+import { registerDataSphereRoutes } from './server/dataSphereRoutes';
 import { GoogleGenAI } from '@google/genai';
 import {
   INITIAL_ACTIVITY,
@@ -769,6 +770,70 @@ async function startServer() {
       key = resolveGeminiApiKey(preferSecondary);
     }
     return key;
+  };
+
+  const resolveNamedSecret = (names: string[]): string => {
+    for (const rawName of names) {
+      const envVal = process.env[rawName]?.trim() || '';
+      if (envVal && !envVal.startsWith('PENDING_KEY')) return envVal;
+    }
+    const normalizedTargets = new Set(names.map((n) => normalizeSecretKey(n)));
+    const matchedRows = state.envRows
+      .filter((row) => normalizedTargets.has(normalizeSecretKey(row.key || '')))
+      .sort((a, b) => Number(Boolean(b.connected)) - Number(Boolean(a.connected)) || a.no - b.no);
+    for (const row of matchedRows) {
+      const candidate = runtimeEnvRowValues.get(row.no)?.trim() || '';
+      if (candidate && !candidate.startsWith('PENDING_KEY')) return candidate;
+    }
+    return '';
+  };
+
+  const ensureNamedSecret = async (names: string[]): Promise<string> => {
+    let val = resolveNamedSecret(names);
+    if (!val && runtimeEnvRowValues.size === 0 && hydrateEnvRowsIfCold) {
+      await hydrateEnvRowsIfCold();
+      val = resolveNamedSecret(names);
+    }
+    return val;
+  };
+
+  const buildProviderRegistryChildEnv = (): NodeJS.ProcessEnv => {
+    const childEnv: NodeJS.ProcessEnv = { ...process.env };
+    const mappings: Array<[string, string[]]> = [
+      ['FREELLMAPI_KEY', ['FREELLMAPI_KEY', 'FREE_LLM_API_KEY', 'FREELLMAPI_API_KEY']],
+      ['GROQ_API_KEY', ['GROQ_API_KEY', 'GROQ_API_KEY1']],
+      ['GEMINI_API_KEY', ['GEMINI_API_KEY', 'GEMINI_API_KEY1', 'GEMINI_API_KEY2', 'GEMINI_API_KEY3']],
+      ['COHERE_API_KEY', ['COHERE_API_KEY', 'COHERE_API_KEY1']],
+      ['NVIDIA_NIM_API_KEY', ['NVIDIA_NIM_API_KEY', 'NVDIA_NIM_API_KEY', 'NVIDIA_API_KEY']],
+      ['MISTRAL_API_KEY', ['MISTRAL_API_KEY', 'MISTRAL_API_KEY1']],
+      ['OPENROUTER_API_KEY', ['OPENROUTER_API_KEY', 'OPENROUTER_API_KEY1']],
+    ];
+    for (const [targetEnv, aliases] of mappings) {
+      if (!childEnv[targetEnv]?.trim()) {
+        const resolved = resolveNamedSecret(aliases);
+        if (resolved) childEnv[targetEnv] = resolved;
+      }
+    }
+    return childEnv;
+  };
+
+  const runProviderRegistryRefresh = async () => {
+    if (runtimeEnvRowValues.size === 0 && hydrateEnvRowsIfCold) {
+      await hydrateEnvRowsIfCold().catch(() => null);
+    }
+    const script = path.resolve(__dirname, 'scripts/refresh-llm-registry.mjs');
+    const { stdout, stderr } = await execFileAsync(process.execPath, [script], {
+      cwd: __dirname,
+      timeout: 90000,
+      env: buildProviderRegistryChildEnv(),
+    });
+    let registry: any = { providers: [], updatedAt: new Date().toISOString(), changes: [] };
+    try {
+      if (fs.existsSync(REGISTRY_FILE)) registry = JSON.parse(fs.readFileSync(REGISTRY_FILE, 'utf-8'));
+    } catch {
+      /* use fallback */
+    }
+    return { registry, stdout, stderr };
   };
 
   const GEMINI_MISSING_ERROR =
@@ -4064,19 +4129,41 @@ YOUR MANDATORY COMPLIANCE RULES (Structure & Content Style Compliance):
   app.get('/api/provider-discovery/status', (_req: Request, res: Response) => {
     let registry: any = { providers: [], updatedAt: null, changes: [] };
     try { if (fs.existsSync(REGISTRY_FILE)) registry = JSON.parse(fs.readFileSync(REGISTRY_FILE, 'utf-8')); } catch { /* report empty registry */ }
-    res.json({ settings: { enabled: state.settings.providerDiscoveryEnabled, autoRefresh: state.settings.providerDiscoveryAutoRefresh, intervalMinutes: state.settings.providerDiscoveryIntervalMinutes, approvalRequired: state.settings.providerDiscoveryApprovalRequired, routingProvider: state.settings.defaultProvider }, ...registry });
+    const providers = Array.isArray(registry.providers) ? registry.providers : [];
+    const availableCount = providers.filter((p: any) => p?.status === 'available').length;
+    res.json({
+      settings: {
+        enabled: state.settings.providerDiscoveryEnabled,
+        autoRefresh: state.settings.providerDiscoveryAutoRefresh,
+        intervalMinutes: state.settings.providerDiscoveryIntervalMinutes,
+        approvalRequired: state.settings.providerDiscoveryApprovalRequired,
+        routingProvider: state.settings.defaultProvider,
+      },
+      ...registry,
+      providers,
+      availableCount,
+      discoveryCount: state.freeLlmDiscoveries.length,
+      discoveredApiCount: state.discoveredApiRows.length,
+    });
   });
 
   app.post('/api/provider-discovery/refresh', async (_req: Request, res: Response) => {
     if (!state.settings.providerDiscoveryEnabled) { res.status(409).json({ error: 'Provider discovery is disabled' }); return; }
     try {
-      const script = path.resolve(__dirname, 'scripts/refresh-llm-registry.mjs');
-      const { stdout, stderr } = await execFileAsync(process.execPath, [script], { cwd: __dirname, timeout: 90000, env: process.env });
-      let registry: any = { providers: [], updatedAt: new Date().toISOString(), changes: [] };
-      try { if (fs.existsSync(REGISTRY_FILE)) registry = JSON.parse(fs.readFileSync(REGISTRY_FILE, 'utf-8')); } catch { /* use fallback */ }
-      logActivity('Provider inventory refreshed', `${registry.providers?.length ?? 0} providers checked`, 'route', 'Provider Discovery');
+      const { registry, stdout, stderr } = await runProviderRegistryRefresh();
+      const providers = Array.isArray(registry.providers) ? registry.providers : [];
+      const availableCount = providers.filter((p: any) => p?.status === 'available').length;
+      logActivity('Provider inventory refreshed', `${providers.length} providers checked (${availableCount} live)`, 'route', 'Provider Discovery');
       persistState();
-      res.json({ ...registry, output: stdout, warnings: stderr });
+      res.json({
+        ...registry,
+        providers,
+        availableCount,
+        discoveryCount: state.freeLlmDiscoveries.length,
+        discoveredApiCount: state.discoveredApiRows.length,
+        output: stdout,
+        warnings: stderr,
+      });
     } catch (err: any) {
       res.status(502).json({ error: 'Provider refresh failed', detail: err?.stderr || err?.message || 'Unknown refresh error' });
     }
@@ -5303,9 +5390,16 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     /^(?:https:\/\/github\.com\/[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+(?:\.git)?|git@github\.com:[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+(?:\.git)?)$/;
 
   app.get('/api/webapps/integrations/status', async (_req: Request, res: Response) => {
-    const githubToken = process.env.GITHUB_TOKEN?.trim() || '';
-    const hostingerToken = process.env.HOSTINGER_API_TOKEN?.trim() || '';
+    const githubToken = await ensureNamedSecret(['GITHUB_TOKEN', 'GITHUB_API_KEY', 'GITHUB_PAT']);
+    const hostingerToken = await ensureNamedSecret(['HOSTINGER_API_TOKEN', 'HOSTINGER_TOKEN', 'HOSTINGER_API_KEY']);
+    const defaultHostingerUsername = resolveNamedSecret(['HOSTINGER_USERNAME']);
+    const defaultHostingerDomain = resolveNamedSecret(['HOSTINGER_DOMAIN']);
     let githubLogin: string | undefined;
+    let githubVerified = false;
+    let githubError: string | undefined;
+    let hostingerVerified = false;
+    let hostingerWebsiteCount: number | undefined;
+    let hostingerError: string | undefined;
 
     if (githubToken) {
       try {
@@ -5321,21 +5415,54 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
         });
         clearTimeout(timer);
         if (ghRes.ok) {
+          githubVerified = true;
           const user = (await ghRes.json()) as { login?: string };
           if (typeof user.login === 'string') githubLogin = user.login;
+        } else {
+          githubError = `GitHub returned HTTP ${ghRes.status}. Verify token scopes (repo).`;
         }
       } catch {
-        // Keep status accurate even if GitHub lookup times out
+        githubError = 'GitHub API lookup timed out or was unreachable.';
+      }
+    }
+
+    if (hostingerToken) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        const hRes = await fetch('https://developers.hostinger.com/api/hosting/v1/websites', {
+          headers: {
+            Authorization: `Bearer ${hostingerToken}`,
+            Accept: 'application/json',
+          },
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (hRes.ok) {
+          hostingerVerified = true;
+          const payload = (await hRes.json().catch(() => ({}))) as { data?: unknown[] };
+          const items = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : [];
+          hostingerWebsiteCount = items.length;
+        } else {
+          hostingerError = `Hostinger returned HTTP ${hRes.status}. Verify HOSTINGER_API_TOKEN.`;
+        }
+      } catch {
+        hostingerError = 'Hostinger API lookup timed out or was unreachable.';
       }
     }
 
     res.json({
       githubConfigured: Boolean(githubToken),
+      githubVerified,
       defaultGithubOwner: 'Elmer279',
       ...(githubLogin ? { githubLogin } : {}),
+      ...(githubError ? { githubError } : {}),
       hostingerConfigured: Boolean(hostingerToken),
-      defaultHostingerUsername: process.env.HOSTINGER_USERNAME?.trim() || '',
-      defaultHostingerDomain: process.env.HOSTINGER_DOMAIN?.trim() || '',
+      hostingerVerified,
+      ...(typeof hostingerWebsiteCount === 'number' ? { hostingerWebsiteCount } : {}),
+      ...(hostingerError ? { hostingerError } : {}),
+      defaultHostingerUsername,
+      defaultHostingerDomain,
     });
   });
 
@@ -5349,7 +5476,7 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
       return;
     }
 
-    const githubToken = process.env.GITHUB_TOKEN?.trim() || '';
+    const githubToken = await ensureNamedSecret(['GITHUB_TOKEN', 'GITHUB_API_KEY', 'GITHUB_PAT']);
     const ghHeaders: Record<string, string> = {
       Accept: 'application/vnd.github+json',
       'User-Agent': 'ElFabriX-WebApp-Studio',
@@ -5435,11 +5562,11 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
   });
 
   app.get('/api/webapps/hostinger/websites', async (_req: Request, res: Response) => {
-    const hostingerToken = process.env.HOSTINGER_API_TOKEN?.trim() || '';
+    const hostingerToken = await ensureNamedSecret(['HOSTINGER_API_TOKEN', 'HOSTINGER_TOKEN', 'HOSTINGER_API_KEY']);
     if (!hostingerToken) {
       res.status(503).json({
         error:
-          'Hostinger API token is not configured. Add HOSTINGER_API_TOKEN in Settings > Secrets.',
+          'Hostinger API token is not configured. Add HOSTINGER_API_TOKEN in Settings → API Integrations or server Secrets.',
       });
       return;
     }
@@ -5491,10 +5618,10 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
   });
 
   app.post('/api/webapps/github/sync', async (req: Request, res: Response) => {
-    const githubToken = process.env.GITHUB_TOKEN?.trim() || '';
+    const githubToken = await ensureNamedSecret(['GITHUB_TOKEN', 'GITHUB_API_KEY', 'GITHUB_PAT']);
     if (!githubToken) {
       res.status(503).json({
-        error: 'GitHub token is not configured. Add GITHUB_TOKEN in Settings > Secrets.',
+        error: 'GitHub token is not configured. Add GITHUB_TOKEN in Settings → API Integrations or server Secrets.',
       });
       return;
     }
@@ -5834,11 +5961,11 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
   });
 
   app.post('/api/webapps/hostinger/deploy', async (req: Request, res: Response) => {
-    const hostingerToken = process.env.HOSTINGER_API_TOKEN?.trim() || '';
+    const hostingerToken = await ensureNamedSecret(['HOSTINGER_API_TOKEN', 'HOSTINGER_TOKEN', 'HOSTINGER_API_KEY']);
     if (!hostingerToken) {
       res.status(503).json({
         error:
-          'Hostinger API token is not configured. Add HOSTINGER_API_TOKEN in Settings > Secrets.',
+          'Hostinger API token is not configured. Add HOSTINGER_API_TOKEN in Settings → API Integrations or server Secrets.',
       });
       return;
     }
@@ -5855,11 +5982,11 @@ Return strictly valid JSON matching the requested schema. Tailor every route, en
     const username =
       typeof body.username === 'string' && body.username.trim()
         ? body.username.trim()
-        : process.env.HOSTINGER_USERNAME?.trim() || '';
+        : resolveNamedSecret(['HOSTINGER_USERNAME']);
     const domain =
       typeof body.domain === 'string' && body.domain.trim()
         ? body.domain.trim().toLowerCase()
-        : process.env.HOSTINGER_DOMAIN?.trim().toLowerCase() || '';
+        : resolveNamedSecret(['HOSTINGER_DOMAIN']).toLowerCase();
     const repositoryUrl =
       typeof body.repositoryUrl === 'string' ? body.repositoryUrl.trim() : '';
     const branch =
@@ -8751,7 +8878,7 @@ ALTER TABLE public.operator_profile ENABLE ROW LEVEL SECURITY;`;
       connected = await probe('https://api.together.xyz/v1/models', {
         Authorization: `Bearer ${secretVal}`,
       });
-    } else if (upperKey.startsWith('NVIDIA_')) {
+    } else if (upperKey.startsWith('NVIDIA_') || upperKey.startsWith('NVDIA_')) {
       connected = await probe('https://integrate.api.nvidia.com/v1/models', {
         Authorization: `Bearer ${secretVal}`,
       });
@@ -11495,6 +11622,258 @@ Response rules:
     }
   });
 
+  // ALStein: Direct messaging endpoint with real multi-provider AI replies
+  app.post('/api/alstein/message', async (req: Request, res: Response) => {
+    const body = req.body as {
+      message?: unknown;
+      language?: unknown;
+      viaVoice?: unknown;
+      history?: unknown;
+      operatorName?: unknown;
+    };
+
+    const messageText = typeof body.message === 'string' ? body.message.trim() : '';
+    if (!messageText || messageText.length > 4000) {
+      res.status(400).json({ error: 'Please enter a message between 1 and 4,000 characters.' });
+      return;
+    }
+
+    const validLanguages = new Set(['English', 'Filipino', 'Taglish']);
+    const language =
+      typeof body.language === 'string' && validLanguages.has(body.language)
+        ? body.language
+        : 'Taglish';
+    const viaVoice = Boolean(body.viaVoice);
+    const operatorName =
+      typeof body.operatorName === 'string' && body.operatorName.trim()
+        ? body.operatorName.trim().slice(0, 60)
+        : 'Sir Elmer';
+
+    const rawHistory = Array.isArray(body.history) ? body.history.slice(-10) : [];
+    const safeHistory = rawHistory
+      .filter((item): item is { role: string; text: string } => {
+        if (!item || typeof item !== 'object') return false;
+        const rec = item as Record<string, unknown>;
+        return (
+          (rec.role === 'user' || rec.role === 'assistant' || rec.role === 'orb' || rec.role === 'alstein') &&
+          typeof rec.text === 'string' &&
+          rec.text.trim().length > 0
+        );
+      })
+      .map((item) => ({
+        role: item.role === 'user' ? 'user' : 'assistant',
+        text: item.text.trim().slice(0, 1200),
+      }));
+
+    const apiKey = await ensureGeminiApiKey();
+    const resolveAlsteinGroqKey = (): string => {
+      const fromEnv = process.env.GROQ_API_KEY?.trim();
+      if (fromEnv) return fromEnv;
+      const row = state.envRows.find((r) => normalizeSecretKey(r.key || '').startsWith('GROQAPIKEY'));
+      return row ? runtimeEnvRowValues.get(row.no)?.trim() || '' : '';
+    };
+    const resolveAlsteinCohereKey = (): string => {
+      const fromEnv = process.env.COHERE_API_KEY?.trim();
+      if (fromEnv) return fromEnv;
+      const row = state.envRows.find((r) => normalizeSecretKey(r.key || '').startsWith('COHEREAPIKEY'));
+      return row ? runtimeEnvRowValues.get(row.no)?.trim() || '' : '';
+    };
+
+    const groqKey = resolveAlsteinGroqKey();
+    const cohereKey = resolveAlsteinCohereKey();
+
+    if (!apiKey && !groqKey && !cohereKey) {
+      res.status(503).json({
+        error: 'No AI provider API key is configured for ALStein. Please configure Gemini, Groq, or Cohere in Settings → API Integrations.',
+      });
+      return;
+    }
+
+    const systemInstruction = `You are ALStein, a sharp, warm, and resourceful AI messaging partner inside the ElFabriX Command Center assisting ${operatorName}.
+
+Response rules:
+1. Language: Reply naturally in ${language}.
+2. Style: Keep responses clear, helpful, conversational, and direct (2 to 4 concise sentences unless ${operatorName} asks for detail, code, or a structured breakdown).${viaVoice ? ' Avoid markdown bullets, backticks, or asterisks so the reply reads smoothly aloud.' : ''}
+3. Identity: You are ALStein — answer directly as yourself in the first person, never pretend to have performed unexecuted external actions (sending emails, modifying files, deploying, or buying anything), and be honest if you lack live data for a question.`;
+
+    const conversationTranscript = safeHistory.length
+      ? safeHistory
+          .map((m) => `${m.role === 'user' ? operatorName : 'ALStein'}: ${m.text}`)
+          .join('\n')
+      : '';
+    const promptText = [
+      conversationTranscript ? `CONVERSATION SO FAR:\n${conversationTranscript}` : '',
+      `${operatorName}: ${messageText}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+        promise.then(
+          (val) => {
+            clearTimeout(timer);
+            resolve(val);
+          },
+          (err) => {
+            clearTimeout(timer);
+            reject(err);
+          }
+        );
+      });
+
+    const callGroq = async (): Promise<{ reply: string; model: string }> => {
+      const models = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
+      let lastErr = 'Groq unavailable';
+      for (const model of models) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12000);
+        try {
+          const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${groqKey}`,
+            },
+            signal: controller.signal,
+            body: JSON.stringify({
+              model,
+              temperature: 0.5,
+              messages: [
+                { role: 'system', content: systemInstruction },
+                ...safeHistory.map((m) => ({
+                  role: m.role === 'user' ? 'user' : 'assistant',
+                  content: m.text,
+                })),
+                { role: 'user', content: messageText },
+              ],
+            }),
+          });
+          if (!response.ok) {
+            lastErr = `Groq ${model} HTTP ${response.status}`;
+            continue;
+          }
+          const data = (await response.json()) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          const replyText = data.choices?.[0]?.message?.content?.trim() || '';
+          if (replyText) return { reply: replyText, model };
+        } catch (err: any) {
+          lastErr = err?.message || String(err);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      throw new Error(lastErr);
+    };
+
+    const callCohere = async (): Promise<{ reply: string; model: string }> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        const response = await fetch('https://api.cohere.com/v2/chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${cohereKey}`,
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: 'command-a-03-2025',
+            messages: [
+              { role: 'system', content: systemInstruction },
+              ...safeHistory.map((m) => ({
+                role: m.role === 'user' ? 'user' : 'assistant',
+                content: m.text,
+              })),
+              { role: 'user', content: messageText },
+            ],
+          }),
+        });
+        if (!response.ok) {
+          throw new Error(`Cohere HTTP ${response.status}`);
+        }
+        const data = (await response.json()) as {
+          message?: { content?: Array<{ text?: string }> };
+        };
+        const replyText = (data.message?.content ?? []).map((b) => b.text || '').join('').trim();
+        if (!replyText) throw new Error('Cohere returned empty text');
+        return { reply: replyText, model: 'command-a-03-2025' };
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    const errors: string[] = [];
+    let reply = '';
+    let usedSource: 'gemini' | 'groq' | 'cohere' = 'gemini';
+    let usedModel = 'gemini-helium';
+
+    if (apiKey) {
+      try {
+        const ai = getGeminiClient(apiKey);
+        const timeoutMs = groqKey || cohereKey ? 6500 : 20000;
+        const interaction = await withTimeout(
+          ai.interactions.create({
+            model: 'gemini-helium',
+            system_instruction: systemInstruction,
+            input: promptText,
+            generation_config: { thinking_level: 'low' },
+            store: false,
+          }),
+          timeoutMs,
+          'Gemini ALStein'
+        );
+        reply = interaction.output_text?.trim() || '';
+      } catch (err: any) {
+        errors.push(`gemini: ${err?.message || String(err)}`);
+      }
+    }
+
+    if (!reply && groqKey) {
+      try {
+        const g = await callGroq();
+        reply = g.reply;
+        usedSource = 'groq';
+        usedModel = g.model;
+      } catch (err: any) {
+        errors.push(`groq: ${err?.message || String(err)}`);
+      }
+    }
+
+    if (!reply && cohereKey) {
+      try {
+        const c = await callCohere();
+        reply = c.reply;
+        usedSource = 'cohere';
+        usedModel = c.model;
+      } catch (err: any) {
+        errors.push(`cohere: ${err?.message || String(err)}`);
+      }
+    }
+
+    if (!reply) {
+      res.status(502).json({
+        error: `ALStein could not reach an AI provider right now (${errors.join(' | ').slice(0, 220)}).`,
+      });
+      return;
+    }
+
+    const safeReply = reply.slice(0, 3000);
+    logActivity('ALStein replied', messageText.slice(0, 120), 'route', 'ALStein');
+    persistState();
+
+    res.json({
+      ok: true,
+      reply: safeReply,
+      source: usedSource,
+      model: usedModel,
+      sender: 'ALStein',
+      timestamp: new Date().toISOString(),
+    });
+  });
+
   // ElFabriX Orb: Audio transcription fallback for browsers without Web Speech API
   app.post(
     '/api/elfabrix/orb/transcribe',
@@ -11812,7 +12191,7 @@ Response rules:
 
     let repoMeta = refConfigRepoCache;
     if (forceRefresh || !repoMeta || Date.now() - repoMeta.fetchedAt > 5 * 60 * 1000) {
-      const token = process.env.GITHUB_TOKEN?.trim() || '';
+      const token = resolveNamedSecret(['GITHUB_TOKEN', 'GITHUB_API_KEY', 'GITHUB_PAT']);
       const headers: Record<string, string> = {
         Accept: 'application/vnd.github+json',
         'User-Agent': 'ElFabriX-OpenClaw/1.0',
@@ -12546,6 +12925,12 @@ Response rules:
     rootDir: __dirname,
   });
 
+  registerDataSphereRoutes(app, {
+    ensureGitHubToken: () => ensureNamedSecret(['GITHUB_TOKEN', 'GITHUB_API_KEY', 'GITHUB_PAT']),
+    logActivity: (action, detail, kind, actor) => logActivity(action, detail, kind === 'sync' ? 'route' : kind, actor),
+    persistState,
+  });
+
   // Unified Supabase full schema alignment, RLS hardening, sheet refresh & table sync
   app.post('/api/supabase/sync-all', async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as { refreshSheets?: unknown };
@@ -12929,6 +13314,11 @@ Response rules:
     ) {
       void syncDiscoveredApisFromGoogleSheet().catch((err) => {
         console.warn('Initial Google Sheet List of API Discovered sync failed:', err);
+      });
+    }
+    if (state.settings.providerDiscoveryEnabled && !fs.existsSync(REGISTRY_FILE)) {
+      void runProviderRegistryRefresh().catch((err) => {
+        console.warn('Initial provider discovery registry refresh failed:', err);
       });
     }
   });

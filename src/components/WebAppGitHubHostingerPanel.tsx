@@ -35,9 +35,14 @@ export interface WebAppSyncPayload {
 
 interface IntegrationStatus {
   githubConfigured: boolean;
+  githubVerified?: boolean;
   defaultGithubOwner?: string;
   githubLogin?: string;
+  githubError?: string;
   hostingerConfigured: boolean;
+  hostingerVerified?: boolean;
+  hostingerWebsiteCount?: number;
+  hostingerError?: string;
   defaultHostingerUsername?: string;
   defaultHostingerDomain?: string;
 }
@@ -862,11 +867,11 @@ export function WebAppGitHubHostingerPanel({
         </div>
 
       {/* Setup guidance when server secrets are not configured */}
-      {!loadingStatus && (!githubReady || !hostingerReady) && (
+      {!loadingStatus && (!githubReady || !hostingerReady || status?.githubError || status?.hostingerError) && (
         <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-100 space-y-1">
           <p className="font-semibold flex items-center gap-1.5">
             <AlertCircle className="w-4 h-4 text-amber-300 shrink-0" />
-            Connect server secrets in Settings → Secrets
+            Connect server tokens in Settings → API Integrations (or server Secrets)
           </p>
           <p className="text-amber-100/90 leading-relaxed">
             {!githubReady && (
@@ -874,9 +879,19 @@ export function WebAppGitHubHostingerPanel({
                 Add <span className="font-mono text-white">GITHUB_TOKEN</span> (classic or fine-grained token with <span className="font-mono">repo</span> scope).{' '}
               </>
             )}
+            {status?.githubError && (
+              <>
+                GitHub error: <span className="font-mono text-rose-200">{status.githubError}</span>{' '}
+              </>
+            )}
             {!hostingerReady && (
               <>
-                Add <span className="font-mono text-white">HOSTINGER_API_TOKEN</span> from hPanel → API (plus optional <span className="font-mono">HOSTINGER_USERNAME</span> and <span className="font-mono">HOSTINGER_DOMAIN</span>).
+                Add <span className="font-mono text-white">HOSTINGER_API_TOKEN</span> from hPanel → API (plus optional <span className="font-mono">HOSTINGER_USERNAME</span> and <span className="font-mono">HOSTINGER_DOMAIN</span>).{' '}
+              </>
+            )}
+            {status?.hostingerError && (
+              <>
+                Hostinger error: <span className="font-mono text-rose-200">{status.hostingerError}</span>
               </>
             )}
           </p>

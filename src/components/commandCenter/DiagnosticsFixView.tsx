@@ -270,19 +270,37 @@ export function DiagnosticsFixView({
       if (wRes.ok) {
         const wData = (await wRes.json()) as {
           githubConfigured?: boolean;
+          githubVerified?: boolean;
+          githubLogin?: string;
+          githubError?: string;
           hostingerConfigured?: boolean;
+          hostingerVerified?: boolean;
+          hostingerWebsiteCount?: number;
+          hostingerError?: string;
         };
         const gh = Boolean(wData.githubConfigured);
+        const ghOk = Boolean(wData.githubVerified);
         const hs = Boolean(wData.hostingerConfigured);
-        nextFlags.githubConfigured = gh;
-        nextFlags.hostingerConfigured = hs;
+        const hsOk = Boolean(wData.hostingerVerified);
+        nextFlags.githubConfigured = ghOk || gh;
+        nextFlags.hostingerConfigured = hsOk || hs;
+        const ghLabel = ghOk
+          ? `Connected${wData.githubLogin ? ` (@${wData.githubLogin})` : ''}`
+          : gh
+          ? wData.githubError || 'Token set (verification failed)'
+          : 'Missing GITHUB_TOKEN (add in Settings → API Integrations or Secrets)';
+        const hsLabel = hsOk
+          ? `Connected${typeof wData.hostingerWebsiteCount === 'number' ? ` (${wData.hostingerWebsiteCount} site(s))` : ''}`
+          : hs
+          ? wData.hostingerError || 'Token set (verification failed)'
+          : 'Missing HOSTINGER_API_TOKEN (add in Settings → API Integrations or Secrets)';
         results.push({
           name: 'GitHub & Hostinger Deploy Bridge',
           source: '/api/webapps/integrations/status',
-          status: gh && hs ? 'Healthy' : 'Needs Setup',
-          detail: `GitHub: ${gh ? 'Configured' : 'Missing GITHUB_TOKEN'} · Hostinger: ${hs ? 'Configured' : 'Missing HOSTINGER_API_TOKEN'}.`,
-          actionLabel: 'WebApp Studio',
-          actionSection: 'webapp-application',
+          status: ghOk && hsOk ? 'Healthy' : 'Needs Setup',
+          detail: `GitHub: ${ghLabel} · Hostinger: ${hsLabel}.`,
+          actionLabel: gh && hs ? 'WebApp Studio' : 'API Integrations',
+          actionSection: gh && hs ? 'webapp-application' : 'settings',
         });
       }
     } catch {
@@ -356,17 +374,29 @@ export function DiagnosticsFixView({
     try {
       const pRes = await fetch('/api/provider-discovery/status');
       if (pRes.ok) {
-        const pData = (await pRes.json()) as { providers?: unknown[] };
+        const pData = (await pRes.json()) as {
+          providers?: unknown[];
+          availableCount?: number;
+          discoveryCount?: number;
+          discoveredApiCount?: number;
+        };
         const count = Array.isArray(pData.providers) ? pData.providers.length : 0;
-        nextFlags.providerCount = count;
+        const availableCount = Number(pData.availableCount ?? 0);
+        const discoveryCount = Number(pData.discoveryCount ?? 0);
+        const discoveredApiCount = Number(pData.discoveredApiCount ?? 0);
+        nextFlags.providerCount = count + discoveryCount;
+        const hasAny = count > 0 || discoveryCount > 0;
+        const parts: string[] = [];
+        if (count > 0) parts.push(`${count} registry provider(s) (${availableCount} live)`);
+        if (discoveryCount > 0) parts.push(`${discoveryCount} Free LLM discovery entry(ies)`);
+        if (discoveredApiCount > 0) parts.push(`${discoveredApiCount} cataloged row(s)`);
         results.push({
           name: 'Free LLM Provider API and Free API Discovery Agent',
           source: '/api/provider-discovery/status',
-          status: count > 0 ? 'Healthy' : 'Needs Setup',
-          detail:
-            count > 0
-              ? `${count} discovered free API/LLM provider(s) cached in registry.`
-              : 'No cached discovery inventory yet — run a scan in Settings.',
+          status: hasAny ? 'Healthy' : 'Needs Setup',
+          detail: hasAny
+            ? `${parts.join(' · ')}.`
+            : 'No cached discovery inventory yet — run a scan in Settings.',
           actionLabel: 'Open Settings',
           actionSection: 'settings',
         });

@@ -20,6 +20,7 @@ import {
   Plus,
   Search,
   Send,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -48,8 +49,9 @@ import {
 } from '../services/firebaseDb';
 import { auth, googleSignIn } from '../services/googleAuth';
 import { TelegramChatPanel } from './TelegramChatPanel';
+import { ALSteinChatPanel } from './ALSteinChatPanel';
 
-export type InternalChatTab = 'chat' | 'calendar' | 'notes' | 'telegram';
+export type InternalChatTab = 'chat' | 'alstein' | 'calendar' | 'notes' | 'telegram';
 
 interface ChatMessage {
   id: string;
@@ -798,10 +800,11 @@ export function InternalChatWorkspaceView({
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
+    { id: 'telegram', label: 'Telegram Chat', icon: Send },
+    { id: 'alstein', label: 'ALStein', icon: Sparkles },
     { id: 'chat', label: 'Internal Chat', icon: MessageSquare },
     { id: 'calendar', label: 'Calendar', icon: CalendarIcon },
     { id: 'notes', label: 'Notes', icon: NotebookPen },
-    { id: 'telegram', label: 'Telegram Chat', icon: Send },
   ];
 
   return (
@@ -2026,6 +2029,11 @@ export function InternalChatWorkspaceView({
             </div>
           </section>
         </div>
+      )}
+
+      {/* FULL-PAGE ALSTEIN MESSAGING TAB */}
+      {activeTab === 'alstein' && (
+        <ALSteinChatPanel operatorName={operatorName} onToast={onToast} />
       )}
 
       {/* FULL-PAGE TELEGRAM CHAT TAB */}

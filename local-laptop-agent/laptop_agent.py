@@ -45,16 +45,26 @@ if not AGENT_TOKEN:
     print("\n[ElFabriX Local Agent] Generated ephemeral session token (paste in Dashboard > Settings):")
     print(f"  {AGENT_TOKEN}\n")
 
+def _normalize_origin(raw: str) -> str:
+    cleaned = raw.strip().rstrip("/")
+    if not cleaned:
+        return ""
+    parsed = urlparse(cleaned)
+    if parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+    return cleaned.lower()
+
+
 ALLOWED_ORIGINS = {
     "http://localhost:3000",
     "http://127.0.0.1:3000",
 }
-extra_origin = os.environ.get("LAPTOP_ALLOWED_ORIGIN", "").strip().rstrip("/")
+extra_origin = os.environ.get("LAPTOP_ALLOWED_ORIGIN", "").strip()
 if extra_origin:
     for item in extra_origin.split(","):
-        cleaned = item.strip().rstrip("/")
-        if cleaned:
-            ALLOWED_ORIGINS.add(cleaned)
+        normalized = _normalize_origin(item)
+        if normalized:
+            ALLOWED_ORIGINS.add(normalized)
 
 USER_HOME = Path.home()
 raw_approved = os.environ.get("LAPTOP_APPROVED_DIRS", "").strip()
@@ -154,9 +164,11 @@ def resolve_authorized_path(raw_path: str) -> Optional[Path]:
     except Exception:
         return None
     target_str = str(target)
+    cmp_target = target_str.lower() if IS_WINDOWS else target_str
     for base in APPROVED_DIRS:
         base_str = str(base)
-        if target_str == base_str or target_str.startswith(base_str + os.sep):
+        cmp_base = base_str.lower() if IS_WINDOWS else base_str
+        if cmp_target == cmp_base or cmp_target.startswith(cmp_base + os.sep):
             return target
     return None
 
@@ -730,12 +742,22 @@ def execute_allowlisted_action(
 
 class LaptopAgentHandler(BaseHTTPRequestHandler):
     def _set_cors(self) -> None:
-        origin = self.headers.get("Origin", "").rstrip("/")
-        if origin in ALLOWED_ORIGINS:
-            self.send_header("Access-Control-Allow-Origin", origin)
+        raw_origin = self.headers.get("Origin", "")
+        origin = _normalize_origin(raw_origin)
+        if origin and origin in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", raw_origin.rstrip("/"))
             self.send_header("Vary", "Origin")
+            if self.headers.get("Access-Control-Request-Private-Network", "").lower() == "true":
+                self.send_header("Access-Control-Allow-Private-Network", "true")
+        elif origin:
+            print(
+                f"[ElFabriX Local Agent] Blocked CORS origin '{origin}'. "
+                f"Restart with LAPTOP_ALLOWED_ORIGIN={origin}",
+                file=sys.stderr,
+            )
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
 
     def _send_json(self, status: int, body: Dict[str, Any]) -> None:
         encoded = json.dumps(body).encode("utf-8")

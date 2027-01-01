@@ -8,10 +8,11 @@ This local service connects the **ElFabriX AI Laptop Manager** web page to your 
    ```powershell
    pip install -r requirements.txt
    ```
-2. Allow your ElFabriX Dashboard origin:
+2. Allow your ElFabriX Dashboard origin (copy the exact command shown in **ElFabriX AI Laptop Manager → Settings**):
    ```powershell
    $env:LAPTOP_ALLOWED_ORIGIN="https://YOUR-DASHBOARD-URL"
    ```
+   When connecting from an `https://` dashboard, approve the browser's one-time **Local Network Access** prompt if asked (Private Network Access headers are built in).
 3. (Optional) Set a persistent pairing token:
    ```powershell
    $env:LAPTOP_AGENT_TOKEN="YOUR-STRONG-RANDOM-TOKEN"
@@ -21,7 +22,7 @@ This local service connects the **ElFabriX AI Laptop Manager** web page to your 
    ```powershell
    python laptop_agent.py
    ```
-5. Open **ElFabriX AI Laptop Manager → Settings**, enter `http://127.0.0.1:8787`, paste your session token, and click **Connect & Verify**.
+5. Open **ElFabriX AI Laptop Manager → Settings**, enter `http://127.0.0.1:8787`, paste your session token, and click **Connect & Verify Live Telemetry**.
 
 ## Security Guarantees
 

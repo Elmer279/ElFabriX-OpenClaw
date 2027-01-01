@@ -22,6 +22,7 @@ import {
   NotebookPen,
   Send,
   Settings,
+  Sparkles,
   Square,
   Sun,
   Volume2,
@@ -501,10 +502,22 @@ export function ElFabriXCommandDeck({
           <button
             type="button"
             onClick={() => onNavigate?.('diagnostics')}
-            className={`xl:col-span-2 ${glassCard} rounded-xl px-3 py-2.5 flex items-center gap-2.5 text-left hover:border-rose-300/60 transition-colors`}
+            className={`xl:col-span-2 ${glassCard} rounded-xl px-3 py-2.5 flex items-center gap-2.5 text-left transition-colors ${
+              errorCount > 0 ? 'hover:border-rose-300/60' : 'hover:border-emerald-300/60'
+            }`}
           >
-            <div className="w-9 h-9 rounded-xl bg-rose-500/20 border border-rose-400/50 shadow-[0_0_14px_rgba(244,63,94,0.3)] flex items-center justify-center shrink-0">
-              <AlertTriangle className="w-4 h-4 text-rose-300" />
+            <div
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                errorCount > 0
+                  ? 'bg-rose-500/20 border-rose-400/50 shadow-[0_0_14px_rgba(244,63,94,0.3)]'
+                  : 'bg-emerald-500/20 border-emerald-400/50 shadow-[0_0_14px_rgba(16,185,129,0.28)]'
+              }`}
+            >
+              {errorCount > 0 ? (
+                <AlertTriangle className="w-4 h-4 text-rose-300" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-emerald-300" />
+              )}
             </div>
             <div className="min-w-0">
               <p className="text-xl font-bold text-white leading-none tabular-nums">
@@ -783,6 +796,13 @@ export function ElFabriXCommandDeck({
                   iconBg: 'bg-sky-500 text-white shadow-[0_0_12px_rgba(14,165,233,0.5)]',
                   target: 'telegram' as NavSection,
                   badge: pendingApprovals.length > 0 ? pendingApprovals.length : undefined,
+                },
+                {
+                  name: 'ALStein',
+                  detail: 'Direct messaging with ALStein AI',
+                  icon: Sparkles,
+                  iconBg: 'bg-indigo-500 text-white shadow-[0_0_12px_rgba(99,102,241,0.5)]',
+                  target: 'alstein' as NavSection,
                 },
                 {
                   name: 'Internal Chat',

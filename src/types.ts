@@ -1,6 +1,7 @@
 export type NavSection =
   | 'dashboard'
   | 'elfabrix'
+  | 'alstein'
   | 'internal-chat'
   | 'calendar'
   | 'notes'
@@ -14,6 +15,7 @@ export type NavSection =
   | 'applications'
   | 'app-application'
   | 'webapp-application'
+  | 'datasphere'
   | 'workflows'
   | 'tasks'
   | 'routing'

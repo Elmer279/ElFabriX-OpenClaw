@@ -4,6 +4,7 @@ import {
   Mic,
   MicOff,
   Send,
+  Sparkles,
   Square,
   Volume2,
   VolumeX,
@@ -34,22 +35,31 @@ interface PersistentOrbLauncherProps {
   activeSection: NavSection;
   onOpenOrbWorkspace: () => void;
   onOpenTelegramChat?: () => void;
+  onOpenAlsteinChat?: () => void;
 }
 
 type VoicePhase = 'idle' | 'listening' | 'transcribing' | 'thinking' | 'speaking';
+type LauncherRecipient = 'elfabrix' | 'alstein';
+type LauncherMessage = { role: 'user' | 'orb'; text: string; sender?: 'ElFabriX' | 'ALStein' };
 
 export function PersistentOrbLauncher({
   activeSection,
   onOpenOrbWorkspace,
   onOpenTelegramChat,
+  onOpenAlsteinChat,
 }: PersistentOrbLauncherProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [recipient, setRecipient] = useState<LauncherRecipient>('elfabrix');
   const [prompt, setPrompt] = useState('');
   const [phase, setPhase] = useState<VoicePhase>('idle');
   const [liveTranscript, setLiveTranscript] = useState('');
   const [audioLevel, setAudioLevel] = useState(0);
-  const [messages, setMessages] = useState<Array<{ role: 'user' | 'orb'; text: string }>>([]);
+  const [messagesByTarget, setMessagesByTarget] = useState<Record<LauncherRecipient, LauncherMessage[]>>({
+    elfabrix: [],
+    alstein: [],
+  });
   const [error, setError] = useState<string | null>(null);
+  const messages = messagesByTarget[recipient];
 
   const [isMuted, setIsMuted] = useState<boolean>(() => {
     try {
@@ -76,7 +86,7 @@ export function PersistentOrbLauncher({
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, phase, liveTranscript]);
+  }, [messages, phase, liveTranscript, recipient]);
 
   const activeAudioStopRef = useRef<(() => void) | null>(null);
 
@@ -207,38 +217,63 @@ export function PersistentOrbLauncher({
   const sendMessage = async (rawText: string, viaVoice = false) => {
     const text = rawText.trim();
     if (!text) return;
+    const activeTarget = recipient;
     unlockOrbAudio();
     setError(null);
     setLiveTranscript('');
     setPrompt('');
     setPhase('thinking');
 
-    const priorHistory = messages.slice(-8);
-    setMessages((prev) => [...prev, { role: 'user', text }]);
+    const priorHistory = messagesByTarget[activeTarget]
+      .slice(-8)
+      .map((m) => ({ role: m.role, text: m.text }));
+    setMessagesByTarget((prev) => ({
+      ...prev,
+      [activeTarget]: [...prev[activeTarget], { role: 'user', text }],
+    }));
 
     try {
-      const res = await fetch('/api/elfabrix/orb', {
+      const endpoint = activeTarget === 'alstein' ? '/api/alstein/message' : '/api/elfabrix/orb';
+      const payload =
+        activeTarget === 'alstein'
+          ? {
+              message: text,
+              language: voiceLanguage,
+              viaVoice,
+              history: priorHistory,
+            }
+          : {
+              instruction: text,
+              targetAgent: 'auto',
+              language: voiceLanguage,
+              viaVoice,
+              history: priorHistory,
+            };
+
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          instruction: text,
-          targetAgent: 'auto',
-          language: voiceLanguage,
-          viaVoice,
-          history: priorHistory,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = (await res.json().catch(() => ({}))) as { reply?: string; error?: string };
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       const reply = data.reply || 'No reply text returned.';
-      setMessages((prev) => [...prev, { role: 'orb', text: reply }]);
+      setMessagesByTarget((prev) => ({
+        ...prev,
+        [activeTarget]: [
+          ...prev[activeTarget],
+          { role: 'orb', text: reply, sender: activeTarget === 'alstein' ? 'ALStein' : 'ElFabriX' },
+        ],
+      }));
       if (!isMuted) {
         await speakReply(reply);
       } else {
         setPhase('idle');
       }
     } catch (err: any) {
-      setError(err?.message || 'Orb request failed.');
+      setError(
+        err?.message || (activeTarget === 'alstein' ? 'ALStein request failed.' : 'Orb request failed.')
+      );
       setPhase('idle');
     }
   };
@@ -482,14 +517,18 @@ export function PersistentOrbLauncher({
         throw new Error(data.error || `HTTP ${res.status}`);
       }
       const replyText = data.reply || data.message || 'Delivered to your paired Telegram chat.';
-      setMessages((prev) => [
+      setMessagesByTarget((prev) => ({
         ...prev,
-        { role: 'user', text: `[Telegram] ${text}` },
-        {
-          role: 'orb',
-          text: replyText,
-        },
-      ]);
+        [recipient]: [
+          ...prev[recipient],
+          { role: 'user', text: `[Telegram] ${text}` },
+          {
+            role: 'orb',
+            text: replyText,
+            sender: 'ElFabriX',
+          },
+        ],
+      }));
       setPrompt('');
       if (data.reply && !isMuted) {
         await speakReply(data.reply);
@@ -533,17 +572,27 @@ export function PersistentOrbLauncher({
                     ? 'bg-teal-300 shadow-[0_0_10px_#2dd4bf] animate-pulse'
                     : isBusy
                     ? 'bg-sky-400 shadow-[0_0_10px_#38bdf8] animate-pulse'
+                    : recipient === 'alstein'
+                    ? 'bg-indigo-400 shadow-[0_0_10px_#818cf8]'
                     : 'bg-cyan-400 shadow-[0_0_10px_#22d3ee]'
                 }`}
               />
-              <span className="text-xs font-semibold text-white truncate">ElFabriX AI</span>
-              <span className="text-[10px] font-mono text-cyan-300/90 shrink-0">{statusLabel}</span>
+              <span className="text-xs font-semibold text-white truncate">
+                {recipient === 'alstein' ? 'ALStein' : 'ElFabriX AI'}
+              </span>
+              <span
+                className={`text-[10px] font-mono shrink-0 ${
+                  recipient === 'alstein' ? 'text-indigo-300/90' : 'text-cyan-300/90'
+                }`}
+              >
+                {statusLabel}
+              </span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={handleToggleMute}
-                aria-label={isMuted ? 'Unmute ElFabriX voice replies' : 'Mute ElFabriX voice replies'}
+                aria-label={isMuted ? 'Unmute voice replies' : 'Mute voice replies'}
                 title={isMuted ? 'Unmute voice replies' : 'Mute voice replies'}
                 className={`p-1 rounded-md transition-colors ${
                   isMuted
@@ -559,10 +608,14 @@ export function PersistentOrbLauncher({
                   stopMicCapture(true);
                   stopAudioPlayback();
                   setDrawerOpen(false);
-                  onOpenOrbWorkspace();
+                  if (recipient === 'alstein' && onOpenAlsteinChat) {
+                    onOpenAlsteinChat();
+                  } else {
+                    onOpenOrbWorkspace();
+                  }
                 }}
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10.5px] font-medium text-cyan-300 hover:bg-cyan-500/15"
-                title="Open full ElFabriX workspace"
+                title={recipient === 'alstein' ? 'Open full ALStein messaging' : 'Open full ElFabriX workspace'}
               >
                 Full
                 <ArrowUpRight className="w-3 h-3" />
@@ -580,6 +633,41 @@ export function PersistentOrbLauncher({
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
+          </div>
+
+          {/* Recipient switcher: ElFabriX | ALStein */}
+          <div className="px-3.5 py-2 border-b border-white/[0.06] bg-[#040c20]/90 grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setRecipient('elfabrix');
+                setError(null);
+              }}
+              aria-pressed={recipient === 'elfabrix'}
+              className={`h-7 rounded-lg text-[11px] font-semibold transition-all ${
+                recipient === 'elfabrix'
+                  ? 'bg-cyan-500/20 border border-cyan-400/50 text-cyan-200'
+                  : 'bg-white/[0.03] border border-white/[0.08] text-slate-400 hover:text-white hover:bg-white/[0.06]'
+              }`}
+            >
+              ElFabriX
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRecipient('alstein');
+                setError(null);
+              }}
+              aria-pressed={recipient === 'alstein'}
+              className={`h-7 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all ${
+                recipient === 'alstein'
+                  ? 'bg-indigo-500/25 border border-indigo-400/60 text-indigo-200'
+                  : 'bg-white/[0.03] border border-white/[0.08] text-slate-400 hover:text-white hover:bg-white/[0.06]'
+              }`}
+            >
+              <Sparkles className="w-3 h-3" />
+              ALStein
+            </button>
           </div>
 
           {/* Compact voice persona & language row */}
@@ -612,7 +700,9 @@ export function PersistentOrbLauncher({
           <div className="min-h-[calc(96px+3cm)] max-h-[min(calc(250px+3cm),calc(100vh-15rem))] overflow-y-auto p-3.5 space-y-2 text-xs">
             {messages.length === 0 && !isListening && !liveTranscript ? (
               <p className="text-slate-400 leading-relaxed">
-                Tap the microphone to speak directly to ElFabriX AI, or type below. Replies are spoken aloud with {voiceName} unless muted.
+                {recipient === 'alstein'
+                  ? `Send a message or speak directly to ALStein. Replies are generated live and spoken aloud with ${voiceName} unless muted.`
+                  : `Tap the microphone to speak directly to ElFabriX AI, or type below. Replies are spoken aloud with ${voiceName} unless muted.`}
               </p>
             ) : (
               messages.map((m, idx) => (
@@ -620,17 +710,26 @@ export function PersistentOrbLauncher({
                   key={idx}
                   className={`rounded-xl px-3 py-2 leading-relaxed ${
                     m.role === 'user'
-                      ? 'ml-6 bg-cyan-500/20 border border-cyan-400/30 text-white'
+                      ? recipient === 'alstein'
+                        ? 'ml-6 bg-indigo-500/20 border border-indigo-400/35 text-white'
+                        : 'ml-6 bg-cyan-500/20 border border-cyan-400/30 text-white'
                       : 'mr-4 bg-[#0d1f44] border border-white/10 text-slate-200'
                   }`}
                 >
+                  {m.role === 'orb' && m.sender === 'ALStein' && (
+                    <p className="text-[10px] font-semibold text-indigo-300 mb-0.5">ALStein</p>
+                  )}
                   <p className="whitespace-pre-wrap">{m.text}</p>
                   {m.role === 'orb' && (
                     <div className="mt-1.5 flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => void speakReply(m.text, true)}
-                        className="inline-flex items-center gap-1 text-[10px] font-medium text-cyan-300 hover:text-cyan-200"
+                        className={`inline-flex items-center gap-1 text-[10px] font-medium ${
+                          m.sender === 'ALStein'
+                            ? 'text-indigo-300 hover:text-indigo-200'
+                            : 'text-cyan-300 hover:text-cyan-200'
+                        }`}
                       >
                         <Volume2 className="w-3 h-3" />
                         Replay
@@ -706,7 +805,13 @@ export function PersistentOrbLauncher({
               type="text"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder={isListening ? 'Listening…' : 'Speak or message ElFabriX...'}
+              placeholder={
+                isListening
+                  ? 'Listening…'
+                  : recipient === 'alstein'
+                  ? 'Message ALStein...'
+                  : 'Speak or message ElFabriX...'
+              }
               disabled={isBusy}
               className="flex-1 h-9 px-3 rounded-lg bg-[#050d20] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/70"
             />
@@ -724,8 +829,12 @@ export function PersistentOrbLauncher({
             <button
               type="submit"
               disabled={isBusy || !prompt.trim()}
-              aria-label="Send to ElFabriX"
-              className="h-9 w-9 rounded-lg bg-cyan-500 text-slate-950 flex items-center justify-center hover:bg-cyan-400 disabled:opacity-40 shrink-0"
+              aria-label={recipient === 'alstein' ? 'Send to ALStein' : 'Send to ElFabriX'}
+              className={`h-9 w-9 rounded-lg flex items-center justify-center disabled:opacity-40 shrink-0 ${
+                recipient === 'alstein'
+                  ? 'bg-indigo-500 text-white hover:bg-indigo-400'
+                  : 'bg-cyan-500 text-slate-950 hover:bg-cyan-400'
+              }`}
             >
               <Send className="w-3.5 h-3.5" />
             </button>

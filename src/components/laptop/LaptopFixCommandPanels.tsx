@@ -687,21 +687,51 @@ export function LaptopSettingsPanel({
       <div className={`${cardClass(light)} p-5 space-y-3`}>
         <h3 className="text-sm font-semibold">Download Local Windows Agent Bundle</h3>
         <p className={mutedText(light)}>
-          Run on your Windows laptop with Python 3.10+. Supports psutil, WMI/CIM, PowerShell, SQLite audit logging, and strict command allowlisting.
+          Run on your Windows laptop with Python 3.10+. Supports psutil, WMI/CIM, PowerShell, SQLite audit logging, Private Network Access headers, and strict command allowlisting.
         </p>
         <div className="flex flex-wrap gap-2">
           {['laptop_agent.py', 'requirements.txt', 'README.md'].map((file) => (
-            <a
+            <button
               key={file}
-              href={`/api/laptop-manager/agent-bundle/${file}`}
+              type="button"
+              onClick={() => {
+                void (async () => {
+                  try {
+                    const res = await fetch(`/api/laptop-manager/agent-bundle/${file}`);
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    const blob = await res.blob();
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = file;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(url);
+                  } catch {
+                    // ignore download error
+                  }
+                })();
+              }}
               className={`px-3.5 py-2 rounded-lg font-medium border inline-flex items-center gap-1.5 ${
                 light ? 'border-slate-300 hover:bg-slate-100' : 'border-white/15 hover:bg-white/10'
               }`}
             >
               <Download className="w-3.5 h-3.5 text-sky-400" />
               {file}
-            </a>
+            </button>
           ))}
+        </div>
+        <div className={`${subCardClass(light)} p-3 space-y-1.5`}>
+          <p className="text-[11px] font-semibold">Windows PowerShell Launch Command (exact origin)</p>
+          <pre className="text-[11px] font-mono overflow-x-auto whitespace-pre-wrap break-all select-all">
+{`pip install -r requirements.txt
+$env:LAPTOP_ALLOWED_ORIGIN="${typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'}"
+python laptop_agent.py`}
+          </pre>
+          <p className={`text-[10.5px] ${mutedText(light)}`}>
+            If Chrome/Edge shows a Local Network Access prompt when connecting from HTTPS, click Allow.
+          </p>
         </div>
       </div>
 

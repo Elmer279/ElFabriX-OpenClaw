@@ -237,7 +237,10 @@ export function ElFabriXLaptopManagerView({
       return true;
     } catch {
       setAgentConnected(false);
-      setAgentStatusMessage('Could not reach Local Windows Agent at that URL. Ensure laptop_agent.py is running.');
+      const originHint = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+      setAgentStatusMessage(
+        `Could not reach Local Windows Agent at ${base}. Ensure laptop_agent.py is running with LAPTOP_ALLOWED_ORIGIN=${originHint} and approve any browser Local Network prompt.`
+      );
       return false;
     }
   }, [normalizeAgentBase, agentToken]);

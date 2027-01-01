@@ -4,6 +4,7 @@ import {
   Bot,
   ChevronRight,
   Crown,
+  Database,
   Folder,
   FolderKanban,
   Globe,
@@ -231,6 +232,40 @@ export function Sidebar({
           </nav>
         </div>
 
+        {/* WEB APPLICATION WORK RELATED Group */}
+        <div className="pt-2 border-t border-white/[0.07]">
+          <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-400">
+            WEB APPLICATION WORK RELATED
+          </p>
+          <nav className="space-y-1" aria-label="WEB APPLICATION WORK RELATED">
+            {(() => {
+              const isActive = activeSection === 'datasphere';
+              return (
+                <button
+                  type="button"
+                  onClick={() => handleSelect('datasphere')}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                    isActive
+                      ? 'bg-sky-500/18 text-white border border-sky-400/30'
+                      : 'text-slate-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
+                  }`}
+                  title="DataSphere"
+                  aria-current={isActive ? 'page' : undefined}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Database
+                      className={`w-[17px] h-[17px] shrink-0 ${
+                        isActive ? 'text-sky-300' : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="truncate">DataSphere</span>
+                  </span>
+                </button>
+              );
+            })()}
+          </nav>
+        </div>
+
         {/* AGENT-OS and APP DEVELOPMENT Group */}
         <div className="pt-2 border-t border-white/[0.07]">
           <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-400">
@@ -306,13 +341,6 @@ export function Sidebar({
               );
             })}
           </nav>
-        </div>
-
-        {/* WEB APPLICATION WORK RELATED Group */}
-        <div className="pt-2 border-t border-white/[0.07]">
-          <p className="px-3 mb-1 text-[11px] font-semibold tracking-wider text-slate-400">
-            WEB APPLICATION WORK RELATED
-          </p>
         </div>
 
         {/* PORTFOLIO Group */}
