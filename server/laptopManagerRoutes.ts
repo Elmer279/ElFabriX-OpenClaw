@@ -1,6 +1,8 @@
 import type { Express, Request, Response } from 'express';
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { GoogleGenAI } from '@google/genai';
 import {
@@ -1279,6 +1281,136 @@ Return strictly valid JSON matching the requested schema.`;
       res.status(status >= 400 && status < 600 ? status : 502).json({
         error: err?.message || 'Unable to process OpenClaw command right now.',
       });
+    }
+  });
+
+  const sampleCpuPercent = async (): Promise<number> => {
+    const readTotals = () => {
+      const cpus = os.cpus();
+      let idle = 0;
+      let total = 0;
+      for (const c of cpus) {
+        idle += c.times.idle;
+        total += c.times.user + c.times.nice + c.times.sys + c.times.idle + c.times.irq;
+      }
+      return { idle, total, cores: cpus.length };
+    };
+    const start = readTotals();
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    const end = readTotals();
+    const totalDelta = end.total - start.total;
+    const idleDelta = end.idle - start.idle;
+    if (totalDelta > 0) {
+      return Number(Math.max(0, Math.min(100, (1 - idleDelta / totalDelta) * 100)).toFixed(1));
+    }
+    const load1 = os.loadavg()[0] || 0;
+    return Number(Math.max(0, Math.min(100, (load1 / Math.max(1, end.cores)) * 100)).toFixed(1));
+  };
+
+  app.get('/api/laptop-manager/host-telemetry', async (_req: Request, res: Response) => {
+    try {
+      const cpus = os.cpus();
+      const cpuCores = cpus.length || 1;
+      const cpuFreqMhz = cpus[0]?.speed || null;
+      const cpuPercent = await sampleCpuPercent();
+
+      const totalMem = os.totalmem();
+      const freeMem = os.freemem();
+      const usedMem = Math.max(0, totalMem - freeMem);
+      const ramTotalGb = Number((totalMem / 1024 ** 3).toFixed(2));
+      const ramUsedGb = Number((usedMem / 1024 ** 3).toFixed(2));
+      const ramPercent = totalMem > 0 ? Number(((usedMem / totalMem) * 100).toFixed(1)) : null;
+
+      let diskTotalGb: number | null = null;
+      let diskFreeGb: number | null = null;
+      let diskUsedGb: number | null = null;
+      let diskPercent: number | null = null;
+      try {
+        const stat = fs.statfsSync(process.cwd());
+        const bsize = Number(stat.bsize) || 4096;
+        const totalBytes = Number(stat.blocks) * bsize;
+        const availBytes = Number(stat.bavail) * bsize;
+        const usedBytes = Math.max(0, totalBytes - availBytes);
+        if (totalBytes > 0) {
+          diskTotalGb = Number((totalBytes / 1024 ** 3).toFixed(1));
+          diskFreeGb = Number((availBytes / 1024 ** 3).toFixed(1));
+          diskUsedGb = Number((usedBytes / 1024 ** 3).toFixed(1));
+          diskPercent = Number(((usedBytes / totalBytes) * 100).toFixed(1));
+        }
+      } catch {
+        // leave disk fields null when statfs is unavailable
+      }
+
+      let internetConnected: boolean | null = null;
+      let latencyMs: number | null = null;
+      let dnsStatus: string | null = null;
+      const dnsStart = Date.now();
+      try {
+        await Promise.race([
+          dns.lookup('elfabrix.com'),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('DNS timeout')), 1500)),
+        ]);
+        internetConnected = true;
+        latencyMs = Date.now() - dnsStart;
+        dnsStatus = 'OK';
+      } catch {
+        internetConnected = false;
+        dnsStatus = 'Unreachable';
+      }
+
+      // Compute honest health score strictly from live CPU, RAM, and disk utilization
+      const penalties =
+        Math.max(0, (cpuPercent - 70) * 0.8) +
+        Math.max(0, ((ramPercent ?? 0) - 75) * 1.1) +
+        Math.max(0, ((diskPercent ?? 0) - 80) * 1.2);
+      const overallHealthScore = Math.max(0, Math.min(100, Math.round(100 - penalties)));
+      const overallHealthLabel: 'Healthy' | 'Attention' | 'Critical' =
+        overallHealthScore >= 80 ? 'Healthy' : overallHealthScore >= 55 ? 'Attention' : 'Critical';
+
+      const platformRaw = os.platform();
+      const osName =
+        platformRaw === 'win32'
+          ? 'Windows'
+          : platformRaw === 'darwin'
+          ? 'macOS'
+          : 'Linux (Cloud Host)';
+
+      res.json({
+        source: 'server-host',
+        capturedAt: new Date().toISOString(),
+        hostname: os.hostname(),
+        osName,
+        osVersion: `${os.release()} · ${os.arch()}`,
+        uptimeSeconds: Math.floor(os.uptime()),
+        cpuPercent,
+        cpuCores,
+        cpuFreqMhz,
+        cpuTempC: null,
+        ramPercent,
+        ramUsedGb,
+        ramTotalGb,
+        gpuPercent: null,
+        gpuTempC: null,
+        gpuName: null,
+        diskPercent,
+        diskUsedGb,
+        diskFreeGb,
+        diskTotalGb,
+        batteryPercent: null,
+        batteryCharging: null,
+        batteryHealthPercent: null,
+        batteryCycles: null,
+        internetConnected,
+        wifiSsid: null,
+        latencyMs,
+        dnsStatus,
+        defenderEnabled: null,
+        firewallEnabled: null,
+        overallHealthScore,
+        overallHealthLabel,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Unable to read live host telemetry.' });
     }
   });
 

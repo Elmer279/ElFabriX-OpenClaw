@@ -51,6 +51,7 @@ interface SharedPanelProps {
   light: boolean;
   agentConnected: boolean;
   telemetry: LaptopTelemetrySnapshot | null;
+  telemetrySource?: 'windows-agent' | 'server-host' | 'none';
   history: TelemetryPoint[];
   runningActionId: string | null;
   onRunAction: (actionId: string, params?: Record<string, unknown>) => void;
@@ -135,20 +136,25 @@ export function LaptopOverviewPanel({
   light,
   agentConnected,
   telemetry,
+  telemetrySource = 'none',
   history,
   runningActionId,
   onRunAction,
   onOpenSettings,
 }: SharedPanelProps) {
+  const isServerHost = !agentConnected && telemetrySource === 'server-host' && Boolean(telemetry);
   const fmtPct = (v?: number | null) => (typeof v === 'number' ? `${v.toFixed(1)}%` : '—');
   const fmtTemp = (v?: number | null) => (typeof v === 'number' ? `${v.toFixed(1)} °C` : '—');
-  const healthLabel = agentConnected ? telemetry?.overallHealthLabel || 'Unknown' : 'Offline';
+  const healthLabel =
+    agentConnected || isServerHost ? telemetry?.overallHealthLabel || 'Unknown' : 'Loading';
 
   const metrics = [
     {
       label: 'CPU Usage',
       value: fmtPct(telemetry?.cpuPercent),
-      sub: telemetry?.cpuCores ? `${telemetry.cpuCores} logical cores` : 'Live psutil reading',
+      sub: telemetry?.cpuCores
+        ? `${telemetry.cpuCores} logical cores${isServerHost ? ' · Live host' : ''}`
+        : 'Live CPU reading',
       bar: telemetry?.cpuPercent,
       accent: 'bg-sky-400',
       icon: Cpu,
@@ -166,8 +172,14 @@ export function LaptopOverviewPanel({
     },
     {
       label: 'GPU Usage',
-      value: fmtPct(telemetry?.gpuPercent),
-      sub: telemetry?.gpuName || (agentConnected ? 'Not reported by driver' : 'When supported'),
+      value: telemetry?.gpuPercent != null ? fmtPct(telemetry.gpuPercent) : isServerHost ? 'N/A' : '—',
+      sub:
+        telemetry?.gpuName ||
+        (agentConnected
+          ? 'Not reported by driver'
+          : isServerHost
+          ? 'Laptop agent only'
+          : 'When supported'),
       bar: telemetry?.gpuPercent,
       accent: 'bg-cyan-400',
       icon: Activity,
@@ -177,8 +189,14 @@ export function LaptopOverviewPanel({
       value:
         telemetry?.cpuTempC != null || telemetry?.gpuTempC != null
           ? `${fmtTemp(telemetry?.cpuTempC)} / ${fmtTemp(telemetry?.gpuTempC)}`
+          : isServerHost
+          ? 'N/A'
           : '—',
-      sub: agentConnected ? 'WMI / NVIDIA thermal zone' : 'When supported',
+      sub: agentConnected
+        ? 'WMI / NVIDIA thermal zone'
+        : isServerHost
+        ? 'Laptop agent only'
+        : 'When supported',
       bar: telemetry?.cpuTempC ?? telemetry?.gpuTempC,
       accent: 'bg-amber-400',
       icon: Thermometer,
@@ -207,10 +225,17 @@ export function LaptopOverviewPanel({
     },
     {
       label: 'Battery Percentage',
-      value: fmtPct(telemetry?.batteryPercent),
+      value:
+        telemetry?.batteryPercent != null
+          ? fmtPct(telemetry.batteryPercent)
+          : isServerHost
+          ? 'AC / Cloud'
+          : '—',
       sub:
         telemetry?.batteryCharging == null
-          ? 'AC / battery state'
+          ? isServerHost
+            ? 'No battery sensor on host'
+            : 'AC / battery state'
           : telemetry.batteryCharging
           ? 'Charging (AC plugged)'
           : 'On battery',
@@ -220,8 +245,13 @@ export function LaptopOverviewPanel({
     },
     {
       label: 'Battery Health',
-      value: fmtPct(telemetry?.batteryHealthPercent),
-      sub: 'Full-charge vs design',
+      value:
+        telemetry?.batteryHealthPercent != null
+          ? fmtPct(telemetry.batteryHealthPercent)
+          : isServerHost
+          ? 'N/A'
+          : '—',
+      sub: isServerHost ? 'Laptop agent only' : 'Full-charge vs design',
       bar: telemetry?.batteryHealthPercent,
       accent: 'bg-emerald-400',
       icon: BatteryCharging,
@@ -243,7 +273,7 @@ export function LaptopOverviewPanel({
       icon: Wifi,
     },
     {
-      label: 'Windows Version',
+      label: isServerHost ? 'Host OS' : 'Windows Version',
       value: telemetry?.osName || '—',
       sub: telemetry?.osVersion || 'OS platform info',
       bar: null,
@@ -264,7 +294,7 @@ export function LaptopOverviewPanel({
         telemetry?.overallHealthScore != null
           ? `${telemetry.overallHealthScore}/100`
           : healthLabel,
-      sub: healthLabel,
+      sub: isServerHost ? `${healthLabel} · App host` : healthLabel,
       bar: telemetry?.overallHealthScore,
       accent:
         healthLabel === 'Healthy'
@@ -278,9 +308,33 @@ export function LaptopOverviewPanel({
 
   return (
     <div className="space-y-4">
-      {!agentConnected && (
+      {!agentConnected && isServerHost ? (
+        <div
+          className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+            light
+              ? 'border-sky-300 bg-sky-50 text-sky-900'
+              : 'border-sky-400/30 bg-sky-500/10 text-sky-100'
+          }`}
+        >
+          <div>
+            <p className="font-semibold">
+              Live Server Host Telemetry Active{telemetry?.hostname ? ` (${telemetry.hostname})` : ''}
+            </p>
+            <p className={light ? 'text-sky-800 mt-0.5' : 'text-sky-200/85 mt-0.5'}>
+              Showing real CPU, RAM, disk, uptime, and connectivity from the app server. Pair the optional Windows agent for your laptop&apos;s GPU, temperatures, battery, and local repairs.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-sky-500 text-slate-950 hover:bg-sky-400 shrink-0"
+          >
+            Connect Local Agent
+          </button>
+        </div>
+      ) : !agentConnected ? (
         <EmptyAgentNotice light={light} onOpenSettings={onOpenSettings} />
-      )}
+      ) : null}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
         {metrics.map((m) => {

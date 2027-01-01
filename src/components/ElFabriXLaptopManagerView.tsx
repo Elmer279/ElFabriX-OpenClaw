@@ -111,6 +111,8 @@ export function ElFabriXLaptopManagerView({
   // Real telemetry state (starts null — zero simulated data)
   const [telemetry, setTelemetry] = useState<LaptopTelemetrySnapshot | null>(null);
   const [history, setHistory] = useState<TelemetryPoint[]>([]);
+  const [hostTelemetry, setHostTelemetry] = useState<LaptopTelemetrySnapshot | null>(null);
+  const [hostHistory, setHostHistory] = useState<TelemetryPoint[]>([]);
 
   // Persisted backend state
   const [logs, setLogs] = useState<LaptopActivityLog[]>([]);
@@ -318,6 +320,43 @@ export function ElFabriXLaptopManagerView({
     }, 15000);
     return () => window.clearInterval(timer);
   }, [agentConnected, fetchLiveTelemetry]);
+
+  // Poll real live server host telemetry when the optional Windows companion agent is not paired
+  const fetchServerHostTelemetry = useCallback(async () => {
+    try {
+      const res = await fetch('/api/laptop-manager/host-telemetry');
+      if (!res.ok) return;
+      const snap = (await res.json()) as LaptopTelemetrySnapshot;
+      setHostTelemetry(snap);
+      if (typeof snap.cpuPercent === 'number' && typeof snap.ramPercent === 'number') {
+        const label = new Date().toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+        setHostHistory((prev) => [
+          ...prev.slice(-19),
+          {
+            time: label,
+            cpu: snap.cpuPercent ?? 0,
+            ram: snap.ramPercent ?? 0,
+            disk: snap.diskPercent ?? 0,
+          },
+        ]);
+      }
+    } catch {
+      // keep last live snapshot on transient error
+    }
+  }, []);
+
+  useEffect(() => {
+    if (agentConnected) return;
+    void fetchServerHostTelemetry();
+    const timer = window.setInterval(() => {
+      void fetchServerHostTelemetry();
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [agentConnected, fetchServerHostTelemetry]);
 
   const executeOnAgent = useCallback(
     async (
@@ -600,10 +639,16 @@ export function ElFabriXLaptopManagerView({
             className={`px-3 py-1.5 rounded-full text-xs font-semibold ${
               agentConnected
                 ? 'bg-emerald-500/15 text-emerald-400'
+                : hostTelemetry
+                ? 'bg-sky-500/15 text-sky-300'
                 : 'bg-amber-500/15 text-amber-400'
             }`}
           >
-            {agentConnected ? 'Host Agent Connected' : 'Host Agent Offline'}
+            {agentConnected
+              ? 'Host Agent Connected'
+              : hostTelemetry
+              ? 'Live Server Host'
+              : 'Host Agent Connecting'}
           </span>
           <button
             type="button"
@@ -738,8 +783,15 @@ export function ElFabriXLaptopManagerView({
             <LaptopOverviewPanel
               light={light}
               agentConnected={agentConnected}
-              telemetry={telemetry}
-              history={history}
+              telemetry={agentConnected ? telemetry : hostTelemetry}
+              telemetrySource={
+                agentConnected
+                  ? 'windows-agent'
+                  : hostTelemetry
+                  ? 'server-host'
+                  : 'none'
+              }
+              history={agentConnected ? history : hostHistory}
               runningActionId={runningActionId}
               onRunAction={handleRunAction}
               onOpenSettings={() => setNav('settings')}
