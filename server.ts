@@ -783,6 +783,117 @@ async function startServer() {
     defaultJsonParser(req, res, next);
   });
 
+  // --- Site-wide password gate (enabled only when SITE_PASSWORD env is set) ---
+  // Keeps the site private: every route requires the password except the
+  // health endpoint, the machine-to-machine Sheets webhook, and the gate
+  // endpoints themselves. The login page answers with HTTP 200 so edge/uptime
+  // checks that expect 200 on `/` stay green; APIs get 401 JSON instead.
+  const SITE_PASSWORD = process.env.SITE_PASSWORD?.trim() || '';
+  const SITE_PASSWORD_COOKIE = 'elfx_gate_pw';
+  const GATE_OPEN_PATHS = new Set([
+    '/api/health',
+    '/api/free-llm-agent/sheet-webhook',
+    '/api/site-gate',
+  ]);
+
+  const gateEscapeHtml = (value: string): string =>
+    value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  const gateCookieValue = (req: Request): string => {
+    for (const part of (req.headers.cookie || '').split(';')) {
+      const idx = part.indexOf('=');
+      if (idx === -1) continue;
+      if (part.slice(0, idx).trim() === SITE_PASSWORD_COOKIE) {
+        try {
+          return decodeURIComponent(part.slice(idx + 1).trim());
+        } catch {
+          return '';
+        }
+      }
+    }
+    return '';
+  };
+
+  const gatePasswordMatches = (candidate: string): boolean => {
+    const a = Buffer.from(`gate:${candidate}`);
+    const b = Buffer.from(`gate:${SITE_PASSWORD}`);
+    return a.length === b.length && nodeCrypto.timingSafeEqual(a, b);
+  };
+
+  const gateLoginHtml = (errorMessage?: string, nextPath?: string): string => {
+    const safeNext = nextPath && nextPath.startsWith('/') && !nextPath.startsWith('//') ? nextPath : '/';
+    return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ElFabriX — Access</title>
+<style>
+  :root{color-scheme:dark}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0e14;color:#e6e9f0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif}
+  .card{width:min(92vw,380px);background:#131826;border:1px solid #232b3f;border-radius:14px;padding:32px;box-shadow:0 18px 50px rgba(0,0,0,.45)}
+  h1{margin:0 0 6px;font-size:20px}p{margin:0 0 22px;color:#8b93a7;font-size:13.5px;line-height:1.5}
+  input{width:100%;box-sizing:border-box;padding:11px 13px;border-radius:9px;border:1px solid #2a3349;background:#0b0e14;color:#e6e9f0;font-size:15px;margin-bottom:14px}
+  input:focus{outline:none;border-color:#4f7cff}
+  button{width:100%;padding:11px;border:0;border-radius:9px;background:#4f7cff;color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+  button:hover{background:#3f6bef}
+  .err{color:#ff6b6b;font-size:13px;margin:-6px 0 14px}
+  .lock{font-size:26px;margin-bottom:10px}
+</style></head>
+<body><form class="card" method="post" action="/api/site-gate">
+  <div class="lock">🔒</div>
+  <h1>ElFabriX is private</h1>
+  <p>Enter the access password to continue.</p>
+  ${errorMessage ? `<div class="err">${gateEscapeHtml(errorMessage)}</div>` : ''}
+  <input type="password" name="password" placeholder="Password" autofocus autocomplete="current-password" required>
+  <input type="hidden" name="next" value="${gateEscapeHtml(safeNext)}">
+  <button type="submit">Unlock</button>
+</form></body></html>`;
+  };
+
+  app.get('/api/site-gate', (_req: Request, res: Response) => {
+    res.status(200).type('html').send(gateLoginHtml());
+  });
+
+  app.post('/api/site-gate', express.urlencoded({ extended: false }), (req: Request, res: Response) => {
+    const body = (req.body || {}) as { password?: unknown; next?: unknown };
+    const candidate = typeof body.password === 'string' ? body.password : '';
+    const rawNext = typeof body.next === 'string' ? body.next : '/';
+    const nextPath = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : '/';
+    if (candidate && gatePasswordMatches(candidate)) {
+      const secure = req.secure || req.headers['x-forwarded-proto'] === 'https';
+      res.setHeader(
+        'Set-Cookie',
+        `${SITE_PASSWORD_COOKIE}=${encodeURIComponent(candidate)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure ? '; Secure' : ''}`,
+      );
+      res.redirect(303, nextPath);
+      return;
+    }
+    res.status(200).type('html').send(gateLoginHtml('Incorrect password. Please try again.', nextPath));
+  });
+
+  app.use((req, res, next) => {
+    if (!SITE_PASSWORD || GATE_OPEN_PATHS.has(req.path)) {
+      next();
+      return;
+    }
+    const headerValue = req.headers['x-gate-password'];
+    const provided = gateCookieValue(req) || (typeof headerValue === 'string' ? headerValue : '');
+    if (provided && gatePasswordMatches(provided)) {
+      next();
+      return;
+    }
+    if (req.path.startsWith('/api/')) {
+      res.status(401).json({ error: 'unauthorized', message: 'Password required' });
+      return;
+    }
+    res.status(200).type('html').send(gateLoginHtml(undefined, req.originalUrl || '/'));
+  });
+  // --- end password gate ---
+
   // Health & API index
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
