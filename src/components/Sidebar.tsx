@@ -8,6 +8,7 @@ import {
   FolderKanban,
   Globe,
   Home,
+  Laptop,
   Plug,
   Send,
   Settings,
@@ -17,7 +18,6 @@ import {
 } from 'lucide-react';
 import type { ApplicationStatus, NavSection, ProjectApplication } from '../types';
 import { PLATFORM_ARCHITECTURE_LAYERS } from '../data/architectureData';
-import { TASK_MODULES } from '../data/elfabrixCommandData';
 const BRAND_CREST_LOGO_SRC = '/assets/aistudio/Logo_ko__1__5063b60d.png';
 
 interface SidebarProps {
@@ -59,7 +59,6 @@ export function Sidebar({
   onQuickLink,
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
-    elfabrix: false,
     'platform-architecture': false,
   });
 
@@ -68,15 +67,12 @@ export function Sidebar({
       id: 'elfabrix',
       label: 'ElFabriX',
       icon: Crown,
-      subItems: TASK_MODULES.map((mod) => ({
-        label: mod.name,
-        section: `efx-mod-${mod.code.toLowerCase()}` as NavSection,
-      })),
     },
     { id: 'agents', label: 'Single Agent Monitor', icon: Bot, count: activeAgentCount },
     { id: 'logs', label: 'Activity & Logs', icon: Activity },
     { id: 'telegram', label: 'Telegram', icon: Send },
     { id: 'diagnostics', label: 'Diagnostics & Fix', icon: Wrench },
+    { id: 'efx-mod-i', label: 'Laptop & Server Management', icon: Laptop },
     { id: 'api', label: 'Integrations', icon: Plug },
   ];
 
