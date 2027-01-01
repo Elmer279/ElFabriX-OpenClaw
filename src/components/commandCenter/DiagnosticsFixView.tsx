@@ -31,7 +31,7 @@ interface DiagnosticsFixViewProps {
 interface DiagnosticProbe {
   name: string;
   source: string;
-  status: 'Healthy' | 'Needs Setup' | 'Unavailable';
+  status: 'Healthy' | 'Needs Setup' | 'Optional' | 'Unavailable';
   detail: string;
   actionLabel?: string;
   actionSection?: NavSection;
@@ -50,6 +50,7 @@ interface SetupChecklistItem {
   label: string;
   detail: string;
   done: boolean;
+  optional?: boolean;
   actionLabel: string;
   actionSection?: NavSection;
   actionType?: 'verify-keys' | 'focus-mcp';
@@ -408,10 +409,10 @@ export function DiagnosticsFixView({
     results.push({
       name: 'Local Windows Laptop Agent',
       source: 'http://127.0.0.1:8787',
-      status: agentConnected ? 'Healthy' : 'Needs Setup',
+      status: agentConnected ? 'Healthy' : 'Optional',
       detail: agentConnected
         ? `Live host telemetry connected${agentHostname ? ` (${agentHostname})` : ''}. Allowlisted repairs execute directly.`
-        : 'Optional companion Python agent — pair in Host Agent Setup for live hardware telemetry and repairs.',
+        : 'Optional companion Python agent — runs on your Windows laptop. Pair in Host Agent Setup to enable live hardware telemetry and repairs.',
       actionLabel: agentConnected ? 'Device Overview' : 'Host Agent Setup',
       actionSection: 'efx-mod-i',
     });
@@ -531,7 +532,9 @@ export function DiagnosticsFixView({
   };
 
   const healthyCount = probes.filter((p) => p.status === 'Healthy').length;
-  const setupNeededCount = probes.filter((p) => p.status === 'Needs Setup').length;
+  const setupNeededCount = probes.filter(
+    (p) => p.status === 'Needs Setup' || p.status === 'Optional'
+  ).length;
   const coreReady =
     setupFlags.backendOk && setupFlags.aiKeysReady && setupFlags.allowlistReady;
 
@@ -599,8 +602,11 @@ export function DiagnosticsFixView({
     {
       id: 'chk-mcp',
       label: 'MCP Server HTTPS Endpoint',
-      detail: 'Test any external HTTPS MCP server URL with the live probe below.',
+      detail: mcpResult?.ok
+        ? `Last probe succeeded: ${mcpResult.message}`
+        : 'Optional — test any external HTTPS MCP server URL with the live probe.',
       done: Boolean(mcpResult?.ok),
+      optional: true,
       actionLabel: 'Probe URL',
       actionType: 'focus-mcp',
     },
@@ -611,12 +617,15 @@ export function DiagnosticsFixView({
         ? `Connected${agentHostname ? ` to ${agentHostname}` : ''} — live telemetry & execution active.`
         : 'Optional — install Python agent on your laptop for live hardware stats.',
       done: agentConnected,
+      optional: true,
       actionLabel: agentConnected ? 'Device Overview' : 'Host Agent Setup',
       actionSection: 'efx-mod-i',
     },
   ];
 
-  const completedSetupCount = setupChecklist.filter((c) => c.done).length;
+  const requiredChecklist = setupChecklist.filter((c) => !c.optional);
+  const completedRequiredCount = requiredChecklist.filter((c) => c.done).length;
+  const pendingOptionalCount = setupChecklist.filter((c) => c.optional && !c.done).length;
 
   return (
     <div className="space-y-4">
@@ -775,6 +784,8 @@ export function DiagnosticsFixView({
                 className={`px-2 py-0.5 rounded text-[10.5px] font-mono border shrink-0 inline-flex items-center gap-1 ${
                   probe.status === 'Healthy'
                     ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
+                    : probe.status === 'Optional'
+                    ? 'bg-sky-500/10 text-sky-200 border-sky-400/30'
                     : probe.status === 'Needs Setup'
                     ? 'bg-amber-500/15 text-amber-200 border-amber-400/30'
                     : 'bg-rose-500/15 text-rose-300 border-rose-400/30'
@@ -782,6 +793,8 @@ export function DiagnosticsFixView({
               >
                 {probe.status === 'Healthy' ? (
                   <CheckCircle2 className="w-3 h-3" />
+                ) : probe.status === 'Optional' ? (
+                  <PlugZap className="w-3 h-3" />
                 ) : (
                   <AlertTriangle className="w-3 h-3" />
                 )}
@@ -801,7 +814,8 @@ export function DiagnosticsFixView({
               IT &amp; Repair Office Setup Checklist
             </h2>
             <span className="text-[11px] font-mono text-emerald-300">
-              {completedSetupCount}/{setupChecklist.length} Ready
+              {completedRequiredCount}/{requiredChecklist.length} Core Ready
+              {pendingOptionalCount > 0 ? ` · ${pendingOptionalCount} Optional` : ''}
             </span>
           </div>
           <div className="divide-y divide-white/[0.06]">
@@ -813,11 +827,20 @@ export function DiagnosticsFixView({
                 <div className="flex items-start gap-2.5 min-w-0">
                   {item.done ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  ) : item.optional ? (
+                    <PlugZap className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
                   ) : (
                     <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
                   )}
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-white">{item.label}</p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-xs font-semibold text-white">{item.label}</p>
+                      {item.optional && !item.done && (
+                        <span className="px-1.5 py-0.5 rounded text-[9.5px] font-mono bg-sky-500/10 text-sky-200 border border-sky-400/25">
+                          Optional
+                        </span>
+                      )}
+                    </div>
                     <p className="text-[11px] text-slate-400">{item.detail}</p>
                   </div>
                 </div>
@@ -827,7 +850,8 @@ export function DiagnosticsFixView({
                     if (item.actionType === 'verify-keys') {
                       void handleVerifyCoreKeys();
                     } else if (item.actionType === 'focus-mcp') {
-                      mcpInputRef.current?.focus();
+                      mcpInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      window.setTimeout(() => mcpInputRef.current?.focus(), 200);
                     } else if (item.actionSection === 'diagnostics') {
                       void runReadOnlyChecks();
                     } else if (item.actionSection === 'efx-mod-i') {
@@ -893,10 +917,20 @@ export function DiagnosticsFixView({
             )}
           </div>
 
-          <div className="rounded-xl bg-[#050c1d] border border-white/[0.08] p-3 text-[11px] text-slate-400 space-y-1">
+          <div className="rounded-xl bg-[#050c1d] border border-white/[0.08] p-3 text-[11px] text-slate-400 space-y-1.5">
             <p className="font-semibold text-slate-200">Quick Reference Endpoints</p>
             <p className="font-mono text-cyan-300/90 truncate">Local: http://127.0.0.1:3000/api/health</p>
-            <p className="font-mono text-sky-300/90 truncate">External: https://elfabrix.com/api/health</p>
+            <button
+              type="button"
+              onClick={() => {
+                setMcpUrl('https://elfabrix.com/api/health');
+                mcpInputRef.current?.focus();
+              }}
+              className="font-mono text-sky-300/90 hover:text-sky-200 hover:underline truncate block text-left"
+              title="Use this URL in the MCP probe"
+            >
+              External: https://elfabrix.com/api/health
+            </button>
           </div>
         </section>
       </div>

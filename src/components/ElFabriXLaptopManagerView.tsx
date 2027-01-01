@@ -202,7 +202,44 @@ export function ElFabriXLaptopManagerView({
 
   const fetchLiveTelemetry = useCallback(async (): Promise<boolean> => {
     const base = normalizeAgentBase();
-    if (!base || !agentToken.trim()) return false;
+    const originHint = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+    if (!base) {
+      setAgentConnected(false);
+      setAgentStatusMessage('Enter the Local Agent URL (for example http://127.0.0.1:8787).');
+      return false;
+    }
+    try {
+      const parsed = new URL(base);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error('Invalid protocol');
+      }
+    } catch {
+      setAgentConnected(false);
+      setAgentStatusMessage('Local Agent URL must start with http:// or https://.');
+      return false;
+    }
+
+    if (!agentToken.trim()) {
+      try {
+        const healthRes = await fetch(`${base}/health`);
+        if (healthRes.ok) {
+          const info = (await healthRes.json().catch(() => ({}))) as { hostname?: string };
+          setAgentConnected(false);
+          setAgentStatusMessage(
+            `Local Windows Agent is reachable${info.hostname ? ` (${info.hostname})` : ''}. Paste the session Bearer token printed by laptop_agent.py to complete pairing.`
+          );
+          return false;
+        }
+      } catch {
+        // fall through to unreachable message
+      }
+      setAgentConnected(false);
+      setAgentStatusMessage(
+        `Could not reach Local Windows Agent at ${base}. Start laptop_agent.py on your Windows laptop with LAPTOP_ALLOWED_ORIGIN=${originHint}, then paste the printed Bearer token.`
+      );
+      return false;
+    }
+
     try {
       const res = await fetch(`${base}/telemetry`, {
         headers: { Authorization: `Bearer ${agentToken.trim()}` },
@@ -237,7 +274,6 @@ export function ElFabriXLaptopManagerView({
       return true;
     } catch {
       setAgentConnected(false);
-      const originHint = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
       setAgentStatusMessage(
         `Could not reach Local Windows Agent at ${base}. Ensure laptop_agent.py is running with LAPTOP_ALLOWED_ORIGIN=${originHint} and approve any browser Local Network prompt.`
       );

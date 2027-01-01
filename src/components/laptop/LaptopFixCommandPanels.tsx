@@ -607,6 +607,7 @@ export function LaptopSettingsPanel({
   onConnect: () => void;
   onDisconnect: () => void;
 }) {
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   return (
     <div className="space-y-4 text-xs">
       <div className={`${cardClass(light)} p-5 space-y-4`}>
@@ -696,6 +697,7 @@ export function LaptopSettingsPanel({
               type="button"
               onClick={() => {
                 void (async () => {
+                  setDownloadError(null);
                   try {
                     const res = await fetch(`/api/laptop-manager/agent-bundle/${file}`);
                     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -708,8 +710,10 @@ export function LaptopSettingsPanel({
                     a.click();
                     a.remove();
                     URL.revokeObjectURL(url);
-                  } catch {
-                    // ignore download error
+                  } catch (err) {
+                    setDownloadError(
+                      `Could not download ${file} (${err instanceof Error ? err.message : 'network error'}).`
+                    );
                   }
                 })();
               }}
@@ -722,6 +726,9 @@ export function LaptopSettingsPanel({
             </button>
           ))}
         </div>
+        {downloadError && (
+          <p className="text-[11px] text-rose-400">{downloadError}</p>
+        )}
         <div className={`${subCardClass(light)} p-3 space-y-1.5`}>
           <p className="text-[11px] font-semibold">Windows PowerShell Launch Command (exact origin)</p>
           <pre className="text-[11px] font-mono overflow-x-auto whitespace-pre-wrap break-all select-all">
